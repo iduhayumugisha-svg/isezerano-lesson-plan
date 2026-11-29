@@ -18,8 +18,7 @@ import {
   mergeCategoriesForDisplay
 } from '../services/blogService';
 import { subscribeToApprovedCommentCounts } from '../services/commentService';
-import { ArticleThumbnailImage } from '../components/ArticleThumbnailImage';
-import { ArticleShareButton } from '../components/ArticleShareButton';
+import { ArticleThumbnailImage, ArticleShareButton } from '../components/ArticleShareButton';
 import { formatPublicationDate } from '../utils/dateUtils';
 import {
   getSingleArticleThumbnailUrl,
@@ -27,15 +26,14 @@ import {
   setDisallowedArticleBrandingUrls,
   setDisallowedArticleSiteDescriptions
 } from '../utils/thumbnailUtils';
-import { resolveAllNewsLabel } from '../utils/categoryStyleUtils';
-import { scrollMainContentToTop } from '../utils/scrollUtils';
+import { resolveAllNewsLabel, scrollMainContentToTop } from '../utils/websiteDesignUtils';
 import { AdsSettings, DEFAULT_ADS_SETTINGS } from '../types/platform';
 import {
   getAdsSettings,
   getCachedAdsSettingsSync,
   subscribeToAdsSettings
 } from '../services/siteSettingsService';
-import { buildHomepageAdPlan } from '../utils/homepageAdInjector';
+import { buildHomepageAdPlan } from '../utils/articleAdInjector';
 import { HomepageInFeedAdSlot } from '../components/HomepageInFeedAdSlot';
 
 interface HomeViewProps {

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Share2, Copy, Check, MessageCircle, Send as SendIcon, Globe } from 'lucide-react';
+import { Share2, Copy, Check, MessageCircle, Send as SendIcon, Globe, FileText } from 'lucide-react';
 import { BlogPost } from '../types/blog';
 import { DEFAULT_CANONICAL_ORIGIN } from '../services/seoService';
 
@@ -95,10 +95,20 @@ export const ArticleShareButton: React.FC<ArticleShareButtonProps> = ({
   const [isOpen, setIsOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  const copiedTimerRef = useRef<number | null>(null);
 
   const shareLinks = buildArticleShareLinks(post);
   const supportsNativeShare =
     typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current !== null) {
+        clearTimeout(copiedTimerRef.current);
+        copiedTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -150,7 +160,11 @@ export const ArticleShareButton: React.FC<ArticleShareButtonProps> = ({
     const ok = await copyTextToClipboard(shareLinks.canonicalUrl);
     if (ok) {
       setCopied(true);
-      setTimeout(() => {
+      if (copiedTimerRef.current !== null) {
+        clearTimeout(copiedTimerRef.current);
+      }
+      copiedTimerRef.current = window.setTimeout(() => {
+        copiedTimerRef.current = null;
         setCopied(false);
         setIsOpen(false);
       }, 1400);
@@ -303,5 +317,54 @@ export const ArticleShareButton: React.FC<ArticleShareButtonProps> = ({
         </div>
       )}
     </div>
+  );
+};
+
+interface ArticleThumbnailImageProps {
+  src: string;
+  alt: string;
+  className?: string;
+  compact?: boolean;
+  priority?: boolean;
+}
+
+export const ArticleThumbnailImage: React.FC<ArticleThumbnailImageProps> = ({
+  src,
+  alt,
+  className = '',
+  compact = false,
+  priority = false
+}) => {
+  const [hasError, setHasError] = useState(false);
+
+  useEffect(() => {
+    setHasError(false);
+  }, [src]);
+
+  if (!src || hasError) {
+    return (
+      <div
+        role="img"
+        aria-label={alt || 'Article placeholder'}
+        className={`w-full h-full bg-gradient-to-br from-slate-100 to-slate-200/70 flex items-center justify-center text-slate-400 text-center ${
+          compact ? 'p-2' : 'p-4'
+        }`}
+      >
+        <FileText className={compact ? 'w-5 h-5 opacity-55' : 'w-7 h-7 opacity-55'} />
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={src}
+      alt={alt}
+      className={className}
+      referrerPolicy="no-referrer"
+      loading={priority ? 'eager' : 'lazy'}
+      fetchPriority={priority ? 'high' : 'auto'}
+      decoding="async"
+      onError={() => setHasError(true)}
+    />
   );
 };

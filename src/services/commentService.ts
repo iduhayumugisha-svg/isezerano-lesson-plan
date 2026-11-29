@@ -10,7 +10,7 @@ import {
   writeBatch
 } from 'firebase/firestore';
 import { initFirestoreIfConfigured, getFirebaseAuth } from '../config/firebase';
-import { isAuthorizedAdminEmail } from './authService';
+import { isAuthorizedAdminEmail } from '../context/AuthContext';
 
 export type CommentModerationStatus =
   | 'published'

@@ -55,7 +55,11 @@ import {
 import { LogoUploadProgress, validateImageUrl } from '../services/websiteDesignService';
 import { CategoryAppearanceManager } from './CategoryAppearanceManager';
 import { ColorAppearanceManager } from './ColorAppearanceManager';
-import { resolveAllNewsLabel, resolveCategoryNavItemStyle } from '../utils/categoryStyleUtils';
+import {
+  normalizeHomepageSections,
+  resolveAllNewsLabel,
+  resolveCategoryNavItemStyle
+} from '../utils/websiteDesignUtils';
 import { normalizeHexColor } from '../utils/appearanceUtils';
 
 // Curated professional font families for digital publishing and news
@@ -2146,7 +2150,7 @@ export const WebsiteDesignManager: React.FC = () => {
                   >
                     <option value="callout">Callout Banner (Ubutumwa buhebuje bufite buto)</option>
                     <option value="rich_text">Rich Text / Itangazo rirerire (Editorial / Text)</option>
-                    <option value="custom_cards">Custom Cards Grid (Amakarita 3 y'amasomo/amakuru)</option>
+                    <option value="custom_cards">Custom Cards Grid (Amakarita 3 y&apos;Amakuru)</option>
                     <option value="faq">FAQ (Ibibazo Bikunze Kubazwa)</option>
                   </select>
                 </div>
@@ -2419,7 +2423,7 @@ export const WebsiteDesignManager: React.FC = () => {
           {/* Sections List */}
           <div className="space-y-4">
             {(() => {
-              const currentSections = [...(draftSettings.homepageSections || DEFAULT_HOMEPAGE_SECTIONS)];
+              const currentSections = normalizeHomepageSections(draftSettings.homepageSections);
               currentSections.sort((a, b) => a.order - b.order);
 
               return currentSections.map((sec, idx) => {
@@ -2953,7 +2957,7 @@ export const WebsiteDesignManager: React.FC = () => {
                         <span>•</span>
                         <span>Title: <span className="font-semibold text-slate-700">{ver.snapshot.branding.platformTitle}</span></span>
                         <span>•</span>
-                        <span>Sections: <span className="font-semibold text-slate-700">{ver.snapshot.homepageSections?.length || 4}</span></span>
+                        <span>Sections: <span className="font-semibold text-slate-700">{normalizeHomepageSections(ver.snapshot.homepageSections).length}</span></span>
                       </div>
                     </div>
 

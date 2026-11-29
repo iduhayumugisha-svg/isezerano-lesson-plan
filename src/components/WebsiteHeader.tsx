@@ -10,8 +10,7 @@ import {
   Info,
   Mail
 } from 'lucide-react';
-import { useLanguage } from '../i18n/LanguageContext';
-import { Language } from '../i18n/translations';
+import { useLanguage, Language } from '../i18n/LanguageContext';
 import { useAuth } from '../context/AuthContext';
 import { useWebsiteDesign } from '../context/WebsiteDesignContext';
 import { NotificationBell } from './NotificationBell';
@@ -21,8 +20,11 @@ import {
   subscribeToBlogCategories,
   mergeCategoriesForDisplay
 } from '../services/blogService';
-import { resolveAllNewsLabel, resolveCategoryNavItemStyle } from '../utils/categoryStyleUtils';
-import { scrollMainContentToTop } from '../utils/scrollUtils';
+import {
+  resolveAllNewsLabel,
+  resolveCategoryNavItemStyle,
+  scrollMainContentToTop
+} from '../utils/websiteDesignUtils';
 
 export type WebsitePage =
   | 'home'

@@ -27,13 +27,15 @@ import {
   sanitizeAdCodePayload,
   stripIntrusivePopunderAdCode
 } from '../src/utils/inArticleAdUtils';
-import { buildHomepageAdPlan } from '../src/utils/homepageAdInjector';
+import { buildHomepageAdPlan } from '../src/utils/articleAdInjector';
 import {
   GlobalAdScripts,
   __resetGlobalAdScriptsCacheForTests
 } from '../src/components/GlobalAdScripts';
-import { HILLTOPADS_SCRIPT_SRC } from '../src/components/HilltopAdsArticleBanner';
-import { HILLTOPADS_HEADER_SCRIPT_SRC } from '../src/components/HilltopAdsHeaderBanner';
+import {
+  HILLTOPADS_HEADER_SCRIPT_SRC,
+  HILLTOPADS_SCRIPT_SRC
+} from '../src/components/HilltopAdsBanners';
 import { AdSlot } from '../src/components/AdSlot';
 import { InArticleAdSlot } from '../src/components/InArticleAdSlot';
 import { HomepageInFeedAdSlot } from '../src/components/HomepageInFeedAdSlot';

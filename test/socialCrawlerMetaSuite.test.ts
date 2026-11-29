@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import sharp from 'sharp';
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { JSDOM } from 'jsdom';
@@ -479,7 +480,11 @@ async function testCanonicalDomainEnforcementAcrossShareCopySeoAndSsr(): Promise
           assert.equal(ogImageEl?.getAttribute('content')?.includes('web.app'), false);
           assert.equal(ogImageEl?.getAttribute('content')?.includes('og-default.jpg'), false);
         } else {
-          assert.equal(ogImageEl, null, 'Image-free article must not receive a deleted default og:image');
+          assert.equal(
+            ogImageEl?.getAttribute('content'),
+            'https://isezerano.online/og-blog/article-neutral-fallback.png',
+            'Image-free article must use the deliberate neutral fallback PNG rather than generic banner'
+          );
         }
         assert.ok(jsonLdEl?.textContent?.includes(expectedUrl));
 
@@ -686,7 +691,7 @@ async function testBrandingIsolationAndArticleSafety(): Promise<void> {
   assert.ok(renderedOgImg && renderedOgImg.startsWith('https://isezerano.online/og-blog/real-photo-overrides-generic-banner-'));
   assert.equal(renderedRealHtml.includes('og-isezerano-online.jpg'), false);
 
-  // Article B whose ONLY image is a generic branding image or SVG -> must omit og:image & twitter:image completely
+  // Article B whose ONLY image is a generic branding image or SVG -> must use deliberate neutral fallback PNG, never generic banner
   const articleWithOnlyGenericCover: BlogPost = {
     id: 'art_only_generic',
     title: 'Breaking Update Without Photo',
@@ -708,9 +713,18 @@ async function testBrandingIsolationAndArticleSafety(): Promise<void> {
     'https://isezerano.online',
     null
   );
-  assert.equal(extractMeta(renderedCleanHtml, 'property', 'og:image'), null);
-  assert.equal(extractMeta(renderedCleanHtml, 'property', 'og:image:secure_url'), null);
-  assert.equal(extractMeta(renderedCleanHtml, 'name', 'twitter:image'), null);
+  assert.equal(
+    extractMeta(renderedCleanHtml, 'property', 'og:image'),
+    'https://isezerano.online/og-blog/article-neutral-fallback.png'
+  );
+  assert.equal(
+    extractMeta(renderedCleanHtml, 'property', 'og:image:secure_url'),
+    'https://isezerano.online/og-blog/article-neutral-fallback.png'
+  );
+  assert.equal(
+    extractMeta(renderedCleanHtml, 'name', 'twitter:image'),
+    'https://isezerano.online/og-blog/article-neutral-fallback.png'
+  );
 
   // 3. Homepage MAY use its valid HTTPS branding image, while Blog index / articles MUST NEVER inherit it
   const homeHtmlWithBrandImg = renderWebsiteDefaultHtml(
@@ -759,7 +773,7 @@ async function testBrandingIsolationAndArticleSafety(): Promise<void> {
       siteLogoBannerUrl
     );
 
-    // Navigating to an article with NO image (or whose thumbnail equals siteLogoBannerUrl) strips og:image cleanly
+    // Navigating to an article with NO image (or whose thumbnail equals siteLogoBannerUrl) switches to neutral fallback PNG, never siteLogoBannerUrl
     const imageFreeOrSiteLogoArticle: BlogPost = {
       id: 'art_site_logo',
       title: 'Article Must Not Inherit Site Logo',
@@ -774,18 +788,28 @@ async function testBrandingIsolationAndArticleSafety(): Promise<void> {
       status: 'published'
     };
     updateBlogPostSeo(imageFreeOrSiteLogoArticle);
-    assert.equal(dom.window.document.querySelectorAll('meta[property="og:image"]').length, 0);
-    assert.equal(dom.window.document.querySelectorAll('meta[property="og:image:secure_url"]').length, 0);
-    assert.equal(dom.window.document.querySelectorAll('meta[name="twitter:image"]').length, 0);
+    assert.equal(dom.window.document.querySelectorAll('meta[property="og:image"]').length, 1);
+    assert.equal(
+      dom.window.document.querySelector('meta[property="og:image"]')?.getAttribute('content'),
+      'https://isezerano.online/og-blog/article-neutral-fallback.png'
+    );
+    assert.equal(
+      dom.window.document.querySelector('meta[name="twitter:image"]')?.getAttribute('content'),
+      'https://isezerano.online/og-blog/article-neutral-fallback.png'
+    );
 
-    // Navigating to an article with an SVG image also emits no og:image
+    // Navigating to an article with an SVG image also falls back to neutral PNG, never SVG
     updateBlogPostSeo({
       ...imageFreeOrSiteLogoArticle,
       id: 'art_svg',
       slug: 'art-svg',
       thumbnailUrl: 'https://isezerano.online/icon.svg'
     });
-    assert.equal(dom.window.document.querySelectorAll('meta[property="og:image"]').length, 0);
+    assert.equal(dom.window.document.querySelectorAll('meta[property="og:image"]').length, 1);
+    assert.equal(
+      dom.window.document.querySelector('meta[property="og:image"]')?.getAttribute('content'),
+      'https://isezerano.online/og-blog/article-neutral-fallback.png'
+    );
 
     // Navigating to an article with a real photo sets ONLY that article's image
     updateBlogPostSeo({
@@ -917,8 +941,14 @@ async function testGlobalSeoReliabilityAndProtection(): Promise<void> {
   assert.equal(isGenericBrandingAssetUrl(homepageResolved.publicUrl), true);
 
   const missingImgHtml = renderBlogArticleHtml(templateHtml, missingImagePost, 'https://isezerano.online', null);
-  assert.equal(extractMeta(missingImgHtml, 'property', 'og:image'), null);
-  assert.equal(extractMeta(missingImgHtml, 'name', 'twitter:image'), null);
+  assert.equal(
+    extractMeta(missingImgHtml, 'property', 'og:image'),
+    'https://isezerano.online/og-blog/article-neutral-fallback.png'
+  );
+  assert.equal(
+    extractMeta(missingImgHtml, 'name', 'twitter:image'),
+    'https://isezerano.online/og-blog/article-neutral-fallback.png'
+  );
 
   // 4. Static prerender includes old + new + site-logo, writes slug + id + _docId HTML, and refreshes on update
   const tempDist = fs.mkdtempSync(path.join(os.tmpdir(), 'isezerano-global-seo-'));
@@ -1135,11 +1165,18 @@ async function testGenericArticleDescriptionAndImagePermanentRemoval(): Promise<
   assert.equal(extractMeta(cleanEmptyHtml, 'name', 'description'), null);
   assert.equal(extractMeta(cleanEmptyHtml, 'property', 'og:description'), null);
   assert.equal(extractMeta(cleanEmptyHtml, 'name', 'twitter:description'), null);
-  assert.equal(extractMeta(cleanEmptyHtml, 'property', 'og:image'), null);
-  assert.equal(extractMeta(cleanEmptyHtml, 'name', 'twitter:image'), null);
+  assert.equal(
+    extractMeta(cleanEmptyHtml, 'property', 'og:image'),
+    'https://isezerano.online/og-blog/article-neutral-fallback.png'
+  );
+  assert.equal(
+    extractMeta(cleanEmptyHtml, 'name', 'twitter:image'),
+    'https://isezerano.online/og-blog/article-neutral-fallback.png'
+  );
   assert.equal(cleanEmptyHtml.includes('Independent digital news'), false);
+  assert.equal(cleanEmptyHtml.includes('site-logo-'), false);
 
-  // 3. Client updateBlogPostSeo removes stale/duplicate generic description & image tags when article lacks them
+  // 3. Client updateBlogPostSeo removes stale/duplicate generic description & replaces stale image with neutral fallback
   const dom = new JSDOM(
     '<!doctype html><html><head>' +
       `<meta name="description" content="${unprefixedGenericDesc}" />` +
@@ -1160,11 +1197,18 @@ async function testGenericArticleDescriptionAndImagePermanentRemoval(): Promise<
     assert.equal(dom.window.document.querySelectorAll('meta[name="description"]').length, 0);
     assert.equal(dom.window.document.querySelectorAll('meta[property="og:description"]').length, 0);
     assert.equal(dom.window.document.querySelectorAll('meta[name="twitter:description"]').length, 0);
-    assert.equal(dom.window.document.querySelectorAll('meta[property="og:image"]').length, 0);
-    assert.equal(dom.window.document.querySelectorAll('meta[name="twitter:image"]').length, 0);
+    assert.equal(dom.window.document.querySelectorAll('meta[property="og:image"]').length, 1);
+    assert.equal(
+      dom.window.document.querySelector('meta[property="og:image"]')?.getAttribute('content'),
+      'https://isezerano.online/og-blog/article-neutral-fallback.png'
+    );
+    assert.equal(
+      dom.window.document.querySelector('meta[name="twitter:image"]')?.getAttribute('content'),
+      'https://isezerano.online/og-blog/article-neutral-fallback.png'
+    );
     const jsonLd = JSON.parse(dom.window.document.getElementById('blog-post-schema-jsonld')?.textContent || '{}');
     assert.equal(jsonLd.description, undefined);
-    assert.equal(jsonLd.image, undefined);
+    assert.deepEqual(jsonLd.image, ['https://isezerano.online/og-blog/article-neutral-fallback.png']);
   } finally {
     setRegisteredWebsiteLogoUrl('');
     dom.window.close();
@@ -1177,8 +1221,14 @@ async function testGenericArticleDescriptionAndImagePermanentRemoval(): Promise<
     platformTitle: 'ISEZERANO'
   });
   assert.equal(extractMeta(fallbackHtml, 'property', 'og:type'), 'article');
-  assert.equal(extractMeta(fallbackHtml, 'property', 'og:image'), null);
-  assert.equal(extractMeta(fallbackHtml, 'name', 'twitter:image'), null);
+  assert.equal(
+    extractMeta(fallbackHtml, 'property', 'og:image'),
+    'https://isezerano.online/og-blog/article-neutral-fallback.png'
+  );
+  assert.equal(
+    extractMeta(fallbackHtml, 'name', 'twitter:image'),
+    'https://isezerano.online/og-blog/article-neutral-fallback.png'
+  );
   assert.equal(fallbackHtml.includes('Independent digital news'), false);
   assert.equal(fallbackHtml.includes('site-logo'), false);
 
@@ -1200,7 +1250,14 @@ async function testGenericArticleDescriptionAndImagePermanentRemoval(): Promise<
 
     const builtFallback = fs.readFileSync(path.join(tempDist, 'blog', 'fallback.html'), 'utf8');
     assert.equal(builtFallback.includes('Independent digital news'), false);
-    assert.equal(extractMeta(builtFallback, 'property', 'og:image'), null);
+    assert.equal(
+      extractMeta(builtFallback, 'property', 'og:image'),
+      'https://isezerano.online/og-blog/article-neutral-fallback.png'
+    );
+    assert.equal(
+      fs.existsSync(path.join(tempDist, 'og-blog', 'article-neutral-fallback.png')),
+      true
+    );
 
     const builtBlogIndex = fs.readFileSync(path.join(tempDist, 'blog', 'index.html'), 'utf8');
     assert.equal(builtBlogIndex.includes('Independent digital news'), false);
@@ -1273,9 +1330,18 @@ async function testOldBannerAndPhraseCannotLeakIntoArticles(): Promise<void> {
     { platformTitle: 'ISEZERANO', websiteDescription: 'Independent Digital News and Updates' },
     { disallowedUrls: [currentLogo.dataUri] }
   );
-  assert.equal(extractMeta(ssrNoImgHtml, 'property', 'og:image'), null);
-  assert.equal(extractMeta(ssrNoImgHtml, 'property', 'og:image:secure_url'), null);
-  assert.equal(extractMeta(ssrNoImgHtml, 'name', 'twitter:image'), null);
+  assert.equal(
+    extractMeta(ssrNoImgHtml, 'property', 'og:image'),
+    'https://isezerano.online/og-blog/article-neutral-fallback.png'
+  );
+  assert.equal(
+    extractMeta(ssrNoImgHtml, 'property', 'og:image:secure_url'),
+    'https://isezerano.online/og-blog/article-neutral-fallback.png'
+  );
+  assert.equal(
+    extractMeta(ssrNoImgHtml, 'name', 'twitter:image'),
+    'https://isezerano.online/og-blog/article-neutral-fallback.png'
+  );
   assert.equal(ssrNoImgHtml.includes('ISEZERANO%20Online'), false);
   assert.equal(ssrNoImgHtml.includes('Independent Digital News and Updates'), false);
   assert.equal(
@@ -1307,7 +1373,7 @@ async function testOldBannerAndPhraseCannotLeakIntoArticles(): Promise<void> {
   assert.equal(resolvePostThumbnailSource(customCoverPost), genuineCover.dataUri);
   assert.equal(resolvePostThumbnailSource(bodyFirstPost), bodyPhoto.dataUri);
 
-  // 3. Prerender & Express SSR parity + /og-image/ endpoint checks + dist cleanup of ISEZERANO Online  Logo.png
+  // 3. Prerender & Express SSR parity + /og-image/ & /og-blog/ endpoint checks + dist cleanup of ISEZERANO Online  Logo.png
   const postsForCheck = [noImagePollutedPost, customCoverPost, bodyFirstPost];
   const tempDist = fs.mkdtempSync(path.join(os.tmpdir(), 'isezerano-old-banner-check-'));
   const app = createServerApp({
@@ -1363,15 +1429,23 @@ async function testOldBannerAndPhraseCannotLeakIntoArticles(): Promise<void> {
       assert.equal(extractMeta(ssrHtml, 'property', 'og:url'), extractMeta(staticHtml, 'property', 'og:url'));
     }
 
-    // /og-image/ serves real article image bytes and 404s on image-free article, old banner names, and site-logo
+    // /og-image/ serves real article image bytes for articles with photos, neutral 1200x630 PNG for published image-free posts,
+    // and strictly 404s on old banner names, non-existent posts, and site-logo
     const okImgRes = await fetch(`${srvBase}/og-image/${customCoverPost.slug}`);
     assert.equal(okImgRes.status, 200);
     assert.equal(okImgRes.headers.get('content-type'), 'image/jpeg');
     const okBuf = Buffer.from(await okImgRes.arrayBuffer());
     assert.equal(okBuf.equals(genuineCover.rawBuffer), true);
 
+    const neutralImgRes = await fetch(`${srvBase}/og-image/${noImagePollutedPost.slug}`);
+    assert.equal(neutralImgRes.status, 200);
+    assert.equal(neutralImgRes.headers.get('content-type'), 'image/png');
+    const neutralBuf = Buffer.from(await neutralImgRes.arrayBuffer());
+    assert.equal(sniffImageMimeFromBuffer(neutralBuf)?.mimeType, 'image/png');
+    assert.deepEqual(readImageDimensionsFromBuffer(neutralBuf, 'image/png'), { width: 1200, height: 630 });
+
     for (const badSlug of [
-      noImagePollutedPost.slug,
+      'non-existent-article-slug-999',
       'site-logo-f0744544.jpg',
       'default',
       'ISEZERANO%20Online%20%20Logo.png',
@@ -1385,7 +1459,382 @@ async function testOldBannerAndPhraseCannotLeakIntoArticles(): Promise<void> {
     await new Promise<void>((resolve, reject) => srv.close((err) => (err ? reject(err) : resolve())));
   }
 
-  console.log('✓ 8. Old banner elimination, shorter generic phrase filtering, SSR/prerender parity & /og-image/ 404 guards verified');
+  console.log('✓ 8. Old banner elimination, shorter generic phrase filtering, SSR/prerender parity & /og-image/ neutral+404 guards verified');
+}
+
+async function testAllFiveSocialPlatformsAndMetadataIntegrity(): Promise<void> {
+  const imgOne = buildMinimalJpegDataUri(1200, 630, 0xa1);
+  const imgTwo = buildMinimalPngDataUri(1200, 630, 0xa2);
+  const imgUpdated = buildMinimalJpegDataUri(1200, 630, 0xa3);
+
+  const posts: BlogPost[] = [
+    {
+      id: 'p_one',
+      title: 'Rwanda Launches National Digital Literacy Initiative',
+      slug: 'rwanda-national-digital-literacy-initiative',
+      excerpt: 'New nationwide training centers equip teachers and students with digital skills.',
+      content: `<p>Digital literacy expands.</p><img src="${imgOne.dataUri}" alt="Classroom training" />`,
+      thumbnailUrl: imgOne.dataUri,
+      category: 'Education',
+      author: { name: 'Editor', role: 'Admin' },
+      publishedAt: '2026-11-25T09:00:00Z',
+      updatedAt: '2026-11-25T09:00:00Z',
+      status: 'published'
+    },
+    {
+      id: 'p_two',
+      title: 'Kigali Public Transport Expands Electric Bus Fleet',
+      slug: 'kigali-electric-bus-fleet-expansion',
+      excerpt: 'Commuters welcome quieter, cleaner electric buses on major Kigali corridors.',
+      content: `<p>Electric transit arrives.</p><img src="${imgTwo.dataUri}" alt="Electric bus" />`,
+      thumbnailUrl: imgTwo.dataUri,
+      category: 'National',
+      author: { name: 'Editor', role: 'Admin' },
+      publishedAt: '2026-11-26T09:00:00Z',
+      updatedAt: '2026-11-26T09:00:00Z',
+      status: 'published'
+    },
+    {
+      id: 'p_text_only',
+      title: 'Official Examination Timetable Advisory',
+      slug: 'official-examination-timetable-advisory',
+      excerpt: 'Updated exam timetable guidance for candidate schools across districts.',
+      content: '<p>Full timetable advisory for candidates.</p>',
+      thumbnailUrl: '',
+      category: 'Announcements',
+      author: { name: 'Editor', role: 'Admin' },
+      publishedAt: '2026-11-26T11:00:00Z',
+      updatedAt: '2026-11-26T11:00:00Z',
+      status: 'published'
+    }
+  ];
+
+  const userAgents = [
+    { name: 'Facebook', ua: 'facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)' },
+    { name: 'WhatsApp', ua: 'WhatsApp/2.23.20.0' },
+    { name: 'Telegram', ua: 'TelegramBot (like TwitterBot)' },
+    { name: 'X/Twitter', ua: 'Twitterbot/1.0' },
+    { name: 'LinkedIn', ua: 'LinkedInBot/1.0 (compatible; Mozilla/5.0; Apache-HttpClient +http://www.linkedin.com)' }
+  ];
+
+  let currentPosts = posts;
+  const app = createServerApp({
+    isProd: false,
+    providers: {
+      fetchPosts: async () => currentPosts,
+      fetchBranding: async () => ({ platformTitle: 'ISEZERANO' })
+    }
+  });
+  const srv = http.createServer(app);
+  await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
+
+  try {
+    const countTag = (html: string, pattern: RegExp): number => (html.match(pattern) || []).length;
+
+    for (const post of posts) {
+      const canonical = `https://isezerano.online/blog/${post.slug}`;
+      for (const bot of userAgents) {
+        const htmlRes = await fetch(`${baseUrl}/blog/${post.slug}`, {
+          headers: { 'User-Agent': bot.ua }
+        });
+        assert.equal(htmlRes.status, 200);
+        assert.match(htmlRes.headers.get('cache-control') || '', /no-cache/i);
+        const html = await htmlRes.text();
+
+        // Zero duplicate critical tags
+        assert.equal(countTag(html, /<title>/gi), 1);
+        assert.equal(countTag(html, /<link\b[^>]*rel=["']canonical["']/gi), 1);
+        assert.equal(countTag(html, /property=["']og:type["']/gi), 1);
+        assert.equal(countTag(html, /property=["']og:url["']/gi), 1);
+        assert.equal(countTag(html, /property=["']og:title["']/gi), 1);
+        assert.equal(countTag(html, /property=["']og:description["']/gi), 1);
+        assert.equal(countTag(html, /property=["']og:image["']/gi), 1);
+        assert.equal(countTag(html, /name=["']twitter:card["']/gi), 1);
+        assert.equal(countTag(html, /name=["']twitter:image["']/gi), 1);
+
+        // Exact metadata alignment across OG and Twitter
+        const ogUrl = extractMeta(html, 'property', 'og:url');
+        const ogTitle = extractMeta(html, 'property', 'og:title');
+        const ogDesc = extractMeta(html, 'property', 'og:description');
+        const ogImg = extractMeta(html, 'property', 'og:image');
+        const ogSecure = extractMeta(html, 'property', 'og:image:secure_url');
+        const ogType = extractMeta(html, 'property', 'og:image:type');
+        const ogW = extractMeta(html, 'property', 'og:image:width');
+        const ogH = extractMeta(html, 'property', 'og:image:height');
+        const ogAlt = extractMeta(html, 'property', 'og:image:alt');
+        const twCard = extractMeta(html, 'name', 'twitter:card');
+        const twTitle = extractMeta(html, 'name', 'twitter:title');
+        const twDesc = extractMeta(html, 'name', 'twitter:description');
+        const twImg = extractMeta(html, 'name', 'twitter:image');
+        const twAlt = extractMeta(html, 'name', 'twitter:image:alt');
+
+        assert.equal(extractMeta(html, 'property', 'og:type'), 'article');
+        assert.equal(ogUrl, canonical);
+        assert.equal(ogTitle, post.title);
+        assert.equal(ogDesc, post.excerpt);
+        assert.ok(ogImg && ogImg.startsWith('https://isezerano.online/og-blog/'));
+        assert.equal(ogSecure, ogImg);
+        assert.ok(ogType === 'image/jpeg' || ogType === 'image/png');
+        assert.equal(ogW, '1200');
+        assert.equal(ogH, '630');
+        assert.ok(ogAlt);
+        assert.equal(twCard, 'summary_large_image');
+        assert.equal(twTitle, ogTitle);
+        assert.equal(twDesc, ogDesc);
+        assert.equal(twImg, ogImg);
+        assert.equal(twAlt, ogAlt);
+        assert.equal(html.includes('ISEZERANO%20Online'), false);
+        assert.equal(html.includes('og-default'), false);
+        assert.equal(html.includes('site-logo-'), false);
+
+        // Image URL resolves cleanly with HTTP 200, valid image Content-Type, and proper cache header
+        const imgPath = new URL(ogImg).pathname;
+        const imgRes = await fetch(`${baseUrl}${imgPath}`, {
+          headers: { 'User-Agent': bot.ua }
+        });
+        assert.equal(imgRes.status, 200);
+        assert.equal(imgRes.headers.get('content-type'), ogType);
+        assert.match(imgRes.headers.get('cache-control') || '', /max-age=86400/);
+        const imgBuf = Buffer.from(await imgRes.arrayBuffer());
+        assert.ok(imgBuf.length > 0);
+        assert.deepEqual(readImageDimensionsFromBuffer(imgBuf, ogType!), { width: 1200, height: 630 });
+      }
+    }
+
+    // Versioned image URL changes automatically when article image is updated
+    const htmlBefore = await (await fetch(`${baseUrl}/blog/${posts[0].slug}`)).text();
+    const imgUrlBefore = extractMeta(htmlBefore, 'property', 'og:image')!;
+
+    currentPosts = currentPosts.map((p) =>
+      p.id === posts[0].id
+        ? { ...p, thumbnailUrl: imgUpdated.dataUri, content: `<img src="${imgUpdated.dataUri}" alt="New" />` }
+        : p
+    );
+
+    const htmlAfter = await (await fetch(`${baseUrl}/blog/${posts[0].slug}`)).text();
+    const imgUrlAfter = extractMeta(htmlAfter, 'property', 'og:image')!;
+    assert.notEqual(imgUrlAfter, imgUrlBefore, 'Updating article image must generate a new versioned image URL');
+    const updatedImgRes = await fetch(`${baseUrl}${new URL(imgUrlAfter).pathname}`);
+    assert.equal(updatedImgRes.status, 200);
+    assert.equal(Buffer.from(await updatedImgRes.arrayBuffer()).equals(imgUpdated.rawBuffer), true);
+  } finally {
+    await new Promise<void>((resolve, reject) => srv.close((err) => (err ? reject(err) : resolve())));
+  }
+
+  console.log('✓ 9. Verified all 5 crawler UAs (Facebook, WhatsApp, Telegram, X, LinkedIn), zero duplicates, cache headers & image versioning');
+}
+
+async function testWebpTranscodeSmallAndPortraitSocialCards(): Promise<void> {
+  // 1. Real 800x450 WebP landscape photo -> converted automatically to 1200x630 JPEG
+  const realWebpLandscape = await sharp({
+    create: {
+      width: 800,
+      height: 450,
+      channels: 3,
+      background: { r: 24, g: 112, b: 168 }
+    }
+  })
+    .webp({ quality: 82 })
+    .toBuffer();
+
+  // 2. Real 255x197 WebP small image (matching REB dimensions) with distinct bright yellow center marker
+  const raw255x197 = Buffer.alloc(255 * 197 * 3);
+  for (let y = 0; y < 197; y++) {
+    for (let x = 0; x < 255; x++) {
+      const idx = (y * 255 + x) * 3;
+      const inCenterBox = x >= 90 && x <= 165 && y >= 65 && y <= 135;
+      raw255x197[idx] = inCenterBox ? 250 : 20;
+      raw255x197[idx + 1] = inCenterBox ? 204 : 83;
+      raw255x197[idx + 2] = inCenterBox ? 21 : 45;
+    }
+  }
+  const real255x197Webp = await sharp(raw255x197, {
+    raw: { width: 255, height: 197, channels: 3 }
+  })
+    .webp({ lossless: true })
+    .toBuffer();
+
+  // 3. Real 953x1200 portrait JPEG photo with a bright top stripe so uncropped head preservation is verified
+  const rawPortrait = Buffer.alloc(953 * 1200 * 3);
+  for (let y = 0; y < 1200; y++) {
+    for (let x = 0; x < 953; x++) {
+      const idx = (y * 953 + x) * 3;
+      const isTopStripe = y < 140;
+      rawPortrait[idx] = isTopStripe ? 220 : 30;
+      rawPortrait[idx + 1] = isTopStripe ? 38 : 64;
+      rawPortrait[idx + 2] = isTopStripe ? 38 : 175;
+    }
+  }
+  const realPortraitJpg = await sharp(rawPortrait, {
+    raw: { width: 953, height: 1200, channels: 3 }
+  })
+    .jpeg({ quality: 85 })
+    .toBuffer();
+
+  const posts: BlogPost[] = [
+    {
+      id: 'real_webp_landscape',
+      title: 'WebP Landscape Article Automatically Served as JPEG',
+      slug: 'webp-landscape-article',
+      excerpt: 'Tests WebP Data URI conversion to 1200x630 JPEG.',
+      content: '<p>Landscape story.</p>',
+      thumbnailUrl: `data:image/webp;base64,${realWebpLandscape.toString('base64')}`,
+      category: 'Technology',
+      author: { name: 'Editor', role: 'Admin' },
+      publishedAt: '2026-11-26T12:00:00Z',
+      status: 'published'
+    },
+    {
+      id: 'real_255_webp_reb',
+      title: 'REB 255x197 Small Image Framed Without Blurry Upscaling',
+      slug: 'reb-small-255x197-image',
+      excerpt: 'Tests preserving 255x197 image inside a clean 1200x630 editorial layout.',
+      content: '<p>Education notice.</p>',
+      thumbnailUrl: `data:image/webp;base64,${real255x197Webp.toString('base64')}`,
+      category: 'Education',
+      author: { name: 'Editor', role: 'Admin' },
+      publishedAt: '2026-11-26T13:00:00Z',
+      status: 'published'
+    },
+    {
+      id: 'real_portrait_jpg',
+      title: 'Portrait 953x1200 Framed Without Cropping Top Subject',
+      slug: 'portrait-953x1200-image',
+      excerpt: 'Tests portrait preservation inside 1200x630.',
+      content: '<p>Portrait profile.</p>',
+      thumbnailUrl: `data:image/jpeg;base64,${realPortraitJpg.toString('base64')}`,
+      category: 'National',
+      author: { name: 'Editor', role: 'Admin' },
+      publishedAt: '2026-11-26T14:00:00Z',
+      status: 'published'
+    },
+    {
+      id: 'future_https_webp',
+      title: 'Future External WebP Upload Converted Automatically',
+      slug: 'future-external-webp-upload',
+      excerpt: 'Tests external .webp image URL auto-routing to /og-blog/*.jpg.',
+      content: '<p>Future upload story.</p>',
+      thumbnailUrl: 'https://firebasestorage.googleapis.com/v0/b/isezerano-news/o/cover.webp?alt=media',
+      category: 'National',
+      author: { name: 'Editor', role: 'Admin' },
+      publishedAt: '2026-11-26T15:00:00Z',
+      status: 'published'
+    }
+  ];
+
+  // A. Check client seoService.ts routes Data URI WebP AND future https://.../cover.webp to .jpg 1200x630
+  const dom = new JSDOM('<!doctype html><html><head></head><body></body></html>', {
+    url: 'https://isezerano.online/'
+  });
+  const prevWin = (globalThis as any).window;
+  const prevDoc = (globalThis as any).document;
+  (globalThis as any).window = dom.window;
+  (globalThis as any).document = dom.window.document;
+  try {
+    for (const p of posts) {
+      updateBlogPostSeo(p);
+      const ogImg = dom.window.document.querySelector('meta[property="og:image"]')?.getAttribute('content') || '';
+      const ogType = dom.window.document.querySelector('meta[property="og:image:type"]')?.getAttribute('content') || '';
+      const ogW = dom.window.document.querySelector('meta[property="og:image:width"]')?.getAttribute('content') || '';
+      const ogH = dom.window.document.querySelector('meta[property="og:image:height"]')?.getAttribute('content') || '';
+      assert.match(ogImg, /^https:\/\/isezerano\.online\/og-blog\/.+\.jpg$/i);
+      assert.equal(ogImg.includes('.webp'), false);
+      assert.equal(ogType, 'image/jpeg');
+      assert.equal(ogW, '1200');
+      assert.equal(ogH, '630');
+    }
+  } finally {
+    dom.window.close();
+    (globalThis as any).window = prevWin;
+    (globalThis as any).document = prevDoc;
+  }
+
+  // B. Check Express SSR + image binary endpoints generate valid 1200x630 JPEG (zero WebP!)
+  const app = createServerApp({
+    isProd: false,
+    providers: {
+      fetchPosts: async () => posts,
+      fetchBranding: async () => null
+    }
+  });
+  const srv = http.createServer(app);
+  await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
+
+  try {
+    for (const p of posts.slice(0, 3)) {
+      const html = await (await fetch(`${baseUrl}/blog/${p.slug}`)).text();
+      const ogImg = extractMeta(html, 'property', 'og:image')!;
+      assert.match(ogImg, /^https:\/\/isezerano\.online\/og-blog\/.+\.jpg$/);
+      assert.equal(extractMeta(html, 'property', 'og:image:type'), 'image/jpeg');
+      assert.equal(extractMeta(html, 'property', 'og:image:width'), '1200');
+      assert.equal(extractMeta(html, 'property', 'og:image:height'), '630');
+
+      const imgRes = await fetch(`${baseUrl}${new URL(ogImg).pathname}`);
+      assert.equal(imgRes.status, 200);
+      assert.equal(imgRes.headers.get('content-type'), 'image/jpeg');
+      const imgBuf = Buffer.from(await imgRes.arrayBuffer());
+      assert.equal(sniffImageMimeFromBuffer(imgBuf)?.mimeType, 'image/jpeg');
+      assert.deepEqual(readImageDimensionsFromBuffer(imgBuf, 'image/jpeg'), { width: 1200, height: 630 });
+
+      // Specifically inspect the 255x197 framed card center vs outer blurred background:
+      // Center pixel (600, 315) must remain the preserved bright yellow marker, and top frame bar (600, 210) must be crisp white matte (#f8fafc)
+      if (p.id === 'real_255_webp_reb') {
+        const { data: pxData, info } = await sharp(imgBuf).raw().toBuffer({ resolveWithObject: true });
+        assert.equal(info.width, 1200);
+        assert.equal(info.height, 630);
+        const centerIdx = (315 * 1200 + 600) * 3;
+        assert.ok(pxData[centerIdx] > 200 && pxData[centerIdx + 1] > 170 && pxData[centerIdx + 2] < 80, 'Center 255x197 content must remain crisp');
+        // Just outside the 197px tall image (at y = 315 - 104 = 211) lies the crisp light frame matte (#f8fafc)
+        const matteIdx = (211 * 1200 + 600) * 3;
+        assert.ok(pxData[matteIdx] > 220 && pxData[matteIdx + 1] > 220 && pxData[matteIdx + 2] > 220, '255x197 image must sit in a crisp unstretched matte frame');
+        // Far outer corner (50, 50) lies on the darkened blurred backdrop (dark green/slate, never white)
+        const bgIdx = (50 * 1200 + 50) * 3;
+        assert.ok(pxData[bgIdx] < 100 && pxData[bgIdx + 1] < 120, 'Outer backdrop must be darkened atmospheric blur');
+      }
+
+      // Specifically verify portrait 953x1200 keeps top red stripe intact inside frame instead of cropping head
+      if (p.id === 'real_portrait_jpg') {
+        const { data: pxData } = await sharp(imgBuf).raw().toBuffer({ resolveWithObject: true });
+        // Scaled portrait is ~442x556 centered at y = 37..593; top stripe inside portrait appears near y = 55
+        const topStripeIdx = (55 * 1200 + 600) * 3;
+        assert.ok(pxData[topStripeIdx] > 160 && pxData[topStripeIdx + 1] < 90, 'Portrait top subject must not be cropped off');
+      }
+    }
+
+    // C. Verify all real published Firestore articles (all 12) when reachable
+    const livePosts = await fetchPublishedBlogPostsFromFirestore('isezerano-news', 10000).catch(() => []);
+    if (livePosts.length > 0) {
+      const liveDist = fs.mkdtempSync(path.join(os.tmpdir(), 'isezerano-all-live-1200x630-'));
+      try {
+        fs.writeFileSync(path.join(liveDist, 'index.html'), fs.readFileSync('index.html', 'utf8'), 'utf8');
+        const pre = await prerenderStaticBlogDist({
+          distDir: liveDist,
+          origin: 'https://isezerano.online',
+          posts: livePosts,
+          branding: null
+        });
+        assert.equal(pre.prerenderedCount, livePosts.length);
+        for (const item of pre.generatedFiles) {
+          assert.match(item.ogImageUrl, /^https:\/\/isezerano\.online\/og-blog\/.+\.(jpg|png)$/i);
+          assert.equal(item.ogImageUrl.includes('.webp'), false);
+          assert.ok(item.imagePath && fs.existsSync(item.imagePath));
+          const buf = fs.readFileSync(item.imagePath);
+          const sniff = sniffImageMimeFromBuffer(buf);
+          assert.ok(sniff && (sniff.mimeType === 'image/jpeg' || sniff.mimeType === 'image/png'));
+          assert.deepEqual(readImageDimensionsFromBuffer(buf, sniff.mimeType), { width: 1200, height: 630 });
+        }
+        console.log(`✓ 11. All ${livePosts.length} live Firestore published articles verified with 1200x630 JPEG/PNG social cards (zero WebP)`);
+      } finally {
+        fs.rmSync(liveDist, { recursive: true, force: true });
+      }
+    }
+  } finally {
+    await new Promise<void>((resolve, reject) => srv.close((err) => (err ? reject(err) : resolve())));
+  }
+
+  console.log('✓ 10. Verified WebP->JPEG conversion, 255x197 unstretched matte framing, 953x1200 portrait framing & future WebP URL routing');
 }
 
 async function run(): Promise<void> {
@@ -1396,6 +1845,8 @@ async function run(): Promise<void> {
   await testGlobalSeoReliabilityAndProtection();
   await testGenericArticleDescriptionAndImagePermanentRemoval();
   await testOldBannerAndPhraseCannotLeakIntoArticles();
+  await testAllFiveSocialPlatformsAndMetadataIntegrity();
+  await testWebpTranscodeSmallAndPortraitSocialCards();
   console.log('\nALL SOCIAL CRAWLER METADATA TESTS PASSED!');
 }
 

@@ -244,7 +244,7 @@ function testFoucScriptCssAndIntegrations() {
   assert.match(designMgrSrc, /var\(--app-success-bg\)/);
   assert.match(designMgrSrc, /var\(--app-success-text\)/);
 
-  const modalSrc = fs.readFileSync(path.resolve('src/components/AnnouncementDetailModal.tsx'), 'utf8');
+  const modalSrc = fs.readFileSync(path.resolve('src/components/NotificationBell.tsx'), 'utf8');
   assert.match(modalSrc, /theme-modal-overlay/);
   assert.match(modalSrc, /theme-modal-card/);
 
@@ -339,7 +339,7 @@ async function testDomApplicationAndComponentRenders() {
     const { AuthProvider } = await import('../src/context/AuthContext');
     const { WebsiteDesignProvider } = await import('../src/context/WebsiteDesignContext');
     const { ColorAppearanceManager } = await import('../src/components/ColorAppearanceManager');
-    const { AnnouncementDetailModal } = await import('../src/components/AnnouncementDetailModal');
+    const { AnnouncementDetailModal } = await import('../src/components/NotificationBell');
 
     const unauthHtml = renderToString(
       React.createElement(

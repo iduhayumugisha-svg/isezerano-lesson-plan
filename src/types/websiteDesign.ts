@@ -6,30 +6,50 @@ import {
   WhatsAppContactSettings,
   DEFAULT_WHATSAPP_CONTACT
 } from '../utils/whatsappUtils';
-import {
-  CategoryFontWeight,
-  CategoryStylingMode,
-  CategoryItemStyle,
-  CategoryNavAppearanceSettings,
-  DEFAULT_ALL_NEWS_LABEL,
-  DEFAULT_CATEGORY_NAV_APPEARANCE
-} from '../utils/categoryStyleUtils';
 
 export type {
   WhatsAppButtonPosition,
   WhatsAppButtonSize,
   WhatsAppButtonShape,
   WhatsAppButtonDisplayMode,
-  WhatsAppContactSettings,
-  CategoryFontWeight,
-  CategoryStylingMode,
-  CategoryItemStyle,
-  CategoryNavAppearanceSettings
+  WhatsAppContactSettings
 };
-export {
-  DEFAULT_WHATSAPP_CONTACT,
-  DEFAULT_ALL_NEWS_LABEL,
-  DEFAULT_CATEGORY_NAV_APPEARANCE
+export { DEFAULT_WHATSAPP_CONTACT };
+
+export type CategoryFontWeight = 'normal' | 'medium' | 'bold';
+export type CategoryStylingMode = 'all' | 'individual';
+
+export interface CategoryItemStyle {
+  fontSize: number;
+  textColor: string;
+  backgroundColor: string;
+  fontWeight: CategoryFontWeight;
+  activeTextColor?: string;
+  activeBackgroundColor?: string;
+}
+
+export interface CategoryNavAppearanceSettings {
+  mode: CategoryStylingMode;
+  fontSize: number;
+  textColor: string;
+  backgroundColor: string;
+  fontWeight: CategoryFontWeight;
+  activeTextColor: string;
+  activeBackgroundColor: string;
+  perCategory: Record<string, Partial<CategoryItemStyle>>;
+}
+
+export const DEFAULT_ALL_NEWS_LABEL = 'All News';
+
+export const DEFAULT_CATEGORY_NAV_APPEARANCE: CategoryNavAppearanceSettings = {
+  mode: 'all',
+  fontSize: 14,
+  textColor: '#334155',
+  backgroundColor: 'transparent',
+  fontWeight: 'medium',
+  activeTextColor: '#0f766e',
+  activeBackgroundColor: 'transparent',
+  perCategory: {}
 };
 
 export type AppearanceMode = 'light' | 'dark' | 'system';
@@ -156,6 +176,19 @@ export interface WebsiteBrandingSettings {
   homepageCustomNote?: string;      // Optional custom administrator note/content
 }
 
+export interface WebsiteFooterSettings {
+  introDescription: string;      // Custom footer description/intro text (empty inherits websiteDescription/footerTagline)
+  portalNotice: string;          // Footer portal notice beside Globe icon
+  additionalNotice: string;      // Optional additional footer notice/message (hidden when empty)
+  adminLinkLabel: string;        // Label for Admin Portal link in footer
+  sectionsHeading: string;       // Heading for Navigation/Sections column
+  legalHeading: string;          // Heading for Contact & Legal column
+  contactLinkLabel: string;      // Optional label override for Contact link (empty uses localized default)
+  privacyLinkLabel: string;      // Optional label override for Privacy link (empty uses localized default)
+  termsLinkLabel: string;        // Optional label override for Terms link (empty uses localized default)
+  copyrightText: string;         // Footer copyright line (empty inherits branding.footerCopyright)
+}
+
 export type SectionType = 
   | 'masthead' 
   | 'hero' 
@@ -239,10 +272,24 @@ export interface WebsiteDesignSettings {
   homepageSections?: HomepageSectionConfig[];
   navigationMenus?: NavigationMenuItem[];
   whatsappContact?: WhatsAppContactSettings;
+  footerSettings?: WebsiteFooterSettings;
   versionHistory?: WebsiteDesignVersion[];
   updatedAt: string;
   updatedBy: string;
 }
+
+export const DEFAULT_WEBSITE_FOOTER_SETTINGS: WebsiteFooterSettings = {
+  introDescription: '',
+  portalNotice: 'Independent Digital News & Information Portal',
+  additionalNotice: '',
+  adminLinkLabel: 'Admin Portal',
+  sectionsHeading: 'News & Sections',
+  legalHeading: 'Contact & Legal',
+  contactLinkLabel: '',
+  privacyLinkLabel: '',
+  termsLinkLabel: '',
+  copyrightText: ''
+};
 
 export const DEFAULT_WEBSITE_BRANDING: WebsiteBrandingSettings = {
   platformTitle: 'ISEZERANO ONLINE',
@@ -480,6 +527,7 @@ export const DEFAULT_WEBSITE_DESIGN: WebsiteDesignSettings = {
   homepageSections: DEFAULT_HOMEPAGE_SECTIONS,
   navigationMenus: DEFAULT_NAVIGATION_MENUS,
   whatsappContact: DEFAULT_WHATSAPP_CONTACT,
+  footerSettings: DEFAULT_WEBSITE_FOOTER_SETTINGS,
   versionHistory: [],
   updatedAt: '2026-01-01T00:00:00.000Z',
   updatedBy: 'system'

@@ -14,6 +14,7 @@ import {
   NavigationMenuItem,
   WebsiteDesignVersion,
   WhatsAppContactSettings,
+  WebsiteFooterSettings,
   DEFAULT_WEBSITE_DESIGN,
   DEFAULT_WEBSITE_COLORS,
   DEFAULT_APPEARANCE_STATE,
@@ -23,10 +24,15 @@ import {
   DEFAULT_CATEGORY_NAV_APPEARANCE,
   DEFAULT_HOMEPAGE_SECTIONS,
   DEFAULT_NAVIGATION_MENUS,
-  DEFAULT_WHATSAPP_CONTACT
+  DEFAULT_WHATSAPP_CONTACT,
+  DEFAULT_WEBSITE_FOOTER_SETTINGS
 } from '../types/websiteDesign';
 import { normalizeWhatsAppSettings, validateAndNormalizeWhatsAppNumber } from '../utils/whatsappUtils';
-import { normalizeCategoryNavSettings } from '../utils/categoryStyleUtils';
+import {
+  normalizeCategoryNavSettings,
+  normalizeFooterSettings,
+  normalizeHomepageSections
+} from '../utils/websiteDesignUtils';
 import {
   APPEARANCE_THEME_PRESETS,
   DEFAULT_DARK_COLORS,
@@ -101,8 +107,14 @@ interface WebsiteDesignContextType {
     summaryNote?: string
   ) => Promise<{ success: boolean; error?: string }>;
 
+  // Footer Settings Actions
+  saveFooterSettings: (
+    nextSettings: WebsiteFooterSettings,
+    summaryNote?: string
+  ) => Promise<{ success: boolean; error?: string }>;
+
   // Reset & Undo Actions
-  resetSectionToDefault: (section: 'branding' | 'colors' | 'appearance' | 'typography' | 'logo' | 'categoryNav' | 'layout' | 'menus' | 'whatsapp' | 'all') => void;
+  resetSectionToDefault: (section: 'branding' | 'colors' | 'appearance' | 'typography' | 'logo' | 'categoryNav' | 'layout' | 'menus' | 'whatsapp' | 'footer' | 'all') => void;
   resetSingleField: (section: 'branding' | 'colors' | 'appearance' | 'typography' | 'logo' | 'categoryNav' | 'layout', fieldKey: string) => void;
   setPreviewingDraft: (preview: boolean) => void;
   cancelDraft: () => void;
@@ -119,6 +131,7 @@ interface WebsiteDesignContextType {
   homepageSections: HomepageSectionConfig[];
   navigationMenus: NavigationMenuItem[];
   whatsappContact: WhatsAppContactSettings;
+  footerSettings: WebsiteFooterSettings;
   versionHistory: WebsiteDesignVersion[];
   logoUrl: string;
   logoSettings: WebsiteLogoSettings;
@@ -497,7 +510,7 @@ export const WebsiteDesignProvider: React.FC<{ children: React.ReactNode }> = ({
   const updateDraftHomepageSections = (sections: HomepageSectionConfig[]) => {
     setDraftSettings(prev => ({
       ...prev,
-      homepageSections: sections
+      homepageSections: normalizeHomepageSections(sections)
     }));
     setIsDraftDirty(true);
     isDraftDirtyRef.current = true;
@@ -505,7 +518,7 @@ export const WebsiteDesignProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const reorderHomepageSection = (sectionId: string, direction: 'up' | 'down') => {
     setDraftSettings(prev => {
-      const currentSections = [...(prev.homepageSections || DEFAULT_HOMEPAGE_SECTIONS)];
+      const currentSections = normalizeHomepageSections(prev.homepageSections);
       currentSections.sort((a, b) => a.order - b.order);
       const index = currentSections.findIndex(s => s.id === sectionId);
       if (index === -1) return prev;
@@ -540,7 +553,7 @@ export const WebsiteDesignProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const toggleHomepageSection = (sectionId: string, enabled?: boolean) => {
     setDraftSettings(prev => {
-      const currentSections = [...(prev.homepageSections || DEFAULT_HOMEPAGE_SECTIONS)];
+      const currentSections = normalizeHomepageSections(prev.homepageSections);
       const updated = currentSections.map(s => {
         if (s.id === sectionId) {
           return { ...s, enabled: enabled !== undefined ? enabled : !s.enabled };
@@ -558,7 +571,7 @@ export const WebsiteDesignProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const updateHomepageSectionOption = (sectionId: string, optionKey: string, value: boolean) => {
     setDraftSettings(prev => {
-      const currentSections = [...(prev.homepageSections || DEFAULT_HOMEPAGE_SECTIONS)];
+      const currentSections = normalizeHomepageSections(prev.homepageSections);
       const updated = currentSections.map(s => {
         if (s.id === sectionId) {
           return {
@@ -592,7 +605,7 @@ export const WebsiteDesignProvider: React.FC<{ children: React.ReactNode }> = ({
   // --- NO-CODE SECTION ACTIONS ---
   const addHomepageSection = (newSec: HomepageSectionConfig) => {
     setDraftSettings(prev => {
-      const current = prev.homepageSections || DEFAULT_HOMEPAGE_SECTIONS;
+      const current = normalizeHomepageSections(prev.homepageSections);
       const maxOrder = current.reduce((max, s) => Math.max(max, s.order || 0), 0);
       const sectionWithOrder: HomepageSectionConfig = {
         ...newSec,
@@ -609,7 +622,7 @@ export const WebsiteDesignProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const updateHomepageSection = (sectionId: string, updates: Partial<HomepageSectionConfig>) => {
     setDraftSettings(prev => {
-      const current = prev.homepageSections || DEFAULT_HOMEPAGE_SECTIONS;
+      const current = normalizeHomepageSections(prev.homepageSections);
       const updated = current.map(s => {
         if (s.id === sectionId) {
           return {
@@ -632,7 +645,7 @@ export const WebsiteDesignProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const deleteHomepageSection = (sectionId: string) => {
     setDraftSettings(prev => {
-      const current = prev.homepageSections || DEFAULT_HOMEPAGE_SECTIONS;
+      const current = normalizeHomepageSections(prev.homepageSections);
       const filtered = current.filter(s => s.id !== sectionId);
       const reindexed = filtered.map((s, idx) => ({ ...s, order: idx + 1 }));
       return {
@@ -646,7 +659,7 @@ export const WebsiteDesignProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const updateHomepageSectionContent = (sectionId: string, contentUpdates: Partial<SectionCustomContent>) => {
     setDraftSettings(prev => {
-      const current = prev.homepageSections || DEFAULT_HOMEPAGE_SECTIONS;
+      const current = normalizeHomepageSections(prev.homepageSections);
       const updated = current.map(s => {
         if (s.id === sectionId) {
           return {
@@ -851,7 +864,67 @@ export const WebsiteDesignProvider: React.FC<{ children: React.ReactNode }> = ({
     }
   };
 
-  const resetSectionToDefault = (section: 'branding' | 'colors' | 'appearance' | 'typography' | 'logo' | 'categoryNav' | 'layout' | 'menus' | 'whatsapp' | 'all') => {
+  const saveFooterSettings = async (
+    nextSettings: WebsiteFooterSettings,
+    summaryNote?: string
+  ): Promise<{ success: boolean; error?: string }> => {
+    const normalizedFooter = normalizeFooterSettings(nextSettings);
+    const nextCopyright =
+      normalizedFooter.copyrightText || DEFAULT_WEBSITE_BRANDING.footerCopyright;
+
+    setIsPublishing(true);
+    try {
+      const adminUid = user?.uid || user?.email || 'admin';
+      const updatedTimestamp = new Date().toISOString();
+      const baseBranding = publishedSettings.branding || DEFAULT_WEBSITE_BRANDING;
+      const updatedBranding: WebsiteBrandingSettings = {
+        ...baseBranding,
+        footerCopyright: nextCopyright
+      };
+
+      const nextPublished: WebsiteDesignSettings = {
+        ...publishedSettings,
+        branding: updatedBranding,
+        footerSettings: normalizedFooter,
+        updatedAt: updatedTimestamp,
+        updatedBy: adminUid
+      };
+
+      const result = await saveWebsiteDesignSettings(
+        nextPublished,
+        adminUid,
+        summaryNote || 'Updated website footer text settings'
+      );
+
+      if (!result.success) {
+        return {
+          success: false,
+          error: result.error || 'Failed to save Footer Settings to Cloud Firestore.'
+        };
+      }
+
+      setPublishedSettings(nextPublished);
+      setDraftSettings((prev) => ({
+        ...prev,
+        branding: {
+          ...(prev.branding || DEFAULT_WEBSITE_BRANDING),
+          footerCopyright: nextCopyright
+        },
+        footerSettings: normalizedFooter,
+        updatedAt: updatedTimestamp,
+        updatedBy: adminUid
+      }));
+
+      return { success: true };
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Save error';
+      return { success: false, error: message };
+    } finally {
+      setIsPublishing(false);
+    }
+  };
+
+  const resetSectionToDefault = (section: 'branding' | 'colors' | 'appearance' | 'typography' | 'logo' | 'categoryNav' | 'layout' | 'menus' | 'whatsapp' | 'footer' | 'all') => {
     setDraftSettings(prev => {
       let updated = { ...prev };
       if (section === 'branding' || section === 'all') {
@@ -880,6 +953,13 @@ export const WebsiteDesignProvider: React.FC<{ children: React.ReactNode }> = ({
       }
       if (section === 'whatsapp' || section === 'all') {
         updated.whatsappContact = { ...DEFAULT_WHATSAPP_CONTACT };
+      }
+      if (section === 'footer' || section === 'all') {
+        updated.footerSettings = { ...DEFAULT_WEBSITE_FOOTER_SETTINGS };
+        updated.branding = {
+          ...(updated.branding || DEFAULT_WEBSITE_BRANDING),
+          footerCopyright: DEFAULT_WEBSITE_BRANDING.footerCopyright
+        };
       }
       applyDesignCssVariables(updated);
       return updated;
@@ -1083,6 +1163,7 @@ export const WebsiteDesignProvider: React.FC<{ children: React.ReactNode }> = ({
         resetNavigationMenusToDefault,
         updateDraftWhatsAppContact,
         saveWhatsAppContactSettings,
+        saveFooterSettings,
         resetSectionToDefault,
         resetSingleField,
         setPreviewingDraft: setIsPreviewingDraft,
@@ -1095,9 +1176,10 @@ export const WebsiteDesignProvider: React.FC<{ children: React.ReactNode }> = ({
         reloadSettings: loadSettings,
         branding: activeSettings.branding || DEFAULT_WEBSITE_BRANDING,
         categoryNav: normalizeCategoryNavSettings(activeSettings.categoryNav),
-        homepageSections: activeSettings.homepageSections || DEFAULT_HOMEPAGE_SECTIONS,
+        homepageSections: normalizeHomepageSections(activeSettings.homepageSections),
         navigationMenus: activeSettings.navigationMenus || DEFAULT_NAVIGATION_MENUS,
         whatsappContact: normalizeWhatsAppSettings(publishedSettings.whatsappContact),
+        footerSettings: normalizeFooterSettings(activeSettings.footerSettings),
         versionHistory: activeSettings.versionHistory || [],
         logoUrl: activeSettings.logo.logoUrl || DEFAULT_WEBSITE_LOGO.logoUrl,
         logoSettings: activeSettings.logo,

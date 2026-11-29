@@ -16,6 +16,7 @@ import {
   isSafeAdScriptUrl,
   normalizeFloatingVideoAdConfig,
   sanitizeAdCodePayload,
+  shouldExecuteThirdPartyAdScripts,
   shouldSkipDuplicateOverlayScript
 } from '../utils/inArticleAdUtils';
 
@@ -67,8 +68,12 @@ export const GlobalAdScripts: React.FC<GlobalAdScriptsProps> = ({ currentPage })
     if (typeof document === 'undefined' || typeof window === 'undefined') return;
     const isAdminRoute =
       currentPage === 'admin' || window.location.pathname.toLowerCase().startsWith('/admin');
+    const canExecuteThirdPartyAds = shouldExecuteThirdPartyAdScripts();
     const shouldLoadFloatingVideo = Boolean(
-      !isAdminRoute && adsSettings.masterEnabled && floatingVideoConfig.enabled
+      !isAdminRoute &&
+        canExecuteThirdPartyAds &&
+        adsSettings.masterEnabled &&
+        floatingVideoConfig.enabled
     );
 
     if (!shouldLoadFloatingVideo) {
@@ -82,7 +87,7 @@ export const GlobalAdScripts: React.FC<GlobalAdScriptsProps> = ({ currentPage })
     let cancelled = false;
 
     const timerId = setTimeout(() => {
-      if (cancelled) return;
+      if (cancelled || !shouldExecuteThirdPartyAdScripts()) return;
       if (
         executedGlobalScriptSources.has(FLOATING_VIDEO_SCRIPT_KEY) ||
         document.querySelector('script[src*="conventionalresponse.com/bAXuVDs/"]')
@@ -100,6 +105,9 @@ export const GlobalAdScripts: React.FC<GlobalAdScriptsProps> = ({ currentPage })
       s.async = true;
       s.referrerPolicy = 'no-referrer-when-downgrade';
       s.setAttribute('data-isezerano-global-ad', 'hilltopads-video-slider');
+      s.onerror = () => {
+        s.remove();
+      };
 
       executedGlobalScriptSources.add(FLOATING_VIDEO_SCRIPT_KEY);
       targetParent.appendChild(s);
@@ -120,7 +128,9 @@ export const GlobalAdScripts: React.FC<GlobalAdScriptsProps> = ({ currentPage })
 
     installIntrusivePopunderDomGuard();
 
-    if (!adsSettings.masterEnabled || !globalConfig?.enabled) return;
+    if (!adsSettings.masterEnabled || !globalConfig?.enabled || !shouldExecuteThirdPartyAdScripts()) {
+      return;
+    }
 
     const rawCode = sanitizeAdCodePayload(globalConfig.code);
     if (!rawCode) return;
@@ -194,6 +204,9 @@ export const GlobalAdScripts: React.FC<GlobalAdScriptsProps> = ({ currentPage })
       }
       newScript.referrerPolicy = 'no-referrer-when-downgrade';
       newScript.setAttribute('data-isezerano-global-ad', globalConfig.provider);
+      newScript.onerror = () => {
+        newScript.remove();
+      };
       if (oldScript.textContent) {
         newScript.textContent = oldScript.textContent;
       }

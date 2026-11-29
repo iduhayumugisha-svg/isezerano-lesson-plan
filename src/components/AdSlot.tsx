@@ -1,15 +1,16 @@
 import React, { useEffect, useState, useRef, useCallback } from 'react';
-import { AdPlacement, AdsSettings } from '../types/platform';
+import {
+  AdPlacement,
+  AdsSettings,
+  DEFAULT_ADS_DISPLAY_SETTINGS,
+  normalizeAdsDisplaySettings
+} from '../types/platform';
 import {
   getAdsSettings,
   getCachedAdsSettingsSync,
   hasCachedAdsSettingsSync,
   subscribeToAdsSettings
 } from '../services/siteSettingsService';
-import {
-  DEFAULT_ADS_DISPLAY_SETTINGS,
-  normalizeAdsDisplaySettings
-} from '../utils/displaySettingsUtils';
 import {
   extractBareSafeDirectLinkUrl,
   hasRenderableAdCode,
@@ -19,6 +20,7 @@ import {
   isSafeAdScriptUrl,
   sanitizeAdCodePayload,
   sanitizeStaticAdElement,
+  shouldExecuteThirdPartyAdScripts,
   shouldSkipDuplicateOverlayScript
 } from '../utils/inArticleAdUtils';
 import { ExternalLink, Sparkles } from 'lucide-react';
@@ -67,6 +69,15 @@ function buildExecutableScriptElement(oldScript: HTMLScriptElement): HTMLScriptE
   });
   newScript.async = oldScript.hasAttribute('async');
   newScript.referrerPolicy = 'no-referrer-when-downgrade';
+  if (src) {
+    newScript.addEventListener(
+      'error',
+      () => {
+        newScript.remove();
+      },
+      { once: true }
+    );
+  }
   if (!src && oldScript.textContent) {
     newScript.textContent = oldScript.textContent;
   }
@@ -321,8 +332,10 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
         slotConfig.type === 'banner' &&
         isSafeAdAssetOrClickUrl(slotConfig.imageUrl)
     );
+    const canExecuteThirdPartyAds = shouldExecuteThirdPartyAdScripts();
     const isCodeSlotActive = Boolean(
       !isAdminRoute &&
+        canExecuteThirdPartyAds &&
         isAboveFooter &&
         adsSettings.masterEnabled &&
         slotConfig &&
@@ -594,6 +607,7 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
   const hasCustomBanner =
     slotConfig.type === 'banner' && isSafeAdAssetOrClickUrl(slotConfig.imageUrl);
   const hasCustomCode =
+    shouldExecuteThirdPartyAdScripts() &&
     slotConfig.type === 'code' &&
     !extractBareSafeDirectLinkUrl(slotConfig.code) &&
     hasRenderableAdCode(slotConfig.code);

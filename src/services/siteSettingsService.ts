@@ -13,9 +13,9 @@ import {
   DEFAULT_GLOBAL_AD_SCRIPT_CONFIG,
   DEFAULT_HOMEPAGE_IN_FEED_ADS_SETTINGS,
   DEFAULT_IN_ARTICLE_ADS_SETTINGS,
-  DEFAULT_IN_ARTICLE_VAST_VIDEO_AD_CONFIG
+  DEFAULT_IN_ARTICLE_VAST_VIDEO_AD_CONFIG,
+  normalizeAdsDisplaySettings
 } from '../types/platform';
-import { normalizeAdsDisplaySettings } from '../utils/displaySettingsUtils';
 import {
   normalizeFloatingVideoAdConfig,
   normalizeGlobalAdScriptConfig,
@@ -24,7 +24,7 @@ import {
   normalizeInArticleVastVideoAdConfig,
   normalizeStandardAdSlotConfig
 } from '../utils/inArticleAdUtils';
-import { isAuthorizedAdminEmail } from './authService';
+import { isAuthorizedAdminEmail } from '../context/AuthContext';
 
 // ==================== ADS SETTINGS ====================
 const ADS_STORAGE_KEY = 'isezerano_ads_settings';

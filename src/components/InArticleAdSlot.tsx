@@ -16,6 +16,7 @@ import {
   sanitizeAdCodePayload,
   sanitizeAdConfigText,
   sanitizeStaticAdElement,
+  shouldExecuteThirdPartyAdScripts,
   shouldSkipDuplicateOverlayScript
 } from '../utils/inArticleAdUtils';
 
@@ -63,6 +64,15 @@ function buildExecutableScriptElement(oldScript: HTMLScriptElement): HTMLScriptE
   });
   newScript.async = oldScript.hasAttribute('async');
   newScript.referrerPolicy = 'no-referrer-when-downgrade';
+  if (src) {
+    newScript.addEventListener(
+      'error',
+      () => {
+        newScript.remove();
+      },
+      { once: true }
+    );
+  }
   if (!src && oldScript.textContent) {
     newScript.textContent = oldScript.textContent;
   }
@@ -209,8 +219,11 @@ export const InArticleAdSlot: React.FC<InArticleAdSlotProps> = ({
 
   const sanitizedCode = isDirectLinkMode ? '' : sanitizeAdCodePayload(normalizedSlot.code);
   const isSlotReady = isInArticleSlotRenderable(normalizedSlot);
+  const canExecuteThirdPartyAds = shouldExecuteThirdPartyAdScripts();
   const isEnabled = Boolean(
-    isSlotReady && (normalizedSlot.mobileEnabled || normalizedSlot.desktopEnabled)
+    isSlotReady &&
+      (isDirectLinkMode || canExecuteThirdPartyAds) &&
+      (normalizedSlot.mobileEnabled || normalizedSlot.desktopEnabled)
   );
   const [thumbFailed, setThumbFailed] = useState(false);
 

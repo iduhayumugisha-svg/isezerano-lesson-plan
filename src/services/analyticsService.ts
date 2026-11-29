@@ -109,6 +109,7 @@ export const initGoogleAnalytics = (): void => {
     if (!existingScript) {
       const script = document.createElement('script');
       script.async = true;
+      script.crossOrigin = 'anonymous';
       script.src = `https://www.googletagmanager.com/gtag/js?id=${measurementId}`;
       script.onload = () => {
         window.__ga4_initialized = true;

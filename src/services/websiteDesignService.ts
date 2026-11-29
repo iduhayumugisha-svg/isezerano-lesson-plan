@@ -9,7 +9,12 @@ import {
   WebsiteDesignVersion
 } from '../types/websiteDesign';
 import { normalizeWhatsAppSettings, sanitizeHexColor } from '../utils/whatsappUtils';
-import { normalizeCategoryNavSettings, resolveAllNewsLabel } from '../utils/categoryStyleUtils';
+import {
+  normalizeCategoryNavSettings,
+  normalizeFooterSettings,
+  normalizeHomepageSections,
+  resolveAllNewsLabel
+} from '../utils/websiteDesignUtils';
 import {
   BORDER_RADIUS_MAP,
   SPACING_DENSITY_MAP,
@@ -20,7 +25,7 @@ import {
   resolveEffectiveColors
 } from '../utils/appearanceUtils';
 import { initFirestoreIfConfigured, getFirebaseApp, CANONICAL_FIREBASE_CONFIG } from '../config/firebase';
-import { isAuthorizedAdminEmail } from './authService';
+import { isAuthorizedAdminEmail } from '../context/AuthContext';
 
 const DESIGN_STORAGE_KEY = 'isezerano_website_design';
 
@@ -181,9 +186,10 @@ export const getCachedWebsiteDesignSettingsSync = (): WebsiteDesignSettings => {
         typography: mergeTypographyWithDefaults(parsed.typography, parsed.colors),
         logo: { ...DEFAULT_WEBSITE_DESIGN.logo, ...(parsed.logo || {}) },
         categoryNav: normalizeCategoryNavSettings(parsed.categoryNav),
-        homepageSections: parsed.homepageSections || DEFAULT_HOMEPAGE_SECTIONS,
+        homepageSections: normalizeHomepageSections(parsed.homepageSections),
         navigationMenus: normalizeNavigationMenus(parsed.navigationMenus),
         whatsappContact: normalizeWhatsAppSettings(parsed.whatsappContact),
+        footerSettings: normalizeFooterSettings(parsed.footerSettings),
         versionHistory: parsed.versionHistory || [],
         updatedAt: parsed.updatedAt || DEFAULT_WEBSITE_DESIGN.updatedAt,
         updatedBy: parsed.updatedBy || 'local'
@@ -220,7 +226,7 @@ export const DESIGN_PUBLIC_REST_URL =
   'https://firestore.googleapis.com/v1/projects/isezerano-news/databases/(default)/documents/appSettings/website_design' +
   '?mask.fieldPaths=branding&mask.fieldPaths=colors&mask.fieldPaths=appearance&mask.fieldPaths=typography' +
   '&mask.fieldPaths=logo&mask.fieldPaths=categoryNav&mask.fieldPaths=homepageSections' +
-  '&mask.fieldPaths=navigationMenus&mask.fieldPaths=whatsappContact' +
+  '&mask.fieldPaths=navigationMenus&mask.fieldPaths=whatsappContact&mask.fieldPaths=footerSettings' +
   '&mask.fieldPaths=updatedAt&mask.fieldPaths=updatedBy';
 
 export const normalizeWebsiteDesignPayload = (
@@ -237,9 +243,10 @@ export const normalizeWebsiteDesignPayload = (
   typography: mergeTypographyWithDefaults(data.typography, data.colors),
   logo: { ...DEFAULT_WEBSITE_DESIGN.logo, ...(data.logo || {}) },
   categoryNav: normalizeCategoryNavSettings(data.categoryNav),
-  homepageSections: data.homepageSections || DEFAULT_HOMEPAGE_SECTIONS,
+  homepageSections: normalizeHomepageSections(data.homepageSections),
   navigationMenus: normalizeNavigationMenus(data.navigationMenus),
   whatsappContact: normalizeWhatsAppSettings(data.whatsappContact),
+  footerSettings: normalizeFooterSettings(data.footerSettings),
   versionHistory: data.versionHistory || fallbackHistory,
   updatedAt: data.updatedAt || new Date().toISOString(),
   updatedBy: data.updatedBy || 'admin'
@@ -386,11 +393,14 @@ export const saveWebsiteDesignSettings = async (
     typography: { ...settings.typography },
     logo: { ...settings.logo },
     categoryNav: normalizeCategoryNavSettings(settings.categoryNav),
-    homepageSections: settings.homepageSections ? JSON.parse(JSON.stringify(settings.homepageSections)) : [],
+    homepageSections: normalizeHomepageSections(
+      settings.homepageSections ? JSON.parse(JSON.stringify(settings.homepageSections)) : undefined
+    ),
     navigationMenus: normalizeNavigationMenus(
       settings.navigationMenus ? JSON.parse(JSON.stringify(settings.navigationMenus)) : undefined
     ),
     whatsappContact: normalizeWhatsAppSettings(settings.whatsappContact),
+    footerSettings: normalizeFooterSettings(settings.footerSettings),
     updatedAt: new Date().toISOString(),
     updatedBy: adminUid
   };
@@ -415,6 +425,9 @@ export const saveWebsiteDesignSettings = async (
       colors: rawSnapshot.colors,
       appearance: rawSnapshot.appearance,
       categoryNav: rawSnapshot.categoryNav,
+      homepageSections: rawSnapshot.homepageSections,
+      navigationMenus: rawSnapshot.navigationMenus,
+      footerSettings: rawSnapshot.footerSettings,
       versionHistory: historySlice,
       updatedAt: new Date().toISOString(),
       updatedBy: adminUid
@@ -523,7 +536,10 @@ export const restoreWebsiteDesignVersion = async (
     const currentSettings = await getWebsiteDesignSettings();
     const restored: WebsiteDesignSettings = {
       ...version.snapshot,
+      homepageSections: normalizeHomepageSections(version.snapshot.homepageSections),
+      navigationMenus: normalizeNavigationMenus(version.snapshot.navigationMenus),
       whatsappContact: normalizeWhatsAppSettings(version.snapshot.whatsappContact),
+      footerSettings: normalizeFooterSettings(version.snapshot.footerSettings),
       versionHistory: currentSettings.versionHistory || [],
       updatedAt: new Date().toISOString(),
       updatedBy: adminUid

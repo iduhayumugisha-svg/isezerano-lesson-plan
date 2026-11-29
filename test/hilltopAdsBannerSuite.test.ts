@@ -7,15 +7,13 @@ import { JSDOM } from 'jsdom';
 import {
   HILLTOPADS_BANNER_HEIGHT,
   HILLTOPADS_BANNER_WIDTH,
-  HILLTOPADS_SCRIPT_SRC,
-  HilltopAdsArticleBanner
-} from '../src/components/HilltopAdsArticleBanner';
-import {
   HILLTOPADS_HEADER_BANNER_HEIGHT,
   HILLTOPADS_HEADER_BANNER_WIDTH,
   HILLTOPADS_HEADER_SCRIPT_SRC,
+  HILLTOPADS_SCRIPT_SRC,
+  HilltopAdsArticleBanner,
   HilltopAdsHeaderBanner
-} from '../src/components/HilltopAdsHeaderBanner';
+} from '../src/components/HilltopAdsBanners';
 import {
   DEFAULT_ADS_SETTINGS,
   HILLTOPADS_MULTITAG_VIDEO_SLIDER_SCRIPT_SRC
@@ -27,8 +25,10 @@ import {
 import { __resetAdsSettingsCacheForTests } from '../src/services/siteSettingsService';
 import {
   detectIntrusivePopunderAdCode,
+  isCrossOriginParentFrame,
   isSafeAdScriptUrl,
-  normalizeFloatingVideoAdConfig
+  normalizeFloatingVideoAdConfig,
+  shouldExecuteThirdPartyAdScripts
 } from '../src/utils/inArticleAdUtils';
 
 const EXPECTED_SRC =
@@ -463,7 +463,6 @@ async function testVimeoRemovalAndMultiTagVideoSliderConfigAndUi(): Promise<void
     'src/components/AdsManager.tsx',
     'src/types/platform.ts',
     'src/services/siteSettingsService.ts',
-    'src/utils/displaySettingsUtils.ts',
     'src/components/GlobalAdScripts.tsx'
   ];
   for (const relPath of filesToAudit) {
@@ -689,6 +688,128 @@ async function testMultiTagVideoSliderRuntimeSingleLoadAndAdminGuard(): Promise<
   console.log('✓ 7. MultiTag Video Slider runtime default-disabled, single-load & /admin cleanup verified');
 }
 
+async function testPreviewAndCrossOriginIframeSuppression(): Promise<void> {
+  const prevWindow = (globalThis as any).window;
+  const prevDocument = (globalThis as any).document;
+  const prevHTMLElement = (globalThis as any).HTMLElement;
+  const prevLocalStorage = (globalThis as any).localStorage;
+  const prevFetch = (globalThis as any).fetch;
+
+  try {
+    // 1. Hostname checks
+    for (const prodUrl of ['https://isezerano.online/', 'https://www.isezerano.online/blog/story']) {
+      const dom = new JSDOM('<!doctype html><html><head></head><body><div id="root"></div></body></html>', {
+        url: prodUrl
+      });
+      (globalThis as any).window = dom.window;
+      assert.equal(isCrossOriginParentFrame(), false);
+      assert.equal(shouldExecuteThirdPartyAdScripts(), true, `${prodUrl} must run third-party ads`);
+    }
+
+    for (const previewUrl of [
+      'https://ais-dev-a7az4u6j4emzxaw3vwjczy-591146875574.europe-west2.run.app/',
+      'https://ais-pre-a7az4u6j4emzxaw3vwjczy-591146875574.europe-west2.run.app/blog/story',
+      'http://localhost:3000/',
+      'http://127.0.0.1:3000/',
+      'https://isezerano-news.web.app/',
+      'https://isezerano-news.firebaseapp.com/'
+    ]) {
+      const dom = new JSDOM('<!doctype html><html><head></head><body><div id="root"></div></body></html>', {
+        url: previewUrl
+      });
+      (globalThis as any).window = dom.window;
+      assert.equal(
+        shouldExecuteThirdPartyAdScripts(),
+        false,
+        `${previewUrl} must suppress cross-origin third-party ad scripts`
+      );
+    }
+
+    // 2. Cross-origin iframe check even on production domain
+    const fakeCrossOriginTop = {
+      get location() {
+        throw new Error('Blocked a frame with origin from accessing a cross-origin frame.');
+      }
+    };
+    const fakeSelf = {};
+    (globalThis as any).window = {
+      self: fakeSelf,
+      top: fakeCrossOriginTop,
+      location: new URL('https://isezerano.online/')
+    };
+    assert.equal(isCrossOriginParentFrame(), true);
+    assert.equal(shouldExecuteThirdPartyAdScripts(), false);
+
+    // 3. Full component mount on AI Studio preview host injects zero third-party ad scripts
+    const previewDom = new JSDOM('<!doctype html><html><head></head><body><div id="root"></div></body></html>', {
+      url: 'https://ais-dev-a7az4u6j4emzxaw3vwjczy-591146875574.europe-west2.run.app/'
+    });
+    (globalThis as any).window = previewDom.window;
+    (globalThis as any).document = previewDom.window.document;
+    (globalThis as any).HTMLElement = previewDom.window.HTMLElement;
+    (globalThis as any).localStorage = previewDom.window.localStorage;
+    (globalThis as any).fetch = async () => ({
+      ok: true,
+      json: async () => ({
+        fields: {
+          masterEnabled: { booleanValue: true },
+          floatingVideoAd: {
+            mapValue: {
+              fields: {
+                enabled: { booleanValue: true }
+              }
+            }
+          }
+        }
+      })
+    });
+
+    __resetAdsSettingsCacheForTests(true);
+    __resetGlobalAdScriptsCacheForTests();
+    previewDom.window.localStorage.setItem(
+      'isezerano_ads_settings',
+      JSON.stringify({
+        masterEnabled: true,
+        floatingVideoAd: { enabled: true }
+      })
+    );
+
+    const rootEl = previewDom.window.document.getElementById('root')!;
+    const root = createRoot(rootEl);
+    root.render(
+      React.createElement(
+        React.Fragment,
+        null,
+        React.createElement(GlobalAdScripts, { currentPage: 'home' }),
+        React.createElement(HilltopAdsHeaderBanner, { currentPage: 'home' }),
+        React.createElement(HilltopAdsArticleBanner, { articleId: 'preview-post' })
+      )
+    );
+    await flushTicks(160);
+
+    assert.equal(rootEl.querySelector('[data-testid="hilltopads-header-banner"]'), null);
+    assert.equal(rootEl.querySelector('[data-testid="hilltopads-article-banner"]'), null);
+    assert.equal(
+      previewDom.window.document.querySelectorAll('script[src*="conventionalresponse.com"]').length,
+      0,
+      'Preview host must inject 0 conventionalresponse.com third-party scripts'
+    );
+
+    root.unmount();
+    await flushTicks(40);
+  } finally {
+    __resetAdsSettingsCacheForTests(false);
+    __resetGlobalAdScriptsCacheForTests();
+    (globalThis as any).window = prevWindow;
+    (globalThis as any).document = prevDocument;
+    (globalThis as any).HTMLElement = prevHTMLElement;
+    (globalThis as any).localStorage = prevLocalStorage;
+    (globalThis as any).fetch = prevFetch;
+  }
+
+  console.log('✓ 8. Preview host & cross-origin iframe third-party ad suppression verified');
+}
+
 async function runSuite(): Promise<void> {
   testArticleOnlyPlacementAndMonetagRemoval();
   testPopunderGuardCompatibility();
@@ -697,6 +818,7 @@ async function runSuite(): Promise<void> {
   await testHeaderBannerNavigationDeduplicationAndAdminHidden();
   await testVimeoRemovalAndMultiTagVideoSliderConfigAndUi();
   await testMultiTagVideoSliderRuntimeSingleLoadAndAdminGuard();
+  await testPreviewAndCrossOriginIframeSuppression();
   console.log('\nALL HILLTOPADS BANNER & MULTITAG VIDEO SLIDER TESTS PASSED!');
 }
 

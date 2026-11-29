@@ -2,6 +2,8 @@ import { BlogPost } from '../types/blog';
 import { WebsiteBrandingSettings } from '../types/websiteDesign';
 import {
   computeImageDataUriHash8,
+  computeSocialOgDataUriHash8,
+  computeSocialOgUint8ArrayHash8,
   computeUint8ArrayHash8,
   getArticleCardExcerpt,
   getSingleArticleThumbnailUrl,
@@ -339,29 +341,70 @@ export const updateBlogPostSeo = (
       : `${cleanedSlug.slice(0, 130).replace(/-+$/g, '')}-${computeUint8ArrayHash8(
           new TextEncoder().encode(cleanedSlug)
         )}`;
-  const dataUriExt = thumb.startsWith('data:image/png')
-    ? 'png'
-    : thumb.startsWith('data:image/webp')
-    ? 'webp'
-    : thumb.startsWith('data:image/gif')
-    ? 'gif'
-    : 'jpg';
-  const candidateArticleImage = isValidHttpsImageUrl(thumb)
-    ? normalizePublicImageUrl(thumb)
+  const isPngDataUri = thumb.startsWith('data:image/png');
+  const dataUriExt = isPngDataUri ? 'png' : 'jpg';
+  const normalizedHttpsThumb = isValidHttpsImageUrl(thumb) ? normalizePublicImageUrl(thumb) : '';
+  const isHttpsWebp =
+    Boolean(normalizedHttpsThumb) &&
+    normalizedHttpsThumb.split('?')[0].split('#')[0].toLowerCase().endsWith('.webp');
+  const candidateArticleImage = normalizedHttpsThumb
+    ? isHttpsWebp
+      ? `${BASE_URL}/og-blog/${encodeURIComponent(
+          `${rawSlug}-${computeSocialOgUint8ArrayHash8(new TextEncoder().encode(normalizedHttpsThumb))}.jpg`
+        )}`
+      : normalizedHttpsThumb
     : thumb.startsWith('data:image/') && !thumb.startsWith('data:image/svg+xml')
     ? `${BASE_URL}/og-blog/${encodeURIComponent(
-        `${rawSlug}-${computeImageDataUriHash8(thumb)}.${dataUriExt}`
+        `${rawSlug}-${computeSocialOgDataUriHash8(thumb)}.${dataUriExt}`
       )}`
     : thumb.startsWith('/') && !thumb.startsWith('//') && !/\.svg(?:$|\?)/i.test(thumb)
     ? `${BASE_URL}${thumb}`
     : '';
-  const ogHttpsImage =
+  const resolvedArticleImage =
     candidateArticleImage &&
     !isSvgImageSource(candidateArticleImage) &&
     !isGenericBrandingImageUrl(candidateArticleImage, effectiveDisallowedUrls)
       ? candidateArticleImage
       : '';
-  const hasArticleImage = Boolean(ogHttpsImage);
+  const isNeutralFallback = !resolvedArticleImage;
+  const ogHttpsImage = isNeutralFallback
+    ? `${BASE_URL}/og-blog/article-neutral-fallback.png`
+    : resolvedArticleImage;
+
+  const inferMime = (url: string, rawThumbVal: string): string => {
+    if (isNeutralFallback) return 'image/png';
+    if (rawThumbVal.startsWith('data:image/')) {
+      return rawThumbVal.startsWith('data:image/png') ? 'image/png' : 'image/jpeg';
+    }
+    if (isHttpsWebp) return 'image/jpeg';
+    const clean = url.split('?')[0].split('#')[0].toLowerCase();
+    if (clean.endsWith('.jpg') || clean.endsWith('.jpeg')) return 'image/jpeg';
+    if (clean.endsWith('.png')) return 'image/png';
+    if (clean.endsWith('.gif')) return 'image/gif';
+    return '';
+  };
+
+  const readMetaContent = (selector: string): string => {
+    const el = document.querySelector?.(selector) as (Element & { attrs?: Record<string, string> }) | null;
+    if (!el) return '';
+    if (typeof el.getAttribute === 'function') {
+      return el.getAttribute('content') || '';
+    }
+    return el.attrs?.content || '';
+  };
+
+  const existingOgImage = readMetaContent('meta[property="og:image"]');
+  const existingOgWidth =
+    existingOgImage === ogHttpsImage ? readMetaContent('meta[property="og:image:width"]') : '';
+  const existingOgHeight =
+    existingOgImage === ogHttpsImage ? readMetaContent('meta[property="og:image:height"]') : '';
+  const existingOgType =
+    existingOgImage === ogHttpsImage ? readMetaContent('meta[property="og:image:type"]') : '';
+
+  const isGeneratedOgCard = ogHttpsImage.startsWith(`${BASE_URL}/og-blog/`);
+  const ogImageType = isNeutralFallback ? 'image/png' : inferMime(ogHttpsImage, thumb) || existingOgType;
+  const ogImageWidth = isNeutralFallback || isGeneratedOgCard ? '1200' : existingOgWidth;
+  const ogImageHeight = isNeutralFallback || isGeneratedOgCard ? '630' : existingOgHeight;
   const { siteDescription } = resolveSiteBrandingSeo(branding);
   const description = getArticleCardExcerpt(post, 160, [
     siteDescription,
@@ -380,16 +423,16 @@ export const updateBlogPostSeo = (
   setMetaTag('property', 'og:url', postUrl);
   setMetaTag('property', 'og:image', ogHttpsImage);
   setMetaTag('property', 'og:image:secure_url', ogHttpsImage);
-  setMetaTag('property', 'og:image:alt', hasArticleImage ? (post.thumbnailAlt || post.title) : '');
-  setMetaTag('property', 'og:image:type', '');
-  setMetaTag('property', 'og:image:width', '');
-  setMetaTag('property', 'og:image:height', '');
+  setMetaTag('property', 'og:image:alt', post.thumbnailAlt || post.title);
+  setMetaTag('property', 'og:image:type', ogImageType);
+  setMetaTag('property', 'og:image:width', ogImageWidth);
+  setMetaTag('property', 'og:image:height', ogImageHeight);
 
   setMetaTag('name', 'twitter:card', 'summary_large_image');
   setMetaTag('name', 'twitter:title', post.title);
   setMetaTag('name', 'twitter:description', description);
   setMetaTag('name', 'twitter:image', ogHttpsImage);
-  setMetaTag('name', 'twitter:image:alt', hasArticleImage ? (post.thumbnailAlt || post.title) : '');
+  setMetaTag('name', 'twitter:image:alt', post.thumbnailAlt || post.title);
 
   let scriptTag = document.getElementById('blog-post-schema-jsonld') as HTMLScriptElement | null;
   if (!scriptTag) {
@@ -408,7 +451,7 @@ export const updateBlogPostSeo = (
     },
     headline: post.title,
     ...(description ? { description } : {}),
-    ...(ogHttpsImage ? { image: [ogHttpsImage] } : {}),
+    image: [ogHttpsImage],
     datePublished: post.publishedAt,
     dateModified: post.updatedAt || post.publishedAt,
     author: {

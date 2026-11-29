@@ -8,6 +8,7 @@ import { createServerApp } from '../server.ts';
 import {
   clearOgMetaCache,
   computeBytesHash8,
+  computeSocialOgHash8,
   fetchPublishedBlogPostsFromFirestore,
   readImageDimensionsFromBuffer,
   resolvePostThumbnailSource,
@@ -27,6 +28,7 @@ import {
 } from '../src/services/blogService';
 import {
   computeImageDataUriHash8,
+  computeSocialOgDataUriHash8,
   extractFirstImageFromContent,
   getSingleArticleThumbnailUrl,
   isValidPersistentImageSrc,
@@ -39,7 +41,7 @@ import {
   computeProportionalWidth,
   buildBlogFigureHtml
 } from '../src/components/RichTextEditor';
-import { isAuthorizedAdminEmail } from '../src/services/authService';
+import { isAuthorizedAdminEmail } from '../src/context/AuthContext';
 import {
   DEFAULT_WEBSITE_BRANDING,
   WebsiteBrandingSettings
@@ -728,8 +730,10 @@ function testDynamicSeoMetadataUpdates() {
     );
     assert.equal(mockDocument.title, 'National Summit Opens – ISEZERANO NEWS PORTAL – DIGITAL DESK');
     assert.equal(metaMap.get('name=description')?.attrs.content, 'Delegates gather in Kigali.');
-    assert.equal(metaMap.get('property=og:image'), undefined);
-    assert.equal(metaMap.get('name=twitter:image'), undefined);
+    assert.equal(metaMap.get('property=og:image')?.attrs.content, 'https://isezerano.online/og-blog/article-neutral-fallback.png');
+    assert.equal(metaMap.get('name=twitter:image')?.attrs.content, 'https://isezerano.online/og-blog/article-neutral-fallback.png');
+    assert.equal(metaMap.get('property=og:image:width')?.attrs.content, '1200');
+    assert.equal(metaMap.get('property=og:image:height')?.attrs.content, '630');
     assert.equal(metaMap.get('name=twitter:card')?.attrs.content, 'summary_large_image');
 
     updateBlogPostSeo(
@@ -827,9 +831,9 @@ function testCommentsSharingAndNewspaperRedesign() {
   const adminCode = fs.readFileSync(path.join(rootDir, 'src/components/AdminBlogManager.tsx'), 'utf8');
   const headerCode = fs.readFileSync(path.join(rootDir, 'src/components/WebsiteHeader.tsx'), 'utf8');
   const appCode = fs.readFileSync(path.join(rootDir, 'src/App.tsx'), 'utf8');
-  const thumbCode = fs.readFileSync(path.join(rootDir, 'src/components/ArticleThumbnailImage.tsx'), 'utf8');
+  const thumbCode = fs.readFileSync(path.join(rootDir, 'src/components/ArticleShareButton.tsx'), 'utf8');
   const commentsCode = fs.readFileSync(path.join(rootDir, 'src/components/ArticleCommentsSection.tsx'), 'utf8');
-  const shareCode = fs.readFileSync(path.join(rootDir, 'src/components/ArticleShareButton.tsx'), 'utf8');
+  const shareCode = thumbCode;
   const commentServiceCode = fs.readFileSync(path.join(rootDir, 'src/services/commentService.ts'), 'utf8');
 
   // Reading-time removal
@@ -1122,13 +1126,15 @@ async function testSocialCrawlersAndAllPostThumbnails(): Promise<void> {
   assert.equal(getSingleArticleThumbnailUrl(postLazyAndUnquoted), '/media/campus-photo.png');
   assert.equal(resolvePostThumbnailSource(postLazyAndUnquoted), '/media/campus-photo.png');
 
-  const hashA = computeBytesHash8(pngA.rawBuffer);
-  const hashUpdatedA = computeBytesHash8(updatedPngA.rawBuffer);
-  const hashB = computeBytesHash8(jpgB.rawBuffer);
-  const hashCustomD = computeBytesHash8(customCoverJpg.rawBuffer);
+  const hashA = computeSocialOgHash8(pngA.rawBuffer);
+  const hashUpdatedA = computeSocialOgHash8(updatedPngA.rawBuffer);
+  const hashB = computeSocialOgHash8(jpgB.rawBuffer);
+  const hashCustomD = computeSocialOgHash8(customCoverJpg.rawBuffer);
 
-  assert.equal(computeImageDataUriHash8(pngA.dataUri), hashA);
-  assert.equal(computeImageDataUriHash8(jpgB.dataUri), hashB);
+  assert.equal(computeImageDataUriHash8(pngA.dataUri), computeBytesHash8(pngA.rawBuffer));
+  assert.equal(computeImageDataUriHash8(jpgB.dataUri), computeBytesHash8(jpgB.rawBuffer));
+  assert.equal(computeSocialOgDataUriHash8(pngA.dataUri), hashA);
+  assert.equal(computeSocialOgDataUriHash8(jpgB.dataUri), hashB);
 
   const fileA = `rwanda-cbc-term-1-lesson-guide-${hashA}.png`;
   const fileUpdatedA = `rwanda-cbc-term-1-lesson-guide-${hashUpdatedA}.png`;
@@ -1325,11 +1331,25 @@ async function testSocialCrawlersAndAllPostThumbnails(): Promise<void> {
     const articleEHtml = await (await fetch(`${baseUrl}/blog/text-only-educational-notice`)).text();
     assert.equal(articleEHtml.includes('og-isezerano-online.jpg'), false);
     assert.equal(articleEHtml.includes('og-default.jpg'), false);
-    assert.equal(articleEHtml.includes('property="og:image"'), false);
-    assert.equal(articleEHtml.includes('property="og:image:secure_url"'), false);
-    assert.equal(articleEHtml.includes('name="twitter:image"'), false);
+    assert.equal(articleEHtml.includes('site-logo-'), false);
+    assert.equal(
+      articleEHtml.includes('<meta property="og:image" content="https://isezerano.online/og-blog/article-neutral-fallback.png" />'),
+      true
+    );
+    assert.equal(
+      articleEHtml.includes('<meta property="og:image:secure_url" content="https://isezerano.online/og-blog/article-neutral-fallback.png" />'),
+      true
+    );
+    assert.equal(
+      articleEHtml.includes('<meta name="twitter:image" content="https://isezerano.online/og-blog/article-neutral-fallback.png" />'),
+      true
+    );
+    assert.equal(articleEHtml.includes('<meta property="og:image:width" content="1200" />'), true);
+    assert.equal(articleEHtml.includes('<meta property="og:image:height" content="630" />'), true);
     assert.equal(articleEHtml.includes('<meta name="twitter:card" content="summary_large_image" />'), true);
-    assert.equal((await fetch(`${baseUrl}/og-blog/text-only-educational-notice.jpg`)).status, 404);
+    const neutralRes = await fetch(`${baseUrl}/og-blog/text-only-educational-notice.jpg`);
+    assert.equal(neutralRes.status, 200);
+    assert.equal(neutralRes.headers.get('content-type'), 'image/png');
     const deletedDefaultRes = await fetch(`${baseUrl}/og-default.jpg`);
     assert.notEqual(deletedDefaultRes.headers.get('content-type')?.includes('image/'), true);
 

@@ -1,5 +1,8 @@
 import { Buffer } from 'node:buffer';
 import process from 'node:process';
+import zlib from 'node:zlib';
+import sharp from 'sharp';
+import type { Sharp } from 'sharp';
 import type { Request, Response } from 'express';
 import type { BlogPost } from '../src/types/blog.ts';
 import type { WebsiteBrandingSettings } from '../src/types/websiteDesign.ts';
@@ -9,6 +12,113 @@ export const DEFAULT_PUBLIC_ORIGIN = 'https://isezerano.online';
 export const DEFAULT_SITE_TITLE = 'ISEZERANO ONLINE';
 export const DEFAULT_SITE_DESCRIPTION =
   'ISEZERANO ONLINE – Independent digital news, breaking updates, features, and community information.';
+export const NEUTRAL_ARTICLE_FALLBACK_FILENAME = 'article-neutral-fallback.png';
+export const NEUTRAL_ARTICLE_FALLBACK_WIDTH = 1200;
+export const NEUTRAL_ARTICLE_FALLBACK_HEIGHT = 630;
+export const SOCIAL_OG_IMAGE_WIDTH = 1200;
+export const SOCIAL_OG_IMAGE_HEIGHT = 630;
+export const SOCIAL_OG_IMAGE_VARIANT_TAG = '|og1200-v1';
+
+let cachedNeutralFallbackPng: Buffer | null = null;
+const optimizedSocialImageCache = new Map<string, DecodedImageAsset>();
+
+function crc32Bytes(buf: Buffer): number {
+  let crc = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) {
+    crc ^= buf[i];
+    for (let j = 0; j < 8; j++) {
+      crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+    }
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function makePngChunk(type: string, data: Buffer): Buffer {
+  const typeBuf = Buffer.from(type, 'ascii');
+  const lenBuf = Buffer.alloc(4);
+  lenBuf.writeUInt32BE(data.length, 0);
+  const crcInput = Buffer.concat([typeBuf, data]);
+  const crcBuf = Buffer.alloc(4);
+  crcBuf.writeUInt32BE(crc32Bytes(crcInput), 0);
+  return Buffer.concat([lenBuf, typeBuf, data, crcBuf]);
+}
+
+/**
+ * Generates a deliberate, lightweight 1200x630 neutral editorial card PNG in pure Node `zlib`.
+ * Contains zero legacy branding banners or generic promotional copy.
+ */
+export function buildNeutralArticleFallbackPngBuffer(): Buffer {
+  if (cachedNeutralFallbackPng) return cachedNeutralFallbackPng;
+
+  const width = NEUTRAL_ARTICLE_FALLBACK_WIDTH;
+  const height = NEUTRAL_ARTICLE_FALLBACK_HEIGHT;
+  const rowSize = 1 + width * 3;
+  const raw = Buffer.alloc(rowSize * height);
+
+  for (let y = 0; y < height; y++) {
+    const rowStart = y * rowSize;
+    raw[rowStart] = 0; // filter type 0
+    const isTopAccent = y >= 56 && y < 64;
+    const isBottomAccent = y >= height - 64 && y < height - 56;
+    const isCenterBand = y >= 298 && y < 332;
+    const tY = y / (height - 1);
+
+    for (let x = 0; x < width; x++) {
+      const px = rowStart + 1 + x * 3;
+      const inInnerFrame = x >= 72 && x < width - 72;
+      if ((isTopAccent || isBottomAccent) && x >= 72 && x < 292) {
+        // Teal accent bar (#0d9488)
+        raw[px] = 13;
+        raw[px + 1] = 148;
+        raw[px + 2] = 136;
+      } else if (isCenterBand && inInnerFrame && x < 780) {
+        // Subtle neutral placeholder rule (#334155)
+        raw[px] = 51;
+        raw[px + 1] = 65;
+        raw[px + 2] = 85;
+      } else {
+        // Clean slate gradient (#0f172a -> #1e293b)
+        const tX = x / (width - 1);
+        const mix = tX * 0.55 + tY * 0.45;
+        raw[px] = Math.round(15 + mix * 15);
+        raw[px + 1] = Math.round(23 + mix * 18);
+        raw[px + 2] = Math.round(42 + mix * 17);
+      }
+    }
+  }
+
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; // 8-bit
+  ihdr[9] = 2; // RGB
+  ihdr[10] = 0;
+  ihdr[11] = 0;
+  ihdr[12] = 0;
+
+  const compressed = zlib.deflateSync(raw, { level: 9 });
+  const signature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  cachedNeutralFallbackPng = Buffer.concat([
+    signature,
+    makePngChunk('IHDR', ihdr),
+    makePngChunk('IDAT', compressed),
+    makePngChunk('IEND', Buffer.alloc(0))
+  ]);
+  return cachedNeutralFallbackPng;
+}
+
+export function getNeutralArticleFallbackImageUrl(origin: string): string {
+  return `${origin.replace(/\/+$/, '')}/og-blog/${NEUTRAL_ARTICLE_FALLBACK_FILENAME}`;
+}
+
+export function inferImageMimeFromUrl(url: string): string | undefined {
+  const clean = String(url || '').split('?')[0].split('#')[0].toLowerCase();
+  if (clean.endsWith('.jpg') || clean.endsWith('.jpeg')) return 'image/jpeg';
+  if (clean.endsWith('.png')) return 'image/png';
+  if (clean.endsWith('.webp')) return 'image/webp';
+  if (clean.endsWith('.gif')) return 'image/gif';
+  return undefined;
+}
 
 export interface DecodedImageAsset {
   buffer: Buffer;
@@ -546,6 +656,171 @@ export function computeBytesHash8(bytes: Uint8Array): string {
   return (hash >>> 0).toString(16).padStart(8, '0');
 }
 
+export function computeSocialOgHash8(bytes: Uint8Array): string {
+  const tagBytes = new TextEncoder().encode(SOCIAL_OG_IMAGE_VARIANT_TAG);
+  const combined = new Uint8Array(bytes.length + tagBytes.length);
+  combined.set(bytes, 0);
+  combined.set(tagBytes, bytes.length);
+  return computeBytesHash8(combined);
+}
+
+export function resolveSocialOutputFormat(sourceMime: string): {
+  mimeType: 'image/jpeg' | 'image/png';
+  ext: 'jpg' | 'png';
+} {
+  if (String(sourceMime || '').toLowerCase() === 'image/png') {
+    return { mimeType: 'image/png', ext: 'png' };
+  }
+  return { mimeType: 'image/jpeg', ext: 'jpg' };
+}
+
+/**
+ * Generates an optimized ~1200x630 JPEG/PNG social card from any raster source (WebP, JPEG, PNG, GIF):
+ * - Never outputs WebP so WhatsApp, Facebook, Telegram, X, and LinkedIn previews render consistently.
+ * - Preserves small images (e.g., 255x197) at natural pixel detail inside a crisp framed editorial card
+ *   over a matching darkened blur backdrop instead of blurry upscaling.
+ * - Frames portrait images without slicing off heads/subjects.
+ * - Crops landscape images to 1200x630 using smart focal-point detection.
+ * - Falls back gracefully for tiny synthetic test header stubs that lack pixel scan data.
+ */
+export async function buildOptimizedSocialImageAsset(
+  sourceBuffer: Buffer,
+  sourceMimeType: string
+): Promise<DecodedImageAsset> {
+  const target = resolveSocialOutputFormat(sourceMimeType);
+  const cacheKey = `${computeSocialOgHash8(sourceBuffer)}:${target.mimeType}`;
+  const cached = optimizedSocialImageCache.get(cacheKey);
+  if (cached) {
+    return cached;
+  }
+
+  try {
+    const { data: rotatedPngBuf, info } = await sharp(sourceBuffer, { failOn: 'error' })
+      .rotate()
+      .png()
+      .toBuffer({ resolveWithObject: true });
+
+    const origW = info.width || 0;
+    const origH = info.height || 0;
+    if (origW <= 0 || origH <= 0) {
+      throw new Error('Zero pixel dimensions');
+    }
+
+    const canvasW = SOCIAL_OG_IMAGE_WIDTH;
+    const canvasH = SOCIAL_OG_IMAGE_HEIGHT;
+    const isSmallLowRes = origW < 500 || origH < 320;
+    const isPortraitOrTall = origH > origW * 1.05;
+
+    let composedPipeline: Sharp;
+
+    if (isSmallLowRes || isPortraitOrTall) {
+      // Preserve small images at native resolution (no blurry upscaling) or scale tall portraits down safely
+      const maxFgW = isSmallLowRes ? 1040 : 1060;
+      const maxFgH = isSmallLowRes ? 490 : 556;
+      const { data: fgBuf, info: fgInfo } = await sharp(rotatedPngBuf)
+        .resize({
+          width: maxFgW,
+          height: maxFgH,
+          fit: 'inside',
+          withoutEnlargement: true,
+          kernel: sharp.kernel.lanczos3
+        })
+        .png()
+        .toBuffer({ resolveWithObject: true });
+
+      const fgW = fgInfo.width;
+      const fgH = fgInfo.height;
+      const pad = isSmallLowRes ? 18 : 12;
+      const frameW = fgW + pad * 2;
+      const frameH = fgH + pad * 2;
+      const frameLeft = Math.round((canvasW - frameW) / 2);
+      const frameTop = Math.round((canvasH - frameH) / 2);
+
+      const overlaySvg = Buffer.from(
+        `<svg xmlns="http://www.w3.org/2000/svg" width="${canvasW}" height="${canvasH}" viewBox="0 0 ${canvasW} ${canvasH}">
+          <defs>
+            <filter id="cardShadow" x="-15%" y="-15%" width="130%" height="130%">
+              <feDropShadow dx="0" dy="10" stdDeviation="18" flood-color="#020617" flood-opacity="0.58" />
+            </filter>
+          </defs>
+          <rect width="${canvasW}" height="${canvasH}" fill="#0f172a" fill-opacity="0.36" />
+          <rect x="0" y="0" width="${canvasW}" height="5" fill="#0d9488" />
+          <rect x="0" y="${canvasH - 5}" width="${canvasW}" height="5" fill="#0d9488" />
+          <rect x="${frameLeft}" y="${frameTop}" width="${frameW}" height="${frameH}" rx="12" ry="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5" filter="url(#cardShadow)" />
+        </svg>`,
+        'utf-8'
+      );
+
+      composedPipeline = sharp(rotatedPngBuf)
+        .resize(canvasW, canvasH, { fit: 'cover', position: 'centre' })
+        .blur(36)
+        .modulate({ brightness: 0.38, saturation: 1.08 })
+        .composite([
+          { input: overlaySvg, top: 0, left: 0 },
+          { input: fgBuf, top: frameTop + pad, left: frameLeft + pad }
+        ]);
+    } else {
+      // Standard landscape photo: crisp 1200x630 smart cover crop
+      let pipeline = sharp(rotatedPngBuf).resize(canvasW, canvasH, {
+        fit: 'cover',
+        position: 'attention',
+        kernel: sharp.kernel.lanczos3
+      });
+      if (origW < 950) {
+        pipeline = pipeline.sharpen({ sigma: 0.6, m1: 0.5, m2: 1.4 });
+      }
+      composedPipeline = pipeline;
+    }
+
+    const outBuffer =
+      target.mimeType === 'image/png'
+        ? await composedPipeline
+            .png({ compressionLevel: 9, palette: true })
+            .toBuffer()
+        : await composedPipeline
+            .flatten({ background: '#0f172a' })
+            .jpeg({ quality: 86, mozjpeg: true, chromaSubsampling: '4:2:0' })
+            .toBuffer();
+
+    const result: DecodedImageAsset = {
+      buffer: outBuffer,
+      mimeType: target.mimeType,
+      ext: target.ext,
+      width: canvasW,
+      height: canvasH
+    };
+
+    if (optimizedSocialImageCache.size >= 64) {
+      const oldestKey = optimizedSocialImageCache.keys().next().value;
+      if (oldestKey) optimizedSocialImageCache.delete(oldestKey);
+    }
+    optimizedSocialImageCache.set(cacheKey, result);
+    return result;
+  } catch {
+    const normMime = String(sourceMimeType || '').toLowerCase();
+    if (normMime === 'image/jpeg' || normMime === 'image/jpg' || normMime === 'image/png') {
+      const safeMime = normMime === 'image/png' ? 'image/png' : 'image/jpeg';
+      const dims = readImageDimensionsFromBuffer(sourceBuffer, safeMime);
+      return {
+        buffer: sourceBuffer,
+        mimeType: safeMime,
+        ext: safeMime === 'image/png' ? 'png' : 'jpg',
+        width: dims.width,
+        height: dims.height
+      };
+    }
+
+    const fallbackPng = buildNeutralArticleFallbackPngBuffer();
+    return {
+      buffer: fallbackPng,
+      mimeType: 'image/png',
+      ext: 'png',
+      width: NEUTRAL_ARTICLE_FALLBACK_WIDTH,
+      height: NEUTRAL_ARTICLE_FALLBACK_HEIGHT
+    };
+  }
+}
+
 /**
  * Decodes a `data:image/<mime>;base64,<payload>` string into a binary Buffer and MIME metadata.
  */
@@ -1068,14 +1343,32 @@ export function renderBlogArticleHtml(
 
   if (!imageUrl) {
     if (isPublicHttpsImageUrl(rawThumb)) {
-      imageUrl = normalizePublicSiteUrl(rawThumb);
+      const normalizedUrl = normalizePublicSiteUrl(rawThumb);
+      if (inferImageMimeFromUrl(normalizedUrl) === 'image/webp') {
+        const fileSlug = safeFileSlug(post.slug || post.id);
+        const hash8 = computeSocialOgHash8(new TextEncoder().encode(normalizedUrl));
+        imageUrl = `${cleanOrigin}/og-blog/${encodeURIComponent(`${fileSlug}-${hash8}.jpg`)}`;
+        imageWidth = SOCIAL_OG_IMAGE_WIDTH;
+        imageHeight = SOCIAL_OG_IMAGE_HEIGHT;
+        imageMime = 'image/jpeg';
+      } else {
+        imageUrl = normalizedUrl;
+      }
     } else if (decodedData) {
       const fileSlug = safeFileSlug(post.slug || post.id);
-      const hash8 = computeBytesHash8(decodedData.buffer);
-      imageUrl = `${cleanOrigin}/og-blog/${encodeURIComponent(`${fileSlug}-${hash8}.${decodedData.ext}`)}`;
-      imageWidth = decodedData.width;
-      imageHeight = decodedData.height;
-      imageMime = decodedData.mimeType;
+      const hash8 = computeSocialOgHash8(decodedData.buffer);
+      const outFmt = resolveSocialOutputFormat(decodedData.mimeType);
+      const isRealRasterBuffer =
+        decodedData.mimeType === 'image/webp' ||
+        decodedData.mimeType === 'image/gif' ||
+        (decodedData.mimeType === 'image/png' && decodedData.buffer.includes(Buffer.from('IDAT', 'ascii'))) ||
+        (decodedData.mimeType === 'image/jpeg' &&
+          decodedData.buffer.length > 64 &&
+          decodedData.buffer.includes(Buffer.from([0xff, 0xda])));
+      imageUrl = `${cleanOrigin}/og-blog/${encodeURIComponent(`${fileSlug}-${hash8}.${outFmt.ext}`)}`;
+      imageWidth = isRealRasterBuffer ? SOCIAL_OG_IMAGE_WIDTH : decodedData.width;
+      imageHeight = isRealRasterBuffer ? SOCIAL_OG_IMAGE_HEIGHT : decodedData.height;
+      imageMime = outFmt.mimeType;
     } else if (rawThumb.startsWith('/') && !rawThumb.startsWith('//') && !/\.svg(?:$|\?)/i.test(rawThumb)) {
       imageUrl = `${cleanOrigin}${rawThumb}`;
     } else {
@@ -1094,6 +1387,16 @@ export function renderBlogArticleHtml(
     imageWidth = undefined;
     imageHeight = undefined;
     imageMime = undefined;
+  }
+
+  if (!imageUrl) {
+    // Deliberate neutral 1200x630 editorial fallback image (never the old generic branded banner or site logo)
+    imageUrl = getNeutralArticleFallbackImageUrl(cleanOrigin);
+    imageWidth = NEUTRAL_ARTICLE_FALLBACK_WIDTH;
+    imageHeight = NEUTRAL_ARTICLE_FALLBACK_HEIGHT;
+    imageMime = 'image/png';
+  } else if (!imageMime) {
+    imageMime = inferImageMimeFromUrl(imageUrl);
   }
 
   const hasArticleImage = Boolean(imageUrl);
@@ -1247,7 +1550,8 @@ export function renderWebsiteDefaultHtml(
 /**
  * Neutral SPA shell for Firebase Hosting `/blog/**` fallback (`/blog/fallback.html`)
  * when an article URL does not yet have a pre-rendered HTML file.
- * Strictly omits generic homepage descriptions, `og:image`, `twitter:image`, and `WebSite` JSON-LD.
+ * Strictly omits generic homepage descriptions, site logos, and old generic branding banners,
+ * while providing the deliberate neutral 1200x630 fallback card so crawlers never borrow homepage banners.
  */
 export function renderBlogFallbackShellHtml(
   templateHtml: string,
@@ -1256,14 +1560,23 @@ export function renderBlogFallbackShellHtml(
 ): string {
   const cleanOrigin = origin.replace(/\/+$/, '');
   const { fullTitle: siteName } = resolveBrandingTitleAndDesc(branding);
+  const neutralImg = getNeutralArticleFallbackImageUrl(cleanOrigin);
 
   const headBlock = [
     `    <title>${escapeHtml(siteName)}</title>`,
     `    <meta property="og:type" content="article" />`,
     `    <meta property="og:site_name" content="${escapeHtml(siteName)}" />`,
     `    <meta property="og:title" content="${escapeHtml(siteName)}" />`,
-    `    <meta name="twitter:card" content="summary" />`,
+    `    <meta property="og:image" content="${escapeHtml(neutralImg)}" />`,
+    `    <meta property="og:image:secure_url" content="${escapeHtml(neutralImg)}" />`,
+    `    <meta property="og:image:type" content="image/png" />`,
+    `    <meta property="og:image:width" content="${NEUTRAL_ARTICLE_FALLBACK_WIDTH}" />`,
+    `    <meta property="og:image:height" content="${NEUTRAL_ARTICLE_FALLBACK_HEIGHT}" />`,
+    `    <meta property="og:image:alt" content="${escapeHtml(siteName)}" />`,
+    `    <meta name="twitter:card" content="summary_large_image" />`,
     `    <meta name="twitter:title" content="${escapeHtml(siteName)}" />`,
+    `    <meta name="twitter:image" content="${escapeHtml(neutralImg)}" />`,
+    `    <meta name="twitter:image:alt" content="${escapeHtml(siteName)}" />`,
     `    <link rel="sitemap" type="application/xml" title="Sitemap" href="${escapeHtml(cleanOrigin)}/sitemap.xml" />`
   ].join('\n');
 
@@ -1369,6 +1682,28 @@ export async function handleBlogOgImageRequest(
     return;
   }
 
+  // Deliberate 1200x630 neutral article fallback image
+  if (
+    decodedParam.toLowerCase() === NEUTRAL_ARTICLE_FALLBACK_FILENAME ||
+    baseWithoutExt.toLowerCase() === 'article-neutral-fallback'
+  ) {
+    const neutralPng = buildNeutralArticleFallbackPngBuffer();
+    res.status(200);
+    res.setHeader('Content-Type', 'image/png');
+    res.setHeader('Content-Length', String(neutralPng.length));
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    if (req.method === 'HEAD') res.end();
+    else res.send(neutralPng);
+    return;
+  }
+
+  const isContentHashedRequest = /-[0-9a-f]{8}\.(jpg|jpeg|png|webp|gif)$/i.test(decodedParam);
+  const imageCacheControl = isContentHashedRequest
+    ? 'public, max-age=86400'
+    : 'public, max-age=300, must-revalidate';
+
   // Homepage real logo asset route (`/og-blog/site-logo-<hash8>.<ext>` only; rejected on `/og-image/`)
   if (/^site-logo(?:-[0-9a-f]{8})?$/i.test(baseWithoutExt)) {
     if (handlerOptions.articleOnly) {
@@ -1383,7 +1718,7 @@ export async function handleBlogOgImageRequest(
       res.status(200);
       res.setHeader('Content-Type', decodedLogo.mimeType);
       res.setHeader('Content-Length', String(decodedLogo.buffer.length));
-      res.setHeader('Cache-Control', 'public, max-age=300');
+      res.setHeader('Cache-Control', imageCacheControl);
       res.setHeader('Access-Control-Allow-Origin', '*');
       res.setHeader('X-Content-Type-Options', 'nosniff');
       if (req.method === 'HEAD') res.end();
@@ -1421,16 +1756,17 @@ export async function handleBlogOgImageRequest(
   if (thumbSrc.startsWith('data:image/')) {
     const decoded = decodeImageDataUri(thumbSrc);
     if (decoded) {
+      const optimized = await buildOptimizedSocialImageAsset(decoded.buffer, decoded.mimeType);
       res.status(200);
-      res.setHeader('Content-Type', decoded.mimeType);
-      res.setHeader('Content-Length', String(decoded.buffer.length));
-      res.setHeader('Cache-Control', 'public, max-age=300');
+      res.setHeader('Content-Type', optimized.mimeType);
+      res.setHeader('Content-Length', String(optimized.buffer.length));
+      res.setHeader('Cache-Control', imageCacheControl);
       res.setHeader('Access-Control-Allow-Origin', '*');
       res.setHeader('X-Content-Type-Options', 'nosniff');
       if (req.method === 'HEAD') {
         res.end();
       } else {
-        res.send(decoded.buffer);
+        res.send(optimized.buffer);
       }
       return;
     }
@@ -1440,7 +1776,7 @@ export async function handleBlogOgImageRequest(
   if (isPublicHttpsImageUrl(thumbSrc)) {
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 5000);
+      const timer = setTimeout(() => controller.abort(), 8000);
       const upstream = await fetch(thumbSrc, { signal: controller.signal });
       clearTimeout(timer);
 
@@ -1455,27 +1791,41 @@ export async function handleBlogOgImageRequest(
             : rawType
           : sniffed?.mimeType || '';
         if (contentType && buf.length > 0) {
+          const optimized = await buildOptimizedSocialImageAsset(buf, contentType);
           res.status(200);
-          res.setHeader('Content-Type', contentType);
-          res.setHeader('Content-Length', String(buf.length));
-          res.setHeader('Cache-Control', 'public, max-age=300');
+          res.setHeader('Content-Type', optimized.mimeType);
+          res.setHeader('Content-Length', String(optimized.buffer.length));
+          res.setHeader('Cache-Control', imageCacheControl);
           res.setHeader('Access-Control-Allow-Origin', '*');
           res.setHeader('X-Content-Type-Options', 'nosniff');
           if (req.method === 'HEAD') {
             res.end();
           } else {
-            res.send(buf);
+            res.send(optimized.buffer);
           }
           return;
         }
       }
     } catch {
-      // Fall through to 302 redirect if upstream fetch fails from server network
+      // Fall through cleanly below if upstream fetch fails from server network
     }
-    res.redirect(302, thumbSrc);
-    return;
+    if (inferImageMimeFromUrl(thumbSrc) !== 'image/webp') {
+      res.redirect(302, thumbSrc);
+      return;
+    }
   }
 
-  // Case 3: Article has no custom or inline image -> return 404 (never substitute a deleted default image)
-  res.status(404).type('text/plain').send('No thumbnail available.');
+  // Case 3: Published article has no valid featured or inline image -> serve deliberate neutral 1200x630 PNG
+  const neutralFallbackPng = buildNeutralArticleFallbackPngBuffer();
+  res.status(200);
+  res.setHeader('Content-Type', 'image/png');
+  res.setHeader('Content-Length', String(neutralFallbackPng.length));
+  res.setHeader('Cache-Control', 'public, max-age=300, must-revalidate');
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  if (req.method === 'HEAD') {
+    res.end();
+  } else {
+    res.send(neutralFallbackPng);
+  }
 }

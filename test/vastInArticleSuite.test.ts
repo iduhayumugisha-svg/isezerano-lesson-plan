@@ -634,8 +634,8 @@ function testParagraph3And8InjectionAndAdminPreservation(): void {
   // Source wiring & preservation assertions
   const blogSrc = fs.readFileSync(path.resolve('src/views/BlogView.tsx'), 'utf8');
   const adsMgrSrc = fs.readFileSync(path.resolve('src/components/AdsManager.tsx'), 'utf8');
-  const headerBannerSrc = fs.readFileSync(path.resolve('src/components/HilltopAdsHeaderBanner.tsx'), 'utf8');
-  const articleBannerSrc = fs.readFileSync(path.resolve('src/components/HilltopAdsArticleBanner.tsx'), 'utf8');
+  const headerBannerSrc = fs.readFileSync(path.resolve('src/components/HilltopAdsBanners.tsx'), 'utf8');
+  const articleBannerSrc = headerBannerSrc;
 
   assert.match(blogSrc, /<VastInArticleVideoAd/);
   assert.match(blogSrc, /<HilltopAdsArticleBanner/);

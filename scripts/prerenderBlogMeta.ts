@@ -7,10 +7,17 @@ import type { BlogPost } from '../src/types/blog.ts';
 import type { WebsiteBrandingSettings } from '../src/types/websiteDesign.ts';
 import {
   DEFAULT_PUBLIC_ORIGIN,
-  computeBytesHash8,
+  NEUTRAL_ARTICLE_FALLBACK_FILENAME,
+  NEUTRAL_ARTICLE_FALLBACK_HEIGHT,
+  NEUTRAL_ARTICLE_FALLBACK_WIDTH,
+  buildNeutralArticleFallbackPngBuffer,
+  buildOptimizedSocialImageAsset,
+  computeSocialOgHash8,
   decodeImageDataUri,
   fetchPublishedBlogPostsFromFirestore,
   fetchWebsiteDesignMetadataFromFirestore,
+  getNeutralArticleFallbackImageUrl,
+  inferImageMimeFromUrl,
   isGenericBrandingAssetUrl,
   isPublicHttpsImageUrl,
   normalizePublicSiteUrl,
@@ -190,10 +197,14 @@ export async function prerenderStaticBlogDist(
     fs.rmSync(path.join(distDir, staleGeneric), { force: true });
   }
 
+  // Always emit deliberate 1200x630 neutral article fallback PNG in dist/og-blog/
+  fs.mkdirSync(ogImagesDir, { recursive: true });
+  const neutralFallbackPath = path.join(ogImagesDir, NEUTRAL_ARTICLE_FALLBACK_FILENAME);
+  fs.writeFileSync(neutralFallbackPath, buildNeutralArticleFallbackPngBuffer());
+
   // Resolve and emit homepage's own real branding image (never shared with articles)
   const homepageLogo = resolveHomepageSocialImageUrl(resolvedLogoInput, origin);
   if (homepageLogo.decodedAsset && homepageLogo.fileName) {
-    fs.mkdirSync(ogImagesDir, { recursive: true });
     fs.writeFileSync(path.join(ogImagesDir, homepageLogo.fileName), homepageLogo.decodedAsset.buffer);
   }
 
@@ -282,14 +293,15 @@ export async function prerenderStaticBlogDist(
       const decoded = decodeImageDataUri(thumbSrc);
       if (decoded) {
         fs.mkdirSync(ogImagesDir, { recursive: true });
-        const hash8 = computeBytesHash8(decoded.buffer);
-        const fileName = `${fileSlug}-${hash8}.${decoded.ext}`;
+        const optimized = await buildOptimizedSocialImageAsset(decoded.buffer, decoded.mimeType);
+        const hash8 = computeSocialOgHash8(decoded.buffer);
+        const fileName = `${fileSlug}-${hash8}.${optimized.ext}`;
         writtenImagePath = path.join(ogImagesDir, fileName);
-        fs.writeFileSync(writtenImagePath, decoded.buffer);
+        fs.writeFileSync(writtenImagePath, optimized.buffer);
         staticImageUrl = `${origin}/og-blog/${encodeURIComponent(fileName)}`;
-        imageWidth = decoded.width;
-        imageHeight = decoded.height;
-        imageMimeType = decoded.mimeType;
+        imageWidth = optimized.width;
+        imageHeight = optimized.height;
+        imageMimeType = optimized.mimeType;
       }
     } else if (
       isPublicHttpsImageUrl(thumbSrc) &&
@@ -299,15 +311,16 @@ export async function prerenderStaticBlogDist(
       const downloaded = await downloadExternalImageToBuffer(thumbSrc);
       if (downloaded) {
         fs.mkdirSync(ogImagesDir, { recursive: true });
-        const hash8 = computeBytesHash8(downloaded.buffer);
-        const fileName = `${fileSlug}-${hash8}.${downloaded.ext}`;
+        const optimized = await buildOptimizedSocialImageAsset(downloaded.buffer, downloaded.mimeType);
+        const hash8 = computeSocialOgHash8(downloaded.buffer);
+        const fileName = `${fileSlug}-${hash8}.${optimized.ext}`;
         writtenImagePath = path.join(ogImagesDir, fileName);
-        fs.writeFileSync(writtenImagePath, downloaded.buffer);
+        fs.writeFileSync(writtenImagePath, optimized.buffer);
         staticImageUrl = `${origin}/og-blog/${encodeURIComponent(fileName)}`;
-        imageWidth = downloaded.width;
-        imageHeight = downloaded.height;
-        imageMimeType = downloaded.mimeType;
-      } else {
+        imageWidth = optimized.width;
+        imageHeight = optimized.height;
+        imageMimeType = optimized.mimeType;
+      } else if (inferImageMimeFromUrl(thumbSrc) !== 'image/webp') {
         staticImageUrl = normalizePublicSiteUrl(thumbSrc);
         imageWidth = undefined;
         imageHeight = undefined;
@@ -322,6 +335,14 @@ export async function prerenderStaticBlogDist(
       staticImageUrl = `${origin}${thumbSrc}`;
     }
 
+    if (!staticImageUrl) {
+      staticImageUrl = getNeutralArticleFallbackImageUrl(origin);
+      writtenImagePath = neutralFallbackPath;
+      imageWidth = NEUTRAL_ARTICLE_FALLBACK_WIDTH;
+      imageHeight = NEUTRAL_ARTICLE_FALLBACK_HEIGHT;
+      imageMimeType = 'image/png';
+    }
+
     const articleHtml = renderBlogArticleHtml(templateHtml, post, origin, branding, {
       overrideImageUrl: staticImageUrl || undefined,
       imageWidth,
@@ -330,7 +351,7 @@ export async function prerenderStaticBlogDist(
       disallowedUrls: disallowedBrandingUrls
     });
 
-    const resolvedOgImageUrl = staticImageUrl || '';
+    const resolvedOgImageUrl = staticImageUrl;
     const safeRouteSlug = rawSlug.length <= 240 ? rawSlug : fileSlug;
 
     const articleDir = path.join(blogOutDir, safeRouteSlug);

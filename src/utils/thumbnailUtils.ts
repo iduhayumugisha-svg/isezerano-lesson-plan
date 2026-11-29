@@ -445,6 +445,8 @@ export function getSingleArticleThumbnailUrl(
  * Used identically by client SEO metadata and static build pre-rendering so filenames
  * and metadata URLs always bind to the exact image bytes and bust stale CDN caches.
  */
+export const SOCIAL_OG_IMAGE_VARIANT_TAG = '|og1200-v1';
+
 export function computeUint8ArrayHash8(bytes: Uint8Array): string {
   let hash = 0x811c9dc5;
   for (let i = 0; i < bytes.length; i++) {
@@ -454,26 +456,50 @@ export function computeUint8ArrayHash8(bytes: Uint8Array): string {
   return (hash >>> 0).toString(16).padStart(8, '0');
 }
 
-export function computeImageDataUriHash8(dataUri: string): string {
+export function computeSocialOgUint8ArrayHash8(bytes: Uint8Array): string {
+  const tagBytes = new TextEncoder().encode(SOCIAL_OG_IMAGE_VARIANT_TAG);
+  const combined = new Uint8Array(bytes.length + tagBytes.length);
+  combined.set(bytes, 0);
+  combined.set(tagBytes, bytes.length);
+  return computeUint8ArrayHash8(combined);
+}
+
+export function decodeDataUriBase64ToBytes(dataUri: string): Uint8Array | null {
   const match = dataUri.match(
     /^data:image\/[a-zA-Z0-9.+-]+(?:;[a-zA-Z0-9=_-]+)*;base64,([A-Za-z0-9+/=\s]+)$/i
   );
-  if (match) {
-    const b64 = match[1].replace(/\s+/g, '');
-    if (typeof atob === 'function') {
-      const bin = atob(b64);
-      const bytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) {
-        bytes[i] = bin.charCodeAt(i);
-      }
-      return computeUint8ArrayHash8(bytes);
+  if (!match) return null;
+  const b64 = match[1].replace(/\s+/g, '');
+  if (typeof atob === 'function') {
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      bytes[i] = bin.charCodeAt(i);
     }
-    if (typeof Buffer !== 'undefined') {
-      return computeUint8ArrayHash8(Buffer.from(b64, 'base64'));
-    }
+    return bytes;
+  }
+  if (typeof Buffer !== 'undefined') {
+    return new Uint8Array(Buffer.from(b64, 'base64'));
+  }
+  return null;
+}
+
+export function computeImageDataUriHash8(dataUri: string): string {
+  const bytes = decodeDataUriBase64ToBytes(dataUri);
+  if (bytes) {
+    return computeUint8ArrayHash8(bytes);
   }
   const encoded = new TextEncoder().encode(dataUri);
   return computeUint8ArrayHash8(encoded);
+}
+
+export function computeSocialOgDataUriHash8(dataUri: string): string {
+  const bytes = decodeDataUriBase64ToBytes(dataUri);
+  if (bytes) {
+    return computeSocialOgUint8ArrayHash8(bytes);
+  }
+  const encoded = new TextEncoder().encode(dataUri);
+  return computeSocialOgUint8ArrayHash8(encoded);
 }
 
 /**

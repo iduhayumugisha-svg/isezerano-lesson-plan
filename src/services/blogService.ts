@@ -16,7 +16,7 @@ import {
   getFirebaseConfig,
   getFirebaseAuth
 } from '../config/firebase';
-import { isAuthorizedAdminEmail } from './authService';
+import { isAuthorizedAdminEmail } from '../context/AuthContext';
 import {
   BlogCategory,
   BlogImageStorageMode,
@@ -614,11 +614,6 @@ export const compressImageToPersistentDataUri = async (
         width = Math.max(1, Math.round((width * maxDim) / height));
         height = maxDim;
       }
-    } else if (maxDim === 1200 && width > 0 && height > 0 && (width < 600 || height < 315)) {
-      // Ensure tiny source photos meet WhatsApp/Facebook crawler minimum preview dimensions (e.g. >= 600px wide)
-      const scale = Math.min(3, Math.max(600 / width, 315 / height));
-      width = Math.min(1200, Math.round(width * scale));
-      height = Math.min(1200, Math.round(height * scale));
     }
 
     const canvas = document.createElement('canvas');
@@ -637,10 +632,10 @@ export const compressImageToPersistentDataUri = async (
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(img, 0, 0, width, height);
 
-    // Always prefer JPEG for opaque news photos & thumbnails so WhatsApp, Facebook, and Telegram render previews reliably
+    // Always output JPEG or PNG (never WebP) so WhatsApp, Facebook, Telegram, and LinkedIn render previews reliably
     const mimeCandidates = hasTransparency
       ? ['image/png', 'image/jpeg']
-      : ['image/jpeg', 'image/webp'];
+      : ['image/jpeg', 'image/png'];
 
     for (const mime of mimeCandidates) {
       for (const quality of qualitySteps) {
@@ -713,13 +708,14 @@ const optimizeForCloudStorage = async (
     ctx.drawImage(img, 0, 0, width, height);
 
     const isPng = file.type === 'image/png' || file.name.toLowerCase().endsWith('.png');
-    const outputType = isPng ? 'image/webp' : 'image/jpeg';
-    const ext = isPng ? 'webp' : 'jpg';
+    const isWebpInput = file.type === 'image/webp' || /\.webp$/i.test(file.name);
+    const outputType = isPng ? 'image/png' : 'image/jpeg';
+    const ext = isPng ? 'png' : 'jpg';
 
     return await new Promise((resolve) => {
       canvas.toBlob(
         (blob) => {
-          if (blob && blob.size < file.size) {
+          if (blob && (isWebpInput || blob.size < file.size)) {
             resolve({ blob, contentType: outputType, ext });
           } else {
             const origExt = file.name.split('.').pop()?.toLowerCase() || ext;

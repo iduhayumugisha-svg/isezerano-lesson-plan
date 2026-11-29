@@ -147,7 +147,7 @@ function testWhatsAppContactSettings() {
   assert.match(compSrc, /Live Preview/);
   assert.match(compSrc, /WhatsAppButtonView/);
 
-  const btnSrc = fs.readFileSync(path.resolve('src/components/WhatsAppFloatingButton.tsx'), 'utf8');
+  const btnSrc = fs.readFileSync(path.resolve('src/components/WebsiteFooter.tsx'), 'utf8');
   assert.match(btnSrc, /useWebsiteDesign/);
   assert.match(btnSrc, /if \(!whatsappContact \|\| !whatsappContact\.enabled\)/);
   assert.match(btnSrc, /buildWhatsAppChatUrl/);
@@ -494,11 +494,11 @@ async function testStaticInfoPagesCleanAndAdminGated() {
   } = await import('../src/services/websitePagesService');
   const {
     AboutView,
+    ContactView,
     PrivacyPolicyView,
     TermsConditionsView,
     StaticPageRichBody
   } = await import('../src/views/InfoPagesView');
-  const { ContactView } = await import('../src/views/ContactView');
 
   for (const id of ['about', 'contact', 'privacy', 'terms'] as const) {
     const page = DEFAULT_PAGES_CONTENT[id];
@@ -583,7 +583,7 @@ async function testCategoryCustomizationFooterAndAnnouncementRemoval() {
     normalizeCategoryNavSettings,
     resolveAllNewsLabel,
     resolveCategoryNavItemStyle
-  } = await import('../src/utils/categoryStyleUtils');
+  } = await import('../src/utils/websiteDesignUtils');
 
   // 1. Editable All News label resolution & no hardcoded "All News" in public feed views
   assert.equal(resolveAllNewsLabel(undefined), DEFAULT_ALL_NEWS_LABEL);
@@ -736,7 +736,7 @@ async function testHeaderOnlyFixedAndNaturalAdScrolling() {
   const homeSrc = fs.readFileSync(path.resolve('src/views/HomeView.tsx'), 'utf8');
   const blogSrc = fs.readFileSync(path.resolve('src/views/BlogView.tsx'), 'utf8');
   const commentsSrc = fs.readFileSync(path.resolve('src/components/ArticleCommentsSection.tsx'), 'utf8');
-  const scrollUtilsSrc = fs.readFileSync(path.resolve('src/utils/scrollUtils.ts'), 'utf8');
+  const scrollUtilsSrc = fs.readFileSync(path.resolve('src/utils/websiteDesignUtils.ts'), 'utf8');
 
   // CSS preserves responsive ad container sizing without locking body into 100dvh container scroll
   assert.doesNotMatch(cssSrc, /\.app-viewport-shell/);
@@ -785,6 +785,192 @@ async function testHeaderOnlyFixedAndNaturalAdScrolling() {
   console.log('✓ 8. Header-only fixed/sticky layout & natural document scrolling for ads and content verified');
 }
 
+// =========================================================================
+// PART 9: PERMANENT REMOVAL OF LEGACY "IBIKORESHO BYIHUSE" & EDUCATIONAL TOOLS
+// =========================================================================
+
+async function testLegacyQuickToolsSectionRemoval() {
+  const { normalizeHomepageSections, isRemovedLegacyHomepageSection } = await import(
+    '../src/utils/websiteDesignUtils'
+  );
+  const { normalizeWebsiteDesignPayload } = await import('../src/services/websiteDesignService');
+
+  const legacyFirestoreSections = [
+    {
+      id: 'hero',
+      label: 'Hero Banner: Ikaze & Buto zo Gutangira (Welcome & CTA)',
+      description:
+        "Ibaruwa y'ikaze, ubusobanuro bw'urubuga, na buto zihutisha mwarimu kugana ku masomo cyangwa indangamanota",
+      enabled: true,
+      order: 1,
+      options: {
+        showReportCardsButton: true,
+        showDashboardButton: false,
+        showGuaranteeBadges: false,
+        showLessonPlanButton: false
+      }
+    },
+    {
+      id: 'masthead',
+      label: "Umutwe w'Urubuga (Institutional Masthead Banner)",
+      description: "Ikirango cy'ikigo, itariki y'uyu munsi, akarere, n'amazina y'ishuri hejuru",
+      enabled: true,
+      order: 2,
+      options: {
+        showInstitutionalBadge: true,
+        showDateLocationTicker: true
+      }
+    },
+    {
+      id: 'quick_tools',
+      label: 'Ibikoresho Byihuse: Lesson Preparation & Report Cards',
+      description:
+        "Amakarita abiri y'ingenzi: Gutegura Amasomo ya CBC (inkingi 8) n'Indangamanota z'inshuke (ibipimo 22)",
+      enabled: true,
+      order: 3,
+      options: {
+        showReportCardsCard: true,
+        showLessonPlannerCard: true
+      }
+    },
+    {
+      id: 'school_profile',
+      label: "Amakuru y'Ikigo cy'Amashuri (School Profile & Credentials)",
+      description:
+        "Amakuru ya GS GITUMBA, amarembo y'itumanaho, n'ibisobanuro by'umwimerere w'urubuga",
+      enabled: false,
+      order: 4,
+      options: {
+        showContactButton: true,
+        showAboutButton: true
+      }
+    },
+    {
+      id: 'sec-custom-news-1',
+      type: 'custom_cards' as const,
+      label: 'Editorial Highlights',
+      description: 'Top stories',
+      enabled: true,
+      order: 5,
+      content: {
+        headline: 'News Highlights',
+        cards: [
+          {
+            id: 'card-legacy-cbc',
+            title: 'CBC Lesson Preparation (8 columns)',
+            description: 'Open lesson planner',
+            buttonLink: 'dashboard'
+          },
+          {
+            id: 'card-legacy-nursery',
+            title: 'Nursery Report Cards (22 indicators)',
+            description: 'Open nursery assessments',
+            buttonLink: 'nursery'
+          },
+          {
+            id: 'card-news-1',
+            title: 'Breaking News Wire',
+            description: 'Latest verified reporting',
+            buttonLink: 'blog'
+          }
+        ]
+      }
+    }
+  ];
+
+  assert.equal(
+    isRemovedLegacyHomepageSection({
+      id: 'quick_tools',
+      label: 'Ibikoresho Byihuse: Lesson Preparation & Report Cards',
+      description:
+        "Amakarita abiri y'ingenzi: Gutegura Amasomo ya CBC (inkingi 8) n'Indangamanota z'inshuke (ibipimo 22)"
+    }),
+    true
+  );
+  assert.equal(isRemovedLegacyHomepageSection({ id: 'school_profile', label: 'School Profile' }), true);
+
+  const normalized = normalizeHomepageSections(legacyFirestoreSections as any);
+  const serialized = JSON.stringify(normalized);
+
+  assert.equal(normalized.some((s) => s.id === 'quick_tools' || s.id === 'school_profile'), false);
+  assert.doesNotMatch(
+    serialized,
+    /Ibikoresho Byihuse|Lesson Preparation|Report Cards|Gutegura Amasomo|Indangamanota|inkingi 8|ibipimo 22|inshuke|GS GITUMBA|mwarimu|showReportCardsCard|showLessonPlannerCard|showLessonPlanButton|showReportCardsButton|showDashboardButton|showInstitutionalBadge/i
+  );
+
+  // Clean newsroom sections and custom news cards survive with sequential ordering
+  assert.equal(normalized.length, 3);
+  assert.deepEqual(
+    normalized.map((s) => s.order),
+    [1, 2, 3]
+  );
+  const customSection = normalized.find((s) => s.id === 'sec-custom-news-1');
+  assert.ok(customSection);
+  assert.equal(customSection.content?.cards?.length, 1);
+  assert.equal(customSection.content?.cards?.[0].id, 'card-news-1');
+
+  // normalizeWebsiteDesignPayload strips legacy sections when loading Firestore payload
+  const normalizedDesign = normalizeWebsiteDesignPayload({
+    homepageSections: legacyFirestoreSections as any
+  });
+  assert.equal(
+    normalizedDesign.homepageSections?.some((s) => s.id === 'quick_tools' || s.id === 'school_profile'),
+    false
+  );
+
+  // Fallback to clean news defaults when all sections are legacy educational ones
+  const fallbackDefaults = normalizeHomepageSections([
+    legacyFirestoreSections[2] as any,
+    legacyFirestoreSections[3] as any
+  ]);
+  assert.ok(fallbackDefaults.length >= 2);
+  assert.doesNotMatch(
+    JSON.stringify(fallbackDefaults),
+    /Ibikoresho Byihuse|Lesson Preparation|Report Cards|inkingi 8|ibipimo 22/i
+  );
+
+  // Verify no UI component/view contains legacy educational section strings & all admin tabs remain
+  for (const file of [
+    'src/components/WebsiteDesignManager.tsx',
+    'src/context/WebsiteDesignContext.tsx',
+    'src/services/websiteDesignService.ts',
+    'src/views/HomeView.tsx',
+    'src/views/BlogView.tsx',
+    'src/components/WebsiteHeader.tsx',
+    'src/components/WebsiteFooter.tsx',
+    'src/views/AdminDashboardView.tsx',
+    'src/App.tsx'
+  ]) {
+    const src = fs.readFileSync(path.resolve(file), 'utf8');
+    assert.doesNotMatch(
+      src,
+      /Ibikoresho Byihuse|Lesson Preparation|Gutegura Amasomo|Indangamanota|inkingi 8|ibipimo 22|y'amasomo/i,
+      `Legacy educational UI text must not exist in ${file}`
+    );
+  }
+
+  const designMgrSrc = fs.readFileSync(path.resolve('src/components/WebsiteDesignManager.tsx'), 'utf8');
+  assert.match(designMgrSrc, /normalizeHomepageSections/);
+
+  const adminSrc = fs.readFileSync(path.resolve('src/views/AdminDashboardView.tsx'), 'utf8');
+  for (const marker of [
+    'News &amp; Editorial',
+    'Website Pages',
+    'Website Branding &amp; Logo',
+    'Color &amp; Appearance',
+    'Footer Settings',
+    'WhatsApp Contact Settings',
+    'Ads Management',
+    'Website Analytics',
+    'Push Notifications',
+    'Admin Setup &amp; Security'
+  ]) {
+    assert.equal(adminSrc.includes(marker), true, `AdminDashboardView missing tab: ${marker}`);
+  }
+
+  console.log('✓ 9. Permanent removal of legacy "Ibikoresho Byihuse: Lesson Preparation & Report Cards" section verified');
+}
+
 async function runSuite(): Promise<void> {
   testFcmPushSystemAudit();
   testWhatsAppContactSettings();
@@ -794,7 +980,8 @@ async function runSuite(): Promise<void> {
   await testStaticInfoPagesCleanAndAdminGated();
   await testCategoryCustomizationFooterAndAnnouncementRemoval();
   await testHeaderOnlyFixedAndNaturalAdScrolling();
-  console.log('\nALL NEWS PLATFORM MODULES (FCM, WHATSAPP, ADS, MENU, TYPOGRAPHY, CMS PAGES, CATEGORIES, FOOTER, SCROLLING) TESTS PASSED!');
+  await testLegacyQuickToolsSectionRemoval();
+  console.log('\nALL NEWS PLATFORM MODULES (FCM, WHATSAPP, ADS, MENU, TYPOGRAPHY, CMS PAGES, CATEGORIES, FOOTER, SCROLLING, LEGACY REMOVAL) TESTS PASSED!');
 }
 
 runSuite()

@@ -8,7 +8,7 @@ import {
   DEFAULT_ADS_DISPLAY_SETTINGS,
   clampDisplayNumber,
   normalizeAdsDisplaySettings
-} from '../src/utils/displaySettingsUtils';
+} from '../src/types/platform';
 
 function testAdsDisplayNormalization(): void {
   assert.deepEqual(normalizeAdsDisplaySettings(undefined), DEFAULT_ADS_DISPLAY_SETTINGS);

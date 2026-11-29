@@ -31,12 +31,11 @@ import {
   setRegisteredWebsiteLogoUrl
 } from '../services/seoService';
 import { formatPublicationDate } from '../utils/dateUtils';
-import { ArticleThumbnailImage } from '../components/ArticleThumbnailImage';
-import { ArticleShareButton } from '../components/ArticleShareButton';
+import { ArticleThumbnailImage, ArticleShareButton } from '../components/ArticleShareButton';
 import { ArticleCommentsSection } from '../components/ArticleCommentsSection';
 import { InArticleAdSlot } from '../components/InArticleAdSlot';
 import { VastInArticleVideoAd } from '../components/VastInArticleVideoAd';
-import { HilltopAdsArticleBanner } from '../components/HilltopAdsArticleBanner';
+import { HilltopAdsArticleBanner } from '../components/HilltopAdsBanners';
 import { buildArticleRenderSegments } from '../utils/articleAdInjector';
 import {
   extractFirstImageFromContent,
@@ -45,8 +44,11 @@ import {
   setDisallowedArticleBrandingUrls,
   setDisallowedArticleSiteDescriptions
 } from '../utils/thumbnailUtils';
-import { resolveAllNewsLabel, resolveCategoryNavItemStyle } from '../utils/categoryStyleUtils';
-import { scrollMainContentToTop } from '../utils/scrollUtils';
+import {
+  resolveAllNewsLabel,
+  resolveCategoryNavItemStyle,
+  scrollMainContentToTop
+} from '../utils/websiteDesignUtils';
 
 interface BlogViewProps {
   initialSlug?: string | null;

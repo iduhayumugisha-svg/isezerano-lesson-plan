@@ -1,25 +1,25 @@
-import React, { useState, useEffect, Suspense, lazy } from 'react';
+import React, { Component, ErrorInfo, ReactNode, useState, useEffect, Suspense, lazy } from 'react';
 
 // Eager Public Shell & Homepage Components (Fast initial paint)
 import { WebsiteHeader, WebsitePage } from './components/WebsiteHeader';
-import { WebsiteFooter } from './components/WebsiteFooter';
+import { WebsiteFooter, WhatsAppFloatingButton } from './components/WebsiteFooter';
 import { HomeView } from './views/HomeView';
 import { AdSlot } from './components/AdSlot';
-import { WhatsAppFloatingButton } from './components/WhatsAppFloatingButton';
 import { GlobalAdScripts } from './components/GlobalAdScripts';
-import { HilltopAdsHeaderBanner } from './components/HilltopAdsHeaderBanner';
+import { HilltopAdsHeaderBanner } from './components/HilltopAdsBanners';
 
 // Code-split Secondary Public Views & Modals
 const BlogView = lazy(() => import('./views/BlogView').then((m) => ({ default: m.BlogView })));
 const AboutView = lazy(() => import('./views/InfoPagesView').then((m) => ({ default: m.AboutView })));
 const PrivacyPolicyView = lazy(() => import('./views/InfoPagesView').then((m) => ({ default: m.PrivacyPolicyView })));
 const TermsConditionsView = lazy(() => import('./views/InfoPagesView').then((m) => ({ default: m.TermsConditionsView })));
-const ContactView = lazy(() => import('./views/ContactView').then((m) => ({ default: m.ContactView })));
+const ContactView = lazy(() => import('./views/InfoPagesView').then((m) => ({ default: m.ContactView })));
 
-// Code-split Admin & Announcement Views
+import { AnnouncementDetailModal } from './components/NotificationBell';
+
+// Code-split Admin Views
 const AdminPortalGateway = lazy(() => import('./views/AdminPortalGateway').then((m) => ({ default: m.AdminPortalGateway })));
 const AdminDashboardView = lazy(() => import('./views/AdminDashboardView').then((m) => ({ default: m.AdminDashboardView })));
-const AnnouncementDetailModal = lazy(() => import('./components/AnnouncementDetailModal').then((m) => ({ default: m.AnnouncementDetailModal })));
 
 import { PushAnnouncement } from './types/platform';
 import { LanguageProvider } from './i18n/LanguageContext';
@@ -38,7 +38,7 @@ import {
   mergeCategoriesForDisplay
 } from './services/blogService';
 import { subscribeToApprovedCommentCounts } from './services/commentService';
-import { scrollMainContentToTop } from './utils/scrollUtils';
+import { scrollMainContentToTop } from './utils/websiteDesignUtils';
 
 export type AppPage = WebsitePage;
 
@@ -420,26 +420,99 @@ function AppContent() {
 
       {/* 5. Push Alert Detail Modal */}
       {selectedNotice && (
-        <Suspense fallback={null}>
-          <AnnouncementDetailModal
-            announcement={selectedNotice}
-            isOpen={!!selectedNotice}
-            onClose={() => setSelectedNotice(null)}
-          />
-        </Suspense>
+        <AnnouncementDetailModal
+          announcement={selectedNotice}
+          isOpen={!!selectedNotice}
+          onClose={() => setSelectedNotice(null)}
+        />
       )}
     </div>
   );
 }
 
+interface AppErrorBoundaryProps {
+  children: ReactNode;
+}
+
+interface AppErrorBoundaryState {
+  hasError: boolean;
+}
+
+export class AppErrorBoundary extends Component<
+  AppErrorBoundaryProps,
+  AppErrorBoundaryState
+> {
+  state: AppErrorBoundaryState = {
+    hasError: false
+  };
+
+  static getDerivedStateFromError(): AppErrorBoundaryState {
+    return { hasError: true };
+  }
+
+  componentDidCatch(error: Error, errorInfo: ErrorInfo): void {
+    console.warn('[AppErrorBoundary] Recovered from rendering error:', error?.message, errorInfo?.componentStack);
+  }
+
+  private handleReload = (): void => {
+    if (typeof window !== 'undefined') {
+      window.location.reload();
+    }
+  };
+
+  render(): ReactNode {
+    if (this.state.hasError) {
+      return (
+        <div
+          role="alert"
+          className="min-h-screen flex items-center justify-center px-4 py-12"
+          style={{
+            backgroundColor: 'var(--app-body-bg)',
+            color: 'var(--app-body-text)'
+          }}
+        >
+          <div
+            className="theme-card max-w-md w-full border p-6 text-center space-y-4 shadow-sm"
+            style={{ borderColor: 'var(--app-border-color)' }}
+          >
+            <h1
+              className="text-lg font-bold"
+              style={{ color: 'var(--app-heading-primary)' }}
+            >
+              Unable to display this page
+            </h1>
+            <p
+              className="text-sm leading-relaxed"
+              style={{ color: 'var(--app-muted-text)' }}
+            >
+              A temporary error interrupted rendering. Reload the page to continue reading.
+            </p>
+            <button
+              type="button"
+              onClick={this.handleReload}
+              className="theme-btn-primary inline-flex items-center justify-center px-5 py-2.5 text-sm font-semibold cursor-pointer"
+            >
+              Reload Page
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    return this.props.children;
+  }
+}
+
 export default function App() {
   return (
-    <AuthProvider>
-      <LanguageProvider>
-        <WebsiteDesignProvider>
-          <AppContent />
-        </WebsiteDesignProvider>
-      </LanguageProvider>
-    </AuthProvider>
+    <AppErrorBoundary>
+      <AuthProvider>
+        <LanguageProvider>
+          <WebsiteDesignProvider>
+            <AppContent />
+          </WebsiteDesignProvider>
+        </LanguageProvider>
+      </AuthProvider>
+    </AppErrorBoundary>
   );
 }

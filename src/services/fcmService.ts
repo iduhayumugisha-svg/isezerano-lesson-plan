@@ -639,7 +639,7 @@ export const deleteAnnouncement = async (announcementId: string): Promise<boolea
 };
 
 /**
- * Read and Unread notice tracking for the current teacher
+ * Read and Unread notice tracking for the current reader
  */
 export const getReadNoticeIds = (): string[] => {
   try {

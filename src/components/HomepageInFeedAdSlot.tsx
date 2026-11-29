@@ -14,6 +14,7 @@ import {
   sanitizeAdCodePayload,
   sanitizeAdConfigText,
   sanitizeStaticAdElement,
+  shouldExecuteThirdPartyAdScripts,
   shouldSkipDuplicateOverlayScript
 } from '../utils/inArticleAdUtils';
 
@@ -61,6 +62,15 @@ function buildExecutableScriptElement(oldScript: HTMLScriptElement): HTMLScriptE
   });
   newScript.async = oldScript.hasAttribute('async');
   newScript.referrerPolicy = 'no-referrer-when-downgrade';
+  if (src) {
+    newScript.addEventListener(
+      'error',
+      () => {
+        newScript.remove();
+      },
+      { once: true }
+    );
+  }
   if (!src && oldScript.textContent) {
     newScript.textContent = oldScript.textContent;
   }
@@ -205,6 +215,7 @@ export const HomepageInFeedAdSlot: React.FC<HomepageInFeedAdSlotProps> = ({
     window.location.pathname.toLowerCase().startsWith('/admin');
   const isEnabled = Boolean(
     !isAdminRoute &&
+      shouldExecuteThirdPartyAdScripts() &&
       slotConfig?.enabled &&
       hasRenderableAdCode(sanitizedCode) &&
       (slotConfig.mobileEnabled || slotConfig.desktopEnabled)

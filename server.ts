@@ -271,7 +271,9 @@ export function createServerApp(options: ServerAppOptions = {}): Express {
         );
       }
 
-      res.status(200).setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.status(200);
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       if (req.method === 'HEAD') {
         res.end();
       } else {
@@ -285,9 +287,36 @@ export function createServerApp(options: ServerAppOptions = {}): Express {
   return app;
 }
 
+function resolveServerBindTarget(isProd: boolean): { port: number; host: string } {
+  let cliPort: number | null = null;
+  let cliHost = '';
+  const args = process.argv.slice(2);
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--port' && args[i + 1]) {
+      const parsed = Number(args[i + 1]);
+      if (Number.isFinite(parsed) && parsed > 0) cliPort = parsed;
+      i++;
+    } else if (arg.startsWith('--port=')) {
+      const parsed = Number(arg.slice('--port='.length));
+      if (Number.isFinite(parsed) && parsed > 0) cliPort = parsed;
+    } else if (arg === '--host' && args[i + 1]) {
+      cliHost = args[i + 1].trim();
+      i++;
+    } else if (arg.startsWith('--host=')) {
+      cliHost = arg.slice('--host='.length).trim();
+    }
+  }
+
+  const envPort = Number(process.env.PORT);
+  const port = cliPort ?? (isProd && Number.isFinite(envPort) && envPort > 0 ? envPort : 3000);
+  const host = cliHost || '0.0.0.0';
+  return { port, host };
+}
+
 export async function startServer(): Promise<void> {
   const isProd = process.env.NODE_ENV === 'production';
-  const port = Number(process.env.PORT) || 3000;
+  const { port, host } = resolveServerBindTarget(isProd);
   let viteTransform: ((url: string, html: string) => Promise<string>) | undefined;
   let viteMiddlewares: express.RequestHandler | undefined;
 
@@ -315,8 +344,8 @@ export async function startServer(): Promise<void> {
     app.use(viteMiddlewares);
   }
 
-  app.listen(port, '0.0.0.0', () => {
-    console.log(`ISEZERANO ONLINE server listening on http://0.0.0.0:${port} (${isProd ? 'production' : 'development'})`);
+  app.listen(port, host, () => {
+    console.log(`ISEZERANO ONLINE server listening on http://${host}:${port} (${isProd ? 'production' : 'development'})`);
   });
 }
 

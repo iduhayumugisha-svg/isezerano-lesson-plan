@@ -33,7 +33,7 @@ import {
   normalizeWhatsAppSettings,
   validateAndNormalizeWhatsAppNumber
 } from '../utils/whatsappUtils';
-import { WhatsAppButtonView } from './WhatsAppFloatingButton';
+import { WhatsAppButtonView } from './WebsiteFooter';
 
 const BG_COLOR_PRESETS = [
   { label: 'WhatsApp Green', value: '#25D366' },

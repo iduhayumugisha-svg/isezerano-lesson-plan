@@ -240,6 +240,55 @@ export const installIntrusivePopunderDomGuard = (): void => {
   popunderDomGuardDocument = document;
 };
 
+const PREVIEW_OR_LOCAL_HOST_SUFFIXES = [
+  '.run.app',
+  '.web.app',
+  '.firebaseapp.com',
+  '.googleusercontent.com',
+  '.webcontainer.io',
+  '.stackblitz.io',
+  '.pages.dev',
+  '.workers.dev'
+];
+
+const LOCAL_HOSTNAMES = new Set(['localhost', '127.0.0.1', '0.0.0.0', '::1', '[::1]']);
+
+export const isCrossOriginParentFrame = (): boolean => {
+  if (typeof window === 'undefined') return false;
+  try {
+    if (window.self === window.top) return false;
+    const topHref = window.top?.location?.href;
+    return !topHref;
+  } catch {
+    return true;
+  }
+};
+
+/**
+ * Third-party ad networks (e.g., HilltopAds) inspect `window.top` or dynamically
+ * inject non-CORS scripts that produce opaque `"Script error."` exceptions when
+ * executed inside cross-origin preview iframes or local/ephemeral preview hosts.
+ * Keep third-party ad scripts active on the public production domain while
+ * cleanly suppressing them in local/preview/cross-origin-iframe contexts.
+ */
+export const shouldExecuteThirdPartyAdScripts = (): boolean => {
+  if (typeof window === 'undefined') return true;
+  if (isCrossOriginParentFrame()) return false;
+
+  const hostname = (window.location?.hostname || '').trim().toLowerCase();
+  if (!hostname || LOCAL_HOSTNAMES.has(hostname)) {
+    return false;
+  }
+
+  for (const suffix of PREVIEW_OR_LOCAL_HOST_SUFFIXES) {
+    if (hostname.endsWith(suffix)) {
+      return false;
+    }
+  }
+
+  return true;
+};
+
 /**
  * Extracts a unique page-level key ONLY for singleton overlay/page-wide injectors.
  * Returns `null` for container-scoped Native Banners, AdSense, Adsterra, or custom HTML slots

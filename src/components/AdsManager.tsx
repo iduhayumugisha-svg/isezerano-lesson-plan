@@ -23,8 +23,11 @@ import {
   AlertTriangle
 } from 'lucide-react';
 import {
+  ADS_DISPLAY_LIMITS,
   AdSlotConfig,
+  AdsDisplaySettings,
   AdsSettings,
+  DEFAULT_ADS_DISPLAY_SETTINGS,
   DEFAULT_ADS_SETTINGS,
   DEFAULT_IN_ARTICLE_VAST_VIDEO_AD_CONFIG,
   FloatingVideoAdConfig,
@@ -36,18 +39,13 @@ import {
   IN_ARTICLE_PARAGRAPH_LIMITS,
   InArticleAdSlotConfig,
   InArticleAdSlotKey,
-  InArticleVastVideoAdConfig
+  InArticleVastVideoAdConfig,
+  normalizeAdsDisplaySettings
 } from '../types/platform';
 import { getAdsSettings, saveAdsSettings } from '../services/siteSettingsService';
 import { useAuth } from '../context/AuthContext';
 import { InArticleAdManagerSection } from './InArticleAdManagerSection';
 import { HomepageInFeedAdManagerSection } from './HomepageInFeedAdManagerSection';
-import {
-  ADS_DISPLAY_LIMITS,
-  AdsDisplaySettings,
-  DEFAULT_ADS_DISPLAY_SETTINGS,
-  normalizeAdsDisplaySettings
-} from '../utils/displaySettingsUtils';
 import {
   analyzeAdCodeSnippet,
   extractBareSafeDirectLinkUrl,
