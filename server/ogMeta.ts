@@ -923,9 +923,10 @@ export function clearOgMetaCache(): void {
  */
 export async function fetchPublishedBlogPostsFromFirestore(
   projectId: string = FIREBASE_PROJECT_ID,
-  timeoutMs: number = 15000
+  timeoutMs: number = 15000,
+  options: { bypassCache?: boolean } = {}
 ): Promise<BlogPost[]> {
-  if (postsCache && Date.now() - postsCache.fetchedAt < CACHE_TTL_MS) {
+  if (!options.bypassCache && postsCache && Date.now() - postsCache.fetchedAt < CACHE_TTL_MS) {
     return postsCache.data;
   }
 
@@ -1061,6 +1062,89 @@ export async function fetchSinglePublishedPostByIdFromFirestore(
   } catch {
     return null;
   }
+}
+
+/**
+ * Direct single-article Firestore REST structured query fallback by `slug`
+ * when a freshly published article is shared by slug before the short-lived list cache expires.
+ */
+export async function fetchSinglePublishedPostBySlugFromFirestore(
+  slug: string,
+  projectId: string = FIREBASE_PROJECT_ID,
+  timeoutMs: number = 3000
+): Promise<BlogPost | null> {
+  const cleanedSlug = safeDecodeURIComponent(String(slug || ''))
+    .trim()
+    .replace(/\/+$/, '')
+    .replace(/\.html$/i, '');
+  if (!cleanedSlug || cleanedSlug.includes('/') || cleanedSlug.includes('..') || cleanedSlug.length > 260) {
+    return null;
+  }
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/(default)/documents:runQuery`;
+    const res = await fetch(url, {
+      method: 'POST',
+      signal: controller.signal,
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId: 'posts' }],
+          where: {
+            fieldFilter: {
+              field: { fieldPath: 'slug' },
+              op: 'EQUAL',
+              value: { stringValue: cleanedSlug }
+            }
+          },
+          limit: 5
+        }
+      })
+    });
+    clearTimeout(timer);
+    if (!res.ok) return null;
+    const rows = (await res.json()) as Array<{ document?: { name?: string; fields?: Record<string, any> } }>;
+    if (!Array.isArray(rows)) return null;
+    for (const row of rows) {
+      if (!row?.document) continue;
+      const parsed = parseFirestoreDocument(row.document) as BlogPost;
+      if (String(parsed.status || '').trim().toLowerCase() === 'published') {
+        return { ...parsed, status: 'published' };
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Resolves a published post by slug or ID, automatically bypassing stale list caches and
+ * querying Firestore directly by document ID, slug, or uncached full list when a new article is missing.
+ */
+export async function resolveLivePublishedPostBySlugOrId(
+  slugOrId: string | null | undefined,
+  initialPosts: BlogPost[],
+  projectId: string = FIREBASE_PROJECT_ID
+): Promise<BlogPost | null> {
+  const cachedMatch = findPublishedPostBySlugOrId(initialPosts, slugOrId);
+  if (cachedMatch) return cachedMatch;
+  if (!slugOrId) return null;
+
+  const byId = await fetchSinglePublishedPostByIdFromFirestore(slugOrId, projectId);
+  if (byId) return byId;
+
+  const bySlug = await fetchSinglePublishedPostBySlugFromFirestore(slugOrId, projectId);
+  if (bySlug) return bySlug;
+
+  const freshPosts = await fetchPublishedBlogPostsFromFirestore(projectId, 15000, {
+    bypassCache: true
+  });
+  return findPublishedPostBySlugOrId(freshPosts, slugOrId);
 }
 
 /**
@@ -1731,9 +1815,17 @@ export async function handleBlogOgImageRequest(
 
   const loadPosts = providers.fetchPosts || (() => fetchPublishedBlogPostsFromFirestore());
   const posts = await loadPosts();
-  const post =
+  let post =
     findPublishedPostBySlugOrId(posts, baseWithoutExt) ||
     findPublishedPostBySlugOrId(posts, baseWithoutHashAndExt);
+
+  if (!post && !providers.fetchPosts) {
+    post =
+      (await resolveLivePublishedPostBySlugOrId(baseWithoutHashAndExt, posts)) ||
+      (baseWithoutExt !== baseWithoutHashAndExt
+        ? await resolveLivePublishedPostBySlugOrId(baseWithoutExt, posts)
+        : null);
+  }
 
   if (!post) {
     res.status(404).type('text/plain').send('Published article not found.');

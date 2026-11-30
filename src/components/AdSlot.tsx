@@ -233,10 +233,16 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
     return () => unsubscribe();
   }, []);
 
+  const isBelowHeader = (placement as string) === 'below_header';
   const isAboveFooter = (placement as string) === 'above_footer';
-  const slotConfig = isAboveFooter ? adsSettings.aboveFooterAd : undefined;
+  const isSupportedPlacement = isBelowHeader || isAboveFooter;
+  const slotConfig = isBelowHeader
+    ? adsSettings.belowHeaderAd
+    : isAboveFooter
+    ? adsSettings.aboveFooterAd
+    : undefined;
 
-  // Responsive mobile layout fit & proportional sizing for banner/code embeds (HilltopAds, AdSense, Adsterra, HTML)
+  // Responsive mobile layout fit & proportional sizing for banner/code embeds (Monetag, custom HTML)
   const syncResponsiveEmbedLayout = useCallback(() => {
     const outer = outerWrapperRef.current;
     const container = codeContainerRef.current;
@@ -336,7 +342,7 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
     const isCodeSlotActive = Boolean(
       !isAdminRoute &&
         canExecuteThirdPartyAds &&
-        isAboveFooter &&
+        isSupportedPlacement &&
         adsSettings.masterEnabled &&
         slotConfig &&
         slotConfig.enabled &&
@@ -485,7 +491,7 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
             }
           });
         } else {
-          // Async container tags (e.g. HilltopAds/Adsterra Native Banner) inject immediately at exact DOM location without blocking other slots
+          // Async container tags (e.g. Monetag Native Banner) inject immediately at exact DOM location without blocking other slots
           scriptTargets.forEach(({ oldScript, placeholder }) => {
             if (cancelled || !container.isConnected) return;
             const newScript = buildExecutableScriptElement(oldScript);
@@ -594,8 +600,12 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
     syncResponsiveEmbedLayout
   ]);
 
-  // Resolve ads settings cleanly before rendering; collapse empty placeholders or deprecated placements
-  if (!isAboveFooter || !isAdsResolved) {
+  const isAdminRoute =
+    typeof window !== 'undefined' &&
+    window.location.pathname.toLowerCase().startsWith('/admin');
+
+  // Resolve ads settings cleanly before rendering; collapse empty placeholders or /admin routes
+  if (isAdminRoute || !isSupportedPlacement || !isAdsResolved) {
     return null;
   }
 

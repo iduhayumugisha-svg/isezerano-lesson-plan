@@ -13,6 +13,7 @@ import { prerenderStaticBlogDist } from '../scripts/prerenderBlogMeta.ts';
 import {
   clearOgMetaCache,
   fetchPublishedBlogPostsFromFirestore,
+  fetchSinglePublishedPostBySlugFromFirestore,
   findPublishedPostBySlugOrId,
   isGenericBrandingAssetUrl,
   parseBlogRoute,
@@ -22,6 +23,7 @@ import {
   renderMissingArticleHtml,
   renderWebsiteDefaultHtml,
   resolveHomepageSocialImageUrl,
+  resolveLivePublishedPostBySlugOrId,
   resolvePostThumbnailSource,
   sniffImageMimeFromBuffer
 } from '../server/ogMeta.ts';
@@ -1837,6 +1839,130 @@ async function testWebpTranscodeSmallAndPortraitSocialCards(): Promise<void> {
   console.log('✓ 10. Verified WebP->JPEG conversion, 255x197 unstretched matte framing, 953x1200 portrait framing & future WebP URL routing');
 }
 
+async function testLiveSlugFallbackAndSyncWorkflow(): Promise<void> {
+  const newSlug =
+    'bizajya-batwara-igihe-kingana-iki-kugira-ngo-umuntu-wahinduye-umuyoboro-witumanaho-agaruke-ku-wo-yahozeho';
+  const syncWorkflow = fs.readFileSync(path.resolve('.github/workflows/sync-blog-og.yml'), 'utf8');
+  assert.match(syncWorkflow, /cron:\s*'\*\/5 \* \* \* \*'/);
+  assert.match(syncWorkflow, /repository_dispatch:/);
+  assert.match(syncWorkflow, /permissions:\s*\n\s*contents:\s*read/);
+  assert.match(syncWorkflow, /persist-credentials:\s*false/);
+  assert.match(syncWorkflow, /timestampValue/);
+  assert.match(syncWorkflow, /deployed\?\.count !== livePosts\.length/);
+  assert.match(syncWorkflow, /Verify prerendered static OG manifest before deploying/);
+  assert.match(syncWorkflow, /sa\.project_id !== 'isezerano-news'/);
+
+  // Verify live Firestore slug lookup & cache-bypass resolution work even when initialPosts omits the brand-new post
+  const liveMatch = await fetchSinglePublishedPostBySlugFromFirestore(newSlug, 'isezerano-news', 8000).catch(
+    () => null
+  );
+  if (liveMatch) {
+    assert.equal(liveMatch.slug, newSlug);
+    assert.ok(liveMatch.title.includes('Bizajya batwara'));
+    const resolvedFromEmptyCache = await resolveLivePublishedPostBySlugOrId(newSlug, [], 'isezerano-news');
+    assert.ok(resolvedFromEmptyCache, 'resolveLivePublishedPostBySlugOrId must find newly published slug with stale/empty list');
+    assert.equal(resolvedFromEmptyCache.slug, newSlug);
+    assert.equal(resolvePostThumbnailSource(resolvedFromEmptyCache).startsWith('data:image/'), true);
+  }
+
+  // Verify live Express SSR + /og-blog/:file never returns neutral fallback when cache misses a new post
+  const mockPost: BlogPost = {
+    id: 'post_new_live_1',
+    slug: 'newly-published-live-slug-test',
+    title: 'Newly Published Breaking News Test',
+    content: '<p>Breaking news summary paragraph.</p>',
+    excerpt: 'Breaking news summary excerpt for Facebook Sharing Debugger.',
+    category: 'News',
+    status: 'published',
+    publishedAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    views: 0,
+    author: { name: 'Editor', role: 'Desk' },
+    thumbnailUrl: `data:image/png;base64,${Buffer.from(
+      await sharp({
+        create: { width: 800, height: 450, channels: 3, background: { r: 14, g: 116, b: 144 } }
+      })
+        .png()
+        .toBuffer()
+    ).toString('base64')}`,
+    thumbnailIsCustomOverride: false
+  };
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    if (urlStr.includes(':runQuery')) {
+      return new Response(
+        JSON.stringify([
+          {
+            document: {
+              name: `projects/isezerano-news/databases/(default)/documents/posts/${mockPost.id}`,
+              fields: {
+                id: { stringValue: mockPost.id },
+                slug: { stringValue: mockPost.slug },
+                title: { stringValue: mockPost.title },
+                content: { stringValue: mockPost.content },
+                excerpt: { stringValue: mockPost.excerpt },
+                category: { stringValue: mockPost.category },
+                status: { stringValue: 'published' },
+                publishedAt: { stringValue: mockPost.publishedAt },
+                updatedAt: { stringValue: mockPost.updatedAt },
+                thumbnailUrl: { stringValue: mockPost.thumbnailUrl }
+              }
+            }
+          }
+        ]),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    if (urlStr.includes('/documents/appSettings/website_design')) {
+      return new Response(JSON.stringify({ fields: {} }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    }
+    if (urlStr.includes('/documents/posts')) {
+      // Simulate stale initial list without mockPost
+      return new Response(JSON.stringify({ documents: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    }
+    return originalFetch(input, init);
+  }) as typeof fetch;
+
+  clearOgMetaCache();
+  const app = createServerApp({ isProd: false });
+  const srv = http.createServer(app);
+  await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
+
+  try {
+    const htmlRes = await originalFetch(`${baseUrl}/blog/${mockPost.slug}`, {
+      headers: { 'User-Agent': 'facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)' }
+    });
+    assert.equal(htmlRes.status, 200);
+    const html = await htmlRes.text();
+    assert.equal(extractMeta(html, 'property', 'og:title'), mockPost.title);
+    assert.equal(extractMeta(html, 'property', 'og:description'), mockPost.excerpt);
+    const ogImage = extractMeta(html, 'property', 'og:image') || '';
+    assert.equal(ogImage.includes('article-neutral-fallback.png'), false);
+    assert.match(ogImage, /^https:\/\/isezerano\.online\/og-blog\/newly-published-live-slug-test-[0-9a-f]{8}\.png$/);
+
+    const imgRes = await originalFetch(`${baseUrl}${new URL(ogImage).pathname}`);
+    assert.equal(imgRes.status, 200);
+    assert.equal(imgRes.headers.get('content-type'), 'image/png');
+    const imgBuf = Buffer.from(await imgRes.arrayBuffer());
+    assert.deepEqual(readImageDimensionsFromBuffer(imgBuf, 'image/png'), { width: 1200, height: 630 });
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearOgMetaCache();
+    await new Promise<void>((resolve, reject) => srv.close((err) => (err ? reject(err) : resolve())));
+  }
+
+  console.log('✓ 12. Verified live Firestore slug fallback on stale cache & sync-blog-og workflow integrity');
+}
+
 async function run(): Promise<void> {
   testHtmlAndFirebaseConfig();
   await testThreeDistinctArticlesWithCrawlerUserAgents();
@@ -1847,6 +1973,7 @@ async function run(): Promise<void> {
   await testOldBannerAndPhraseCannotLeakIntoArticles();
   await testAllFiveSocialPlatformsAndMetadataIntegrity();
   await testWebpTranscodeSmallAndPortraitSocialCards();
+  await testLiveSlugFallbackAndSyncWorkflow();
   console.log('\nALL SOCIAL CRAWLER METADATA TESTS PASSED!');
 }
 

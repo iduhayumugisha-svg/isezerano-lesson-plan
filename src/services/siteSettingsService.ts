@@ -9,20 +9,24 @@ import { db, getFirebaseAuth } from '../config/firebase';
 import {
   AdsSettings,
   DEFAULT_ADS_SETTINGS,
-  DEFAULT_FLOATING_VIDEO_AD_CONFIG,
   DEFAULT_GLOBAL_AD_SCRIPT_CONFIG,
   DEFAULT_HOMEPAGE_IN_FEED_ADS_SETTINGS,
   DEFAULT_IN_ARTICLE_ADS_SETTINGS,
-  DEFAULT_IN_ARTICLE_VAST_VIDEO_AD_CONFIG,
+  DEFAULT_MONETAG_IN_PAGE_PUSH_CONFIG,
+  DEFAULT_MONETAG_ONCLICK_CONFIG,
+  DEFAULT_MONETAG_VIGNETTE_CONFIG,
   normalizeAdsDisplaySettings
 } from '../types/platform';
 import {
-  normalizeFloatingVideoAdConfig,
+  extractLegacyInPagePushFromSnippet,
+  extractLegacyVignetteFromSnippet,
   normalizeGlobalAdScriptConfig,
   normalizeHomepageInFeedAdsSettings,
   normalizeInArticleAdsSettings,
-  normalizeInArticleVastVideoAdConfig,
-  normalizeStandardAdSlotConfig
+  normalizeInPagePushAdConfig,
+  normalizeOnclickAdConfig,
+  normalizeStandardAdSlotConfig,
+  normalizeVignetteAdConfig
 } from '../utils/inArticleAdUtils';
 import { isAuthorizedAdminEmail } from '../context/AuthContext';
 
@@ -45,6 +49,9 @@ export const normalizeAdsSettingsPayload = (
         DEFAULT_ADS_SETTINGS.aboveFooterAd,
         true
       ),
+      vignetteAd: { ...DEFAULT_MONETAG_VIGNETTE_CONFIG },
+      inPagePushAd: { ...DEFAULT_MONETAG_IN_PAGE_PUSH_CONFIG },
+      onclickAd: { ...DEFAULT_MONETAG_ONCLICK_CONFIG },
       inArticleAds: {
         slot1: { ...DEFAULT_IN_ARTICLE_ADS_SETTINGS.slot1 },
         slot2: { ...DEFAULT_IN_ARTICLE_ADS_SETTINGS.slot2 },
@@ -56,31 +63,69 @@ export const normalizeAdsSettingsPayload = (
         slot3: { ...DEFAULT_HOMEPAGE_IN_FEED_ADS_SETTINGS.slot3 }
       },
       globalScripts: { ...DEFAULT_GLOBAL_AD_SCRIPT_CONFIG },
-      floatingVideoAd: { ...DEFAULT_FLOATING_VIDEO_AD_CONFIG },
-      inArticleVastVideoAd: { ...DEFAULT_IN_ARTICLE_VAST_VIDEO_AD_CONFIG },
       displaySettings: normalizeAdsDisplaySettings(DEFAULT_ADS_SETTINGS.displaySettings)
     };
   }
 
-  const globalScripts = normalizeGlobalAdScriptConfig(remoteData.globalScripts, true);
+  let globalScripts = normalizeGlobalAdScriptConfig(remoteData.globalScripts, true);
+  const belowHeaderAd = normalizeStandardAdSlotConfig(
+    remoteData.belowHeaderAd,
+    DEFAULT_ADS_SETTINGS.belowHeaderAd,
+    true
+  );
+
+  let vignetteAd = normalizeVignetteAdConfig(remoteData.vignetteAd);
+  if (!remoteData.vignetteAd) {
+    const fromGlobal = extractLegacyVignetteFromSnippet(globalScripts.code);
+    const fromHeader = extractLegacyVignetteFromSnippet(belowHeaderAd.code);
+    const extracted = fromGlobal || fromHeader;
+    if (extracted) {
+      vignetteAd = {
+        enabled: Boolean(fromGlobal ? globalScripts.enabled : belowHeaderAd.enabled),
+        zoneId: extracted.zoneId,
+        scriptUrl: extracted.scriptUrl,
+        mobileEnabled: fromGlobal ? globalScripts.mobileEnabled : true,
+        desktopEnabled: fromGlobal ? globalScripts.desktopEnabled : true
+      };
+      if (fromGlobal) {
+        globalScripts = { ...globalScripts, code: fromGlobal.cleanedRemainder };
+      }
+    }
+  }
+
+  let inPagePushAd = normalizeInPagePushAdConfig(remoteData.inPagePushAd);
+  if (!remoteData.inPagePushAd) {
+    const fromHeader = extractLegacyInPagePushFromSnippet(belowHeaderAd.code);
+    const fromGlobal = extractLegacyInPagePushFromSnippet(globalScripts.code);
+    const extracted = fromHeader || fromGlobal;
+    if (extracted) {
+      inPagePushAd = {
+        enabled: Boolean(fromHeader ? belowHeaderAd.enabled : globalScripts.enabled),
+        zoneId: extracted.zoneId,
+        scriptUrl: extracted.scriptUrl,
+        mobileEnabled: fromGlobal && !fromHeader ? globalScripts.mobileEnabled : true,
+        desktopEnabled: fromGlobal && !fromHeader ? globalScripts.desktopEnabled : true
+      };
+      if (fromGlobal && !fromHeader) {
+        globalScripts = { ...globalScripts, code: fromGlobal.cleanedRemainder };
+      }
+    }
+  }
 
   return {
     masterEnabled: remoteData.masterEnabled ?? DEFAULT_ADS_SETTINGS.masterEnabled,
-    belowHeaderAd: {
-      ...DEFAULT_ADS_SETTINGS.belowHeaderAd!,
-      enabled: false,
-      code: ''
-    },
+    belowHeaderAd,
     aboveFooterAd: normalizeStandardAdSlotConfig(
       remoteData.aboveFooterAd,
       DEFAULT_ADS_SETTINGS.aboveFooterAd,
       true
     ),
+    vignetteAd,
+    inPagePushAd,
+    onclickAd: normalizeOnclickAdConfig(remoteData.onclickAd),
     inArticleAds: normalizeInArticleAdsSettings(remoteData.inArticleAds, true),
     homepageInFeedAds: normalizeHomepageInFeedAdsSettings(remoteData.homepageInFeedAds, true),
     globalScripts,
-    floatingVideoAd: normalizeFloatingVideoAdConfig(remoteData.floatingVideoAd),
-    inArticleVastVideoAd: normalizeInArticleVastVideoAdConfig(remoteData.inArticleVastVideoAd),
     displaySettings: normalizeAdsDisplaySettings(remoteData.displaySettings),
     updatedAt: remoteData.updatedAt || new Date().toISOString(),
     updatedBy: remoteData.updatedBy || 'admin'
@@ -258,32 +303,33 @@ export const saveAdsSettings = async (
 
   const {
     aboveHeaderVideoAd: _removedObsoleteTopVideo,
-    vignetteAd: _removedVignette,
-    inPagePushAd: _removedInPagePush,
+    floatingVideoAd: _removedObsoleteFloatingVideo,
+    inArticleVastVideoAd: _removedObsoleteVastVideo,
     ...cleanSettingsInput
   } = settings as AdsSettings & {
     aboveHeaderVideoAd?: unknown;
-    vignetteAd?: unknown;
-    inPagePushAd?: unknown;
+    floatingVideoAd?: unknown;
+    inArticleVastVideoAd?: unknown;
   };
 
   const payload: AdsSettings = stripUndefinedDeep({
     ...cleanSettingsInput,
-    belowHeaderAd: {
-      ...DEFAULT_ADS_SETTINGS.belowHeaderAd!,
-      enabled: false,
-      code: ''
-    },
+    belowHeaderAd: normalizeStandardAdSlotConfig(
+      settings.belowHeaderAd,
+      DEFAULT_ADS_SETTINGS.belowHeaderAd,
+      true
+    ),
     aboveFooterAd: normalizeStandardAdSlotConfig(
       settings.aboveFooterAd,
       DEFAULT_ADS_SETTINGS.aboveFooterAd,
       true
     ),
+    vignetteAd: normalizeVignetteAdConfig(settings.vignetteAd),
+    inPagePushAd: normalizeInPagePushAdConfig(settings.inPagePushAd),
+    onclickAd: normalizeOnclickAdConfig(settings.onclickAd),
     inArticleAds: normalizeInArticleAdsSettings(settings.inArticleAds, true),
     homepageInFeedAds: normalizeHomepageInFeedAdsSettings(settings.homepageInFeedAds, true),
     globalScripts: normalizeGlobalAdScriptConfig(settings.globalScripts, true),
-    floatingVideoAd: normalizeFloatingVideoAdConfig(settings.floatingVideoAd),
-    inArticleVastVideoAd: normalizeInArticleVastVideoAdConfig(settings.inArticleVastVideoAd),
     displaySettings: normalizeAdsDisplaySettings(settings.displaySettings),
     updatedAt: new Date().toISOString(),
     updatedBy: adminUid
@@ -304,8 +350,8 @@ export const saveAdsSettings = async (
         {
           ...payload,
           aboveHeaderVideoAd: deleteField(),
-          vignetteAd: deleteField(),
-          inPagePushAd: deleteField()
+          floatingVideoAd: deleteField(),
+          inArticleVastVideoAd: deleteField()
         },
         { merge: true }
       );

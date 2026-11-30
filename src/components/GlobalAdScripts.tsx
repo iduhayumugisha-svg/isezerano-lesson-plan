@@ -1,9 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import {
-  AdsSettings,
-  DEFAULT_ADS_SETTINGS,
-  HILLTOPADS_MULTITAG_VIDEO_SLIDER_SCRIPT_SRC
-} from '../types/platform';
+import { AdsSettings, DEFAULT_ADS_SETTINGS } from '../types/platform';
 import {
   getAdsSettings,
   getCachedAdsSettingsSync,
@@ -14,8 +10,10 @@ import {
   installIntrusivePopunderDomGuard,
   isIntrusivePopunderElement,
   isSafeAdScriptUrl,
-  normalizeFloatingVideoAdConfig,
+  normalizeInPagePushAdConfig,
+  normalizeOnclickAdConfig,
   sanitizeAdCodePayload,
+  setAuthorizedGlobalOnclickConfig,
   shouldExecuteThirdPartyAdScripts,
   shouldSkipDuplicateOverlayScript
 } from '../utils/inArticleAdUtils';
@@ -24,11 +22,6 @@ interface GlobalAdScriptsProps {
   currentPage: string;
 }
 
-interface HilltopAdsScriptElement extends HTMLScriptElement {
-  settings?: Record<string, unknown>;
-}
-
-const FLOATING_VIDEO_SCRIPT_KEY = `hilltopads-video-slider::${HILLTOPADS_MULTITAG_VIDEO_SLIDER_SCRIPT_SRC}`;
 const executedGlobalScriptSignatures = new Set<string>();
 const executedGlobalScriptSources = new Set<string>();
 
@@ -61,65 +54,87 @@ export const GlobalAdScripts: React.FC<GlobalAdScriptsProps> = ({ currentPage })
   }, []);
 
   const globalConfig = adsSettings.globalScripts ?? DEFAULT_ADS_SETTINGS.globalScripts;
-  const floatingVideoConfig = normalizeFloatingVideoAdConfig(adsSettings.floatingVideoAd);
+  const inPagePushConfig = normalizeInPagePushAdConfig(adsSettings.inPagePushAd);
+  const onclickConfig = normalizeOnclickAdConfig(adsSettings.onclickAd);
 
-  // HilltopAds MultiTag Video Slider (Floating Video Advertisement) — disabled by default; executes strictly when enabled & off /admin
+  // Synchronize authorized global Monetag Onclick allowlist & DOM guard
   useEffect(() => {
     if (typeof document === 'undefined' || typeof window === 'undefined') return;
     const isAdminRoute =
       currentPage === 'admin' || window.location.pathname.toLowerCase().startsWith('/admin');
     const canExecuteThirdPartyAds = shouldExecuteThirdPartyAdScripts();
-    const shouldLoadFloatingVideo = Boolean(
+    const isMobileViewport = window.innerWidth < 768;
+    const deviceAllowed = isMobileViewport
+      ? onclickConfig.mobileEnabled
+      : onclickConfig.desktopEnabled;
+
+    const shouldAllowOnclick = Boolean(
       !isAdminRoute &&
         canExecuteThirdPartyAds &&
         adsSettings.masterEnabled &&
-        floatingVideoConfig.enabled
+        onclickConfig.enabled &&
+        deviceAllowed &&
+        onclickConfig.scriptUrl &&
+        isSafeAdScriptUrl(onclickConfig.scriptUrl, { allowAuthorizedOnclick: true })
     );
 
-    if (!shouldLoadFloatingVideo) {
-      executedGlobalScriptSources.delete(FLOATING_VIDEO_SCRIPT_KEY);
+    if (shouldAllowOnclick) {
+      setAuthorizedGlobalOnclickConfig({
+        enabled: true,
+        scriptUrl: onclickConfig.scriptUrl,
+        zoneId: onclickConfig.zoneId
+      });
+    } else {
+      setAuthorizedGlobalOnclickConfig(null);
       document
-        .querySelectorAll('script[data-isezerano-global-ad="hilltopads-video-slider"]')
+        .querySelectorAll('script[data-isezerano-global-ad="monetag-onclick"]')
         .forEach((node) => node.remove());
+    }
+
+    installIntrusivePopunderDomGuard();
+
+    if (!shouldAllowOnclick) return;
+
+    const srcKey = `onclick::${onclickConfig.scriptUrl}::${onclickConfig.zoneId || 'default'}`;
+    if (executedGlobalScriptSources.has(srcKey)) return;
+
+    const alreadyPresent = Array.from(document.querySelectorAll('script[src]')).some(
+      (el) =>
+        el.getAttribute('src') === onclickConfig.scriptUrl &&
+        (!onclickConfig.zoneId || el.getAttribute('data-zone') === onclickConfig.zoneId)
+    );
+    if (alreadyPresent) {
+      executedGlobalScriptSources.add(srcKey);
       return;
     }
 
-    let cancelled = false;
-
-    const timerId = setTimeout(() => {
-      if (cancelled || !shouldExecuteThirdPartyAdScripts()) return;
-      if (
-        executedGlobalScriptSources.has(FLOATING_VIDEO_SCRIPT_KEY) ||
-        document.querySelector('script[src*="conventionalresponse.com/bAXuVDs/"]')
-      ) {
-        executedGlobalScriptSources.add(FLOATING_VIDEO_SCRIPT_KEY);
-        return;
-      }
-
-      const targetParent = document.body || document.documentElement;
-      if (!targetParent) return;
-
-      const s = document.createElement('script') as HilltopAdsScriptElement;
-      s.settings = {};
-      s.src = HILLTOPADS_MULTITAG_VIDEO_SLIDER_SCRIPT_SRC;
-      s.async = true;
-      s.referrerPolicy = 'no-referrer-when-downgrade';
-      s.setAttribute('data-isezerano-global-ad', 'hilltopads-video-slider');
-      s.onerror = () => {
-        s.remove();
-      };
-
-      executedGlobalScriptSources.add(FLOATING_VIDEO_SCRIPT_KEY);
-      targetParent.appendChild(s);
-    }, 0);
-
-    return () => {
-      cancelled = true;
-      clearTimeout(timerId);
+    const scriptEl = document.createElement('script');
+    scriptEl.src = onclickConfig.scriptUrl;
+    scriptEl.async = true;
+    scriptEl.referrerPolicy = 'no-referrer-when-downgrade';
+    scriptEl.setAttribute('data-isezerano-global-ad', 'monetag-onclick');
+    if (onclickConfig.zoneId) {
+      scriptEl.dataset.zone = onclickConfig.zoneId;
+      scriptEl.setAttribute('data-zone', onclickConfig.zoneId);
+    }
+    scriptEl.onerror = () => {
+      scriptEl.remove();
     };
-  }, [currentPage, adsSettings.masterEnabled, floatingVideoConfig.enabled]);
 
-  // Global <head> scripts & verification meta tags
+    executedGlobalScriptSources.add(srcKey);
+    const targetParent = document.head || document.documentElement || document.body;
+    targetParent?.appendChild(scriptEl);
+  }, [
+    currentPage,
+    adsSettings.masterEnabled,
+    onclickConfig.enabled,
+    onclickConfig.zoneId,
+    onclickConfig.scriptUrl,
+    onclickConfig.mobileEnabled,
+    onclickConfig.desktopEnabled
+  ]);
+
+  // Dedicated Monetag In-Page Push injection (floating/corner push banner)
   useEffect(() => {
     if (typeof document === 'undefined' || typeof window === 'undefined') return;
     const isAdminRoute =
@@ -128,7 +143,59 @@ export const GlobalAdScripts: React.FC<GlobalAdScriptsProps> = ({ currentPage })
 
     installIntrusivePopunderDomGuard();
 
-    if (!adsSettings.masterEnabled || !globalConfig?.enabled || !shouldExecuteThirdPartyAdScripts()) {
+    if (!shouldExecuteThirdPartyAdScripts()) return;
+    if (!adsSettings.masterEnabled || !inPagePushConfig.enabled) return;
+    if (!inPagePushConfig.scriptUrl || !isSafeAdScriptUrl(inPagePushConfig.scriptUrl)) return;
+
+    const isMobileViewport = window.innerWidth < 768;
+    if (isMobileViewport && !inPagePushConfig.mobileEnabled) return;
+    if (!isMobileViewport && !inPagePushConfig.desktopEnabled) return;
+
+    const srcKey = `in-page-push::${inPagePushConfig.scriptUrl}::${inPagePushConfig.zoneId || 'default'}`;
+    if (executedGlobalScriptSources.has(srcKey)) return;
+
+    const scriptEl = document.createElement('script');
+    scriptEl.src = inPagePushConfig.scriptUrl;
+    scriptEl.async = true;
+    scriptEl.referrerPolicy = 'no-referrer-when-downgrade';
+    scriptEl.setAttribute('data-isezerano-global-ad', 'monetag-in-page-push');
+    if (inPagePushConfig.zoneId) {
+      scriptEl.dataset.zone = inPagePushConfig.zoneId;
+      scriptEl.setAttribute('data-zone', inPagePushConfig.zoneId);
+    }
+
+    if (shouldSkipDuplicateOverlayScript(scriptEl)) {
+      executedGlobalScriptSources.add(srcKey);
+      return;
+    }
+
+    scriptEl.onerror = () => {
+      scriptEl.remove();
+    };
+
+    executedGlobalScriptSources.add(srcKey);
+    const targetParent = document.head || document.documentElement || document.body;
+    targetParent?.appendChild(scriptEl);
+  }, [
+    currentPage,
+    adsSettings.masterEnabled,
+    inPagePushConfig.enabled,
+    inPagePushConfig.zoneId,
+    inPagePushConfig.scriptUrl,
+    inPagePushConfig.mobileEnabled,
+    inPagePushConfig.desktopEnabled
+  ]);
+
+  // Global <head> scripts & Monetag verification <meta name="monetag"> tags
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof window === 'undefined') return;
+    const isAdminRoute =
+      currentPage === 'admin' || window.location.pathname.toLowerCase().startsWith('/admin');
+    if (isAdminRoute) return;
+
+    installIntrusivePopunderDomGuard();
+
+    if (!adsSettings.masterEnabled || !globalConfig?.enabled) {
       return;
     }
 
@@ -146,9 +213,8 @@ export const GlobalAdScripts: React.FC<GlobalAdScriptsProps> = ({ currentPage })
 
     const analysis = analyzeAdCodeSnippet(rawCode);
 
-    // Inject verified meta tags safely into document.head (blocking discontinued Monetag verification tags)
+    // Inject verified meta tags (including <meta name="monetag" ...> site verification tags) safely into document.head
     for (const metaDesc of analysis.metaTags) {
-      if (metaDesc.name.trim().toLowerCase() === 'monetag') continue;
       const existingMeta = document.head.querySelector(
         `meta[name="${CSS.escape ? CSS.escape(metaDesc.name) : metaDesc.name}"]`
       ) as HTMLMetaElement | null;
@@ -159,6 +225,11 @@ export const GlobalAdScripts: React.FC<GlobalAdScriptsProps> = ({ currentPage })
         metaEl.setAttribute('data-isezerano-global-ad', 'true');
         document.head.appendChild(metaEl);
       }
+    }
+
+    if (!shouldExecuteThirdPartyAdScripts()) {
+      executedGlobalScriptSignatures.add(signature);
+      return;
     }
 
     const tempDiv = document.createElement('div');

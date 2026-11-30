@@ -34,8 +34,6 @@ import { formatPublicationDate } from '../utils/dateUtils';
 import { ArticleThumbnailImage, ArticleShareButton } from '../components/ArticleShareButton';
 import { ArticleCommentsSection } from '../components/ArticleCommentsSection';
 import { InArticleAdSlot } from '../components/InArticleAdSlot';
-import { VastInArticleVideoAd } from '../components/VastInArticleVideoAd';
-import { HilltopAdsArticleBanner } from '../components/HilltopAdsBanners';
 import { buildArticleRenderSegments } from '../utils/articleAdInjector';
 import {
   extractFirstImageFromContent,
@@ -457,14 +455,6 @@ export const BlogView: React.FC<BlogViewProps> = ({
                 className="space-y-5"
                 dangerouslySetInnerHTML={{ __html: segment.html }}
               />
-            ) : segment.type === 'vast_video' ? (
-              <VastInArticleVideoAd
-                key={segment.key}
-                articleId={activePost.id}
-                placementKey={segment.placementKey}
-                afterParagraph={segment.afterParagraph}
-                config={segment.vastConfig}
-              />
             ) : (
               <InArticleAdSlot
                 key={segment.key}
@@ -494,9 +484,6 @@ export const BlogView: React.FC<BlogViewProps> = ({
           </button>
           <ArticleShareButton post={activePost} variant="button" />
         </div>
-
-        {/* HilltopAds 300x250 Article Banner */}
-        <HilltopAdsArticleBanner articleId={activePost.id} />
 
         {/* Reader Messages / Comments Section */}
         <ArticleCommentsSection

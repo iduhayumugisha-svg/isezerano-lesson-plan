@@ -1,14 +1,13 @@
 import {
   AdProviderId,
   AdSlotConfig,
-  DEFAULT_FLOATING_VIDEO_AD_CONFIG,
   DEFAULT_GLOBAL_AD_SCRIPT_CONFIG,
   DEFAULT_HOMEPAGE_IN_FEED_SLOT_POSITIONS,
   DEFAULT_IN_ARTICLE_SLOT_PARAGRAPHS,
-  DEFAULT_IN_ARTICLE_VAST_VIDEO_AD_CONFIG,
-  FloatingVideoAdConfig,
+  DEFAULT_MONETAG_IN_PAGE_PUSH_CONFIG,
+  DEFAULT_MONETAG_ONCLICK_CONFIG,
+  DEFAULT_MONETAG_VIGNETTE_CONFIG,
   GlobalAdScriptConfig,
-  HILLTOPADS_MULTITAG_VIDEO_SLIDER_SCRIPT_SRC,
   HOMEPAGE_IN_FEED_POSITION_LIMITS,
   HomepageInFeedAdSlotConfig,
   HomepageInFeedAdSlotKey,
@@ -19,12 +18,13 @@ import {
   InArticleAdSlotKey,
   InArticleAdsSettings,
   InArticleDirectLinkCardConfig,
-  InArticleVastVideoAdConfig,
+  MonetagInPagePushConfig,
+  MonetagOnclickConfig,
+  MonetagVignetteConfig,
   createDefaultHomepageInFeedSlotConfig,
   createDefaultInArticleDirectLinkCardConfig,
   createDefaultInArticleSlotConfig
 } from '../types/platform';
-import { isSafeVastHttpsUrl } from './vastParser';
 
 export const AD_PROVIDER_OPTIONS: ReadonlyArray<{
   id: AdProviderId;
@@ -32,19 +32,15 @@ export const AD_PROVIDER_OPTIONS: ReadonlyArray<{
   description: string;
 }> = [
   {
-    id: 'hilltopads',
-    label: 'HilltopAds',
-    description: 'Supports approved HilltopAds native banners and non-intrusive ad snippets (intrusive popunders and blocked third-party ad network tags are automatically blocked).'
-  },
-  {
-    id: 'adscod',
-    label: 'Adscod',
-    description: 'Supports pasted Adscod embed scripts or partner HTML containers when configured by admin.'
+    id: 'monetag',
+    label: 'Monetag',
+    description:
+      'Primary advertising platform for ISEZERANO ONLINE (Native Banners, Direct Link Cards, Vignette, In-Page Push, Onclick, Classic Push /sw.js, and <meta name="monetag"> verification).'
   },
   {
     id: 'other',
-    label: 'Other / Custom Network',
-    description: 'Supports Google AdSense, Adsterra, or custom partner HTML/JavaScript ad units.'
+    label: 'Other / Custom HTML & JS',
+    description: 'Supports custom HTML/JavaScript sponsor banners or verification snippets.'
   }
 ];
 
@@ -53,21 +49,20 @@ export const AD_DISCLOSURE_LABEL_OPTIONS = ['Advertisement', 'Sponsored', 'Kwama
 export const MAX_AD_CODE_LENGTH = 25000;
 
 /**
- * Matches known intrusive tab-opening OnClick / Popunder script sources and all
- * discontinued Monetag domains, zones, verification meta tags, vignette, in-page push,
- * and service-worker endpoints so stale or pasted Monetag tags are permanently blocked.
+ * Matches intrusive tab-opening Popunder / OnClick script sources (including `quge5.com` / zone `313598`)
+ * inside **container/slot** HTML boxes while preserving Monetag In-Page Push (`nap5k.com/tag.min.js`),
+ * Vignette (`n6wxm.com/vignette.min.js`), Direct Link (`uplcm.com/4/12329910`), Native Banners,
+ * `<meta name="monetag" ...>` verification tags, and `/sw.js`.
+ * Note: Dedicated Monetag Onclick (`onclickAd`) is managed through its own explicit global controller.
  */
 export const INTRUSIVE_POPUNDER_SCRIPT_SRC_PATTERN =
-  /(?:https?:)?\/\/(?:[^/"'\s]+\.)*(?:quge5\.com|glizauvo\.net|thubanoa\.com|niphaume\.com|propu\.sh|nap5k\.com|n6wxm\.com|alwingulla\.com|5gvci\.com|uplcm\.com|monetag\.com)(?:\/[^"'\s]*)?|(?:\/sw\.js\b|\/vignette\.min\.js\b)/i;
+  /(?:https?:)?\/\/(?:[^/"'\s]+\.)*(?:quge5\.com|glizauvo\.net|thubanoa\.com|niphaume\.com|propu\.sh)(?:\/[^"'\s]*)?/i;
 
 const INTRUSIVE_POPUNDER_ZONE_PATTERN =
-  /(?:\bdata-zone|\bdataset\.zone|\bzone)\s*[:=]\s*["']?(?:313598|12145119|12322670|12321969|12329910)["']?/i;
-
-const MONETAG_META_TAG_PATTERN =
-  /<meta\b[^>]*\bname\s*=\s*(?:"monetag"|'monetag'|monetag\b)[^>]*>/i;
+  /(?:\bdata-zone|\bdataset\.zone|\bzone)\s*[:=]\s*["']?313598["']?/i;
 
 const INTRUSIVE_INLINE_POPUNDER_PATTERN =
-  /\b(?:popunder|onclick[_-]?ad|openPopunder|clickUnder)\b|(?:\bdata-zone|\bdataset\.zone|\bzone)\s*[:=]\s*["']?(?:313598|12145119|12322670|12321969|12329910)["']?|(?:quge5\.com|nap5k\.com|n6wxm\.com|alwingulla\.com|5gvci\.com|uplcm\.com|monetag\.com|vignette\.min\.js)/i;
+  /\b(?:popunder|onclick[_-]?ad|openPopunder|clickUnder)\b|(?:\bdata-zone|\bdataset\.zone|\bzone)\s*[:=]\s*["']?313598["']?|quge5\.com/i;
 
 export interface PopunderSanitizationResult {
   cleanedCode: string;
@@ -84,7 +79,6 @@ export const detectIntrusivePopunderAdCode = (rawCode: unknown): boolean => {
   return (
     INTRUSIVE_POPUNDER_SCRIPT_SRC_PATTERN.test(activeMarkup) ||
     INTRUSIVE_POPUNDER_ZONE_PATTERN.test(activeMarkup) ||
-    MONETAG_META_TAG_PATTERN.test(activeMarkup) ||
     INTRUSIVE_INLINE_POPUNDER_PATTERN.test(activeMarkup)
   );
 };
@@ -100,7 +94,7 @@ export const stripIntrusivePopunderAdCode = (
   let removedCount = 0;
   let working = rawCode.replace(/\u0000/g, '').slice(0, MAX_AD_CODE_LENGTH);
 
-  // 1. Remove full <script ...>...</script> tags that reference blocked popunder/Monetag scripts or zones
+  // 1. Remove full <script ...>...</script> tags referencing OnClick/Popunder tags inside container slots
   working = working.replace(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi, (fullMatch, attrs: string, body: string) => {
     const srcMatch = attrs.match(/\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
     const src = (srcMatch?.[1] ?? srcMatch?.[2] ?? srcMatch?.[3] ?? '').trim();
@@ -115,15 +109,9 @@ export const stripIntrusivePopunderAdCode = (
     return fullMatch;
   });
 
-  // 2. Remove Monetag verification <meta name="monetag" ...> tags
-  working = working.replace(new RegExp(MONETAG_META_TAG_PATTERN.source, 'gi'), () => {
-    removedCount += 1;
-    return '';
-  });
-
-  // 3. Remove unclosed/self-closing tags referencing blocked domains/zones before line fallback
+  // 2. Remove unclosed/self-closing tags referencing blocked popunder domains/zones before line fallback
   if (detectIntrusivePopunderAdCode(working)) {
-    working = working.replace(/<(?:script|iframe|img|a|meta)\b[^>]*>/gi, (tag) => {
+    working = working.replace(/<(?:script|iframe|img|a)\b[^>]*>/gi, (tag) => {
       if (detectIntrusivePopunderAdCode(tag)) {
         removedCount += 1;
         return '';
@@ -132,7 +120,7 @@ export const stripIntrusivePopunderAdCode = (
     });
   }
 
-  // 4. Also remove bare script-less lines containing blocked domains / zones / popunder loaders
+  // 3. Also remove bare script-less lines containing blocked popunder loaders
   if (detectIntrusivePopunderAdCode(working)) {
     const filteredLines = working.split('\n').filter((line) => {
       if (detectIntrusivePopunderAdCode(line)) {
@@ -152,20 +140,49 @@ export const stripIntrusivePopunderAdCode = (
   };
 };
 
+let authorizedGlobalOnclickUrl: string | null = null;
+let authorizedGlobalOnclickZone: string | null = null;
+
+export const setAuthorizedGlobalOnclickConfig = (
+  config: { enabled: boolean; scriptUrl?: string; zoneId?: string } | null
+): void => {
+  if (!config || !config.enabled || !config.scriptUrl) {
+    authorizedGlobalOnclickUrl = null;
+    authorizedGlobalOnclickZone = null;
+    return;
+  }
+  authorizedGlobalOnclickUrl = config.scriptUrl.trim() || null;
+  authorizedGlobalOnclickZone = config.zoneId?.replace(/\D/g, '') || null;
+};
+
+const isAuthorizedGlobalOnclickElement = (el: Element): boolean => {
+  if (!authorizedGlobalOnclickUrl && !authorizedGlobalOnclickZone) return false;
+  if (el.getAttribute('data-isezerano-global-ad') === 'monetag-onclick') {
+    return true;
+  }
+  const src = el.getAttribute('src')?.trim() || '';
+  if (authorizedGlobalOnclickUrl && src === authorizedGlobalOnclickUrl) {
+    return true;
+  }
+  const zoneAttr = (el.getAttribute('data-zone') || el.getAttribute('zone') || '').trim();
+  if (authorizedGlobalOnclickZone && zoneAttr === authorizedGlobalOnclickZone) {
+    return true;
+  }
+  return false;
+};
+
 export const isIntrusivePopunderElement = (el: Element | null | undefined): boolean => {
   if (!el || el.nodeType !== 1) return false;
   const tag = el.tagName?.toUpperCase();
-  if (tag === 'META') {
-    return (el.getAttribute('name') || '').trim().toLowerCase() === 'monetag';
-  }
   if (tag !== 'SCRIPT' && tag !== 'IFRAME') return false;
+  if (isAuthorizedGlobalOnclickElement(el)) return false;
 
   const src = el.getAttribute('src')?.trim() || '';
   const dataZone = (el.getAttribute('data-zone') || el.getAttribute('zone') || '').trim();
   const body = el.textContent || '';
 
   if (src && INTRUSIVE_POPUNDER_SCRIPT_SRC_PATTERN.test(src)) return true;
-  if (['313598', '12145119', '12322670', '12321969', '12329910'].includes(dataZone)) return true;
+  if (dataZone === '313598') return true;
   if (detectIntrusivePopunderAdCode(`${el.outerHTML || ''}\n${body}`)) return true;
   return false;
 };
@@ -181,13 +198,15 @@ export const __resetPopunderGuardAndOverlayCacheForTests = (): void => {
   }
   popunderDomGuardDocument = null;
   executedOverlayScriptKeys.clear();
+  authorizedGlobalOnclickUrl = null;
+  authorizedGlobalOnclickZone = null;
 };
 
 export const installIntrusivePopunderDomGuard = (): void => {
   if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return;
 
   const purgeExistingPopunders = () => {
-    for (const candidate of Array.from(document.querySelectorAll('script, iframe, meta[name="monetag"]'))) {
+    for (const candidate of Array.from(document.querySelectorAll('script, iframe'))) {
       if (isIntrusivePopunderElement(candidate)) {
         if (candidate.tagName === 'SCRIPT') {
           candidate.setAttribute('type', 'javascript/blocked');
@@ -223,7 +242,7 @@ export const installIntrusivePopunderDomGuard = (): void => {
           el.remove();
           continue;
         }
-        for (const nested of Array.from(el.querySelectorAll('script, iframe, meta[name="monetag"]'))) {
+        for (const nested of Array.from(el.querySelectorAll('script, iframe'))) {
           if (isIntrusivePopunderElement(nested)) {
             if (nested.tagName === 'SCRIPT') {
               nested.setAttribute('type', 'javascript/blocked');
@@ -265,11 +284,11 @@ export const isCrossOriginParentFrame = (): boolean => {
 };
 
 /**
- * Third-party ad networks (e.g., HilltopAds) inspect `window.top` or dynamically
- * inject non-CORS scripts that produce opaque `"Script error."` exceptions when
- * executed inside cross-origin preview iframes or local/ephemeral preview hosts.
- * Keep third-party ad scripts active on the public production domain while
- * cleanly suppressing them in local/preview/cross-origin-iframe contexts.
+ * Third-party ad networks inspect `window.top` or dynamically inject non-CORS scripts
+ * that produce opaque `"Script error."` exceptions when executed inside cross-origin
+ * preview iframes or local/ephemeral preview hosts.
+ * Keep third-party ad scripts active on the public production domain while cleanly
+ * suppressing them in local/preview/cross-origin-iframe contexts.
  */
 export const shouldExecuteThirdPartyAdScripts = (): boolean => {
   if (typeof window === 'undefined') return true;
@@ -290,8 +309,9 @@ export const shouldExecuteThirdPartyAdScripts = (): boolean => {
 };
 
 /**
- * Extracts a unique page-level key ONLY for singleton overlay/page-wide injectors.
- * Returns `null` for container-scoped Native Banners, AdSense, Adsterra, or custom HTML slots
+ * Extracts a unique page-level key ONLY for singleton overlay/page-wide injectors
+ * (e.g. Monetag Vignette `vignette.min.js`, In-Page Push, or MultiTag overlay loaders).
+ * Returns `null` for container-scoped Native Banners or custom HTML slots
  * so multiple container ads continue rendering independently.
  */
 export const extractSingletonOverlayKey = (scriptEl: HTMLScriptElement): string | null => {
@@ -299,12 +319,17 @@ export const extractSingletonOverlayKey = (scriptEl: HTMLScriptElement): string 
   const dataZone = (scriptEl.getAttribute('data-zone') || '').trim();
   const body = scriptEl.textContent || '';
 
-  const isKnownOverlaySrc = /(?:multitag|overlay-tag)/i.test(src);
+  const isKnownOverlaySrc =
+    /(?:vignette\.min\.js|in-page-push|nap5k\.com\/tag\.min\.js|alwingulla\.com\/88\/tag\.min\.js|multitag|overlay-tag)/i.test(
+      src
+    );
   if (src && isKnownOverlaySrc) {
     return `src:${src}::zone:${dataZone}`;
   }
 
-  const inlineSrcMatch = body.match(/https?:\/\/[^"'\s]+(?:multitag|overlay-tag)/i);
+  const inlineSrcMatch = body.match(
+    /https?:\/\/[^"'\s]+(?:vignette\.min\.js|in-page-push|nap5k\.com\/tag\.min\.js|multitag|overlay-tag)/i
+  );
   if (!src && inlineSrcMatch) {
     const inlineZoneMatch = body.match(/(?:dataset\.zone|data-zone|\bzone)\s*[:=]\s*["']?(\d+)["']?/i);
     return `inline:${inlineSrcMatch[0]}::zone:${inlineZoneMatch?.[1] || ''}`;
@@ -371,13 +396,10 @@ export const clampHomepageInFeedPosition = (
 };
 
 export const normalizeAdProvider = (raw: unknown): AdProviderId => {
-  if (raw === 'hilltopads' || raw === 'adscod' || raw === 'other') {
+  if (raw === 'monetag' || raw === 'other') {
     return raw;
   }
-  if (raw === 'monetag') {
-    return 'other';
-  }
-  return 'hilltopads';
+  return 'monetag';
 };
 
 export const sanitizeAdConfigText = (
@@ -413,12 +435,17 @@ export const hasRenderableAdCode = (raw: unknown): boolean => {
   return withoutComments.length > 0;
 };
 
-export const isSafeAdScriptUrl = (rawUrl: unknown): boolean => {
+export const isSafeAdScriptUrl = (
+  rawUrl: unknown,
+  options?: { allowAuthorizedOnclick?: boolean }
+): boolean => {
   if (typeof rawUrl !== 'string') return false;
   const trimmed = rawUrl.trim();
   if (!trimmed) return false;
   if (/^(javascript|vbscript|data|file):/i.test(trimmed)) return false;
-  if (INTRUSIVE_POPUNDER_SCRIPT_SRC_PATTERN.test(trimmed)) return false;
+  if (!options?.allowAuthorizedOnclick && INTRUSIVE_POPUNDER_SCRIPT_SRC_PATTERN.test(trimmed)) {
+    return false;
+  }
   if (trimmed.startsWith('https://') || trimmed.startsWith('//')) {
     return true;
   }
@@ -431,7 +458,7 @@ export const isSafeDirectLinkUrl = (rawUrl: unknown): boolean => {
   if (!trimmed || trimmed.length > 500) return false;
   if (!/^https:\/\/[^\s<>"']+$/i.test(trimmed)) return false;
   if (INTRUSIVE_POPUNDER_SCRIPT_SRC_PATTERN.test(trimmed)) return false;
-  if (/[?&](?:zone|z|zoneId)=(?:313598|12145119|12322670|12321969|12329910)\b/i.test(trimmed)) return false;
+  if (/[?&](?:zone|z|zoneId)=313598\b/i.test(trimmed)) return false;
   try {
     const parsed = new URL(trimmed);
     return parsed.protocol === 'https:' && Boolean(parsed.hostname) && parsed.hostname.includes('.');
@@ -647,20 +674,123 @@ export const normalizeGlobalAdScriptConfig = (
   };
 };
 
-export const normalizeFloatingVideoAdConfig = (
-  raw?: Partial<FloatingVideoAdConfig> | null
-): FloatingVideoAdConfig => {
+export const normalizeVignetteAdConfig = (
+  raw?: Partial<MonetagVignetteConfig> | null
+): MonetagVignetteConfig => {
   if (!raw || typeof raw !== 'object') {
-    return { ...DEFAULT_FLOATING_VIDEO_AD_CONFIG };
+    return { ...DEFAULT_MONETAG_VIGNETTE_CONFIG };
   }
+
+  const zoneId =
+    typeof raw.zoneId === 'string' ? raw.zoneId.replace(/\D/g, '').slice(0, 20) : '';
+  const candidateUrl = typeof raw.scriptUrl === 'string' ? raw.scriptUrl.trim() : '';
+
   return {
     enabled: Boolean(raw.enabled),
-    provider: 'hilltopads',
-    zoneFormat: 'multitag_video_slider',
-    scriptUrl: HILLTOPADS_MULTITAG_VIDEO_SLIDER_SCRIPT_SRC,
+    zoneId,
+    scriptUrl: isSafeAdScriptUrl(candidateUrl) ? candidateUrl : '',
+    mobileEnabled: raw.mobileEnabled !== false,
+    desktopEnabled: raw.desktopEnabled !== false,
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : undefined
   };
 };
+
+export const normalizeInPagePushAdConfig = (
+  raw?: Partial<MonetagInPagePushConfig> | null
+): MonetagInPagePushConfig => {
+  if (!raw || typeof raw !== 'object') {
+    return { ...DEFAULT_MONETAG_IN_PAGE_PUSH_CONFIG };
+  }
+
+  const zoneId =
+    typeof raw.zoneId === 'string' ? raw.zoneId.replace(/\D/g, '').slice(0, 20) : '';
+  const candidateUrl = typeof raw.scriptUrl === 'string' ? raw.scriptUrl.trim() : '';
+
+  return {
+    enabled: Boolean(raw.enabled),
+    zoneId,
+    scriptUrl: isSafeAdScriptUrl(candidateUrl) ? candidateUrl : '',
+    mobileEnabled: raw.mobileEnabled !== false,
+    desktopEnabled: raw.desktopEnabled !== false,
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : undefined
+  };
+};
+
+export const normalizeOnclickAdConfig = (
+  raw?: Partial<MonetagOnclickConfig> | null
+): MonetagOnclickConfig => {
+  if (!raw || typeof raw !== 'object') {
+    return { ...DEFAULT_MONETAG_ONCLICK_CONFIG };
+  }
+
+  const zoneId =
+    typeof raw.zoneId === 'string' ? raw.zoneId.replace(/\D/g, '').slice(0, 20) : '';
+  const candidateUrl = typeof raw.scriptUrl === 'string' ? raw.scriptUrl.trim() : '';
+
+  return {
+    enabled: Boolean(raw.enabled),
+    zoneId,
+    scriptUrl: isSafeAdScriptUrl(candidateUrl, { allowAuthorizedOnclick: true })
+      ? candidateUrl
+      : '',
+    mobileEnabled: raw.mobileEnabled !== false,
+    desktopEnabled: raw.desktopEnabled !== false,
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : undefined
+  };
+};
+
+export interface ExtractedMonetagTagInfo {
+  zoneId: string;
+  scriptUrl: string;
+  cleanedRemainder: string;
+}
+
+export const extractMonetagScriptByPattern = (
+  rawCode: unknown,
+  srcPattern: RegExp
+): ExtractedMonetagTagInfo | null => {
+  if (typeof rawCode !== 'string' || !rawCode.trim()) return null;
+  const sanitized = sanitizeAdCodePayload(rawCode, true);
+  if (!sanitized || !srcPattern.test(sanitized)) return null;
+
+  let foundZone = '';
+  let foundSrc = '';
+
+  const cleanedRemainder = sanitized
+    .replace(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi, (fullMatch, attrs: string, body: string) => {
+      const combined = `${attrs}\n${body}`;
+      if (!srcPattern.test(combined)) {
+        return fullMatch;
+      }
+      const urlMatch = combined.match(/https?:\/\/[^\s"'`<>]+/i);
+      const zoneMatch = combined.match(/(?:dataset\.zone|data-zone|\bzone)\s*[:=]\s*["']?(\d{4,16})["']?/i);
+      const srcCandidate = urlMatch?.[0]?.trim() || '';
+      if (srcCandidate && isSafeAdScriptUrl(srcCandidate)) {
+        foundSrc = srcCandidate;
+      }
+      if (zoneMatch?.[1]) {
+        foundZone = zoneMatch[1];
+      }
+      return '';
+    })
+    .trim();
+
+  if (!foundSrc) return null;
+
+  return {
+    zoneId: foundZone,
+    scriptUrl: foundSrc,
+    cleanedRemainder
+  };
+};
+
+export const extractLegacyVignetteFromSnippet = (rawCode: unknown): ExtractedMonetagTagInfo | null =>
+  extractMonetagScriptByPattern(rawCode, /vignette\.min\.js/i);
+
+export const extractLegacyInPagePushFromSnippet = (
+  rawCode: unknown
+): ExtractedMonetagTagInfo | null =>
+  extractMonetagScriptByPattern(rawCode, /nap5k\.com\/tag\.min\.js|in-page-push/i);
 
 export interface AdCodeSnippetAnalysis {
   hasCode: boolean;
@@ -691,7 +821,7 @@ export const analyzeAdCodeSnippet = (rawCode: string): AdCodeSnippetAnalysis => 
       metaTags: [],
       warnings: hasIntrusivePopunder
         ? [
-            'Intrusive OnClick/Popunder or blocked third-party ad network script detected and automatically removed.'
+            'OnClick/Popunder script detected (e.g., quge5.com / zone 313598) and blocked inside container/head code boxes. Use the dedicated Monetag Onclick panel if you want site-wide Onclick.'
           ]
         : []
     };
@@ -745,7 +875,7 @@ export const analyzeAdCodeSnippet = (rawCode: string): AdCodeSnippetAnalysis => 
   const hasMetaTags = metaTags.length > 0;
   const isLikelyGlobalScript =
     hasMetaTags ||
-    /(multitag|navigator\.serviceWorker|data-zone\s*=)/i.test(
+    /(alwingulla|in-page-push|vignette|multitag|navigator\.serviceWorker|sw\.js|data-zone\s*=)/i.test(
       code
     );
   const needsSerializedQueue = /atOptions\s*=|document\.write/i.test(code);
@@ -753,7 +883,7 @@ export const analyzeAdCodeSnippet = (rawCode: string): AdCodeSnippetAnalysis => 
   const warnings: string[] = [];
   if (hasIntrusivePopunder) {
     warnings.push(
-      'Intrusive OnClick/Popunder or blocked third-party ad network script detected and automatically removed.'
+      'OnClick/Popunder script detected (e.g., quge5.com / zone 313598) and blocked inside container/head code boxes. Use the dedicated Monetag Onclick panel if you want site-wide Onclick.'
     );
   }
   if (hasUnsafeUrls) {
@@ -809,8 +939,7 @@ export const getProviderDisplayName = (
   provider: AdProviderId,
   customLabel?: string
 ): string => {
-  if (provider === 'hilltopads') return 'HilltopAds';
-  if (provider === 'adscod') return 'Adscod';
+  if (provider === 'monetag') return 'Monetag';
   return sanitizeAdConfigText(customLabel, 'Custom Network', 40);
 };
 
@@ -822,49 +951,4 @@ export const formatDeviceVisibilitySummary = (
   if (mobileEnabled) return 'Mobile Only';
   if (desktopEnabled) return 'Desktop Only';
   return 'Hidden on All Devices';
-};
-
-export const normalizeInArticleVastVideoAdConfig = (
-  raw?: Partial<InArticleVastVideoAdConfig> | null
-): InArticleVastVideoAdConfig => {
-  const base: InArticleVastVideoAdConfig = {
-    ...DEFAULT_IN_ARTICLE_VAST_VIDEO_AD_CONFIG
-  };
-  if (!raw || typeof raw !== 'object') {
-    return base;
-  }
-
-  const afterParagraph = clampInArticleParagraph(
-    raw.afterParagraph,
-    DEFAULT_IN_ARTICLE_VAST_VIDEO_AD_CONFIG.afterParagraph
-  );
-  const rawSecondParagraph = clampInArticleParagraph(
-    raw.secondAfterParagraph,
-    DEFAULT_IN_ARTICLE_VAST_VIDEO_AD_CONFIG.secondAfterParagraph
-  );
-  const secondAfterParagraph = Math.min(
-    IN_ARTICLE_PARAGRAPH_LIMITS.max,
-    Math.max(afterParagraph + 2, rawSecondParagraph)
-  );
-
-  const rawUrl = typeof raw.vastTagUrl === 'string' ? raw.vastTagUrl.trim() : '';
-  const vastTagUrl = rawUrl === '' ? '' : isSafeVastHttpsUrl(rawUrl) ? rawUrl : '';
-
-  return {
-    enabled: Boolean(raw.enabled),
-    provider: 'hilltopads',
-    vastTagUrl,
-    afterParagraph,
-    secondPlacementEnabled: Boolean(raw.secondPlacementEnabled),
-    secondAfterParagraph,
-    autoplayMuted: raw.autoplayMuted !== false,
-    mobileEnabled: raw.mobileEnabled !== false,
-    desktopEnabled: raw.desktopEnabled !== false,
-    label: sanitizeAdConfigText(
-      raw.label,
-      DEFAULT_IN_ARTICLE_VAST_VIDEO_AD_CONFIG.label || 'Sponsored Video',
-      40
-    ),
-    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : undefined
-  };
 };

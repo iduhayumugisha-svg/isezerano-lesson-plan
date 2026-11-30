@@ -65,7 +65,7 @@ function testAdsDisplayNormalization(): void {
   console.log('✓ 1. AdsDisplaySettings clamping and normalization verified');
 }
 
-async function testAdSlotBelowHeaderCollapsedAndAboveFooterSizing(): Promise<void> {
+async function testAdSlotBelowHeaderAndAboveFooterSizing(): Promise<void> {
   const store = new Map<string, string>();
   const prevLocalStorage = (globalThis as any).localStorage;
   (globalThis as any).localStorage = {
@@ -77,7 +77,46 @@ async function testAdSlotBelowHeaderCollapsedAndAboveFooterSizing(): Promise<voi
   try {
     const { AdSlot } = await import('../src/components/AdSlot');
 
-    // 1. Even if legacy belowHeaderAd exists in cached settings, below_header placement always collapses cleanly
+    // 1. Disabled below_header collapses cleanly with zero layout footprint
+    store.set(
+      'isezerano_ads_settings',
+      JSON.stringify({
+        masterEnabled: true,
+        displaySettings: {
+          containerWidthPercent: 78,
+          maxWidthPx: 860,
+          containerHeightPx: 170,
+          marginY: 20,
+          marginX: 24,
+          paddingPx: 16
+        },
+        belowHeaderAd: {
+          enabled: false,
+          type: 'banner',
+          imageUrl: 'https://example.com/header-ad.png',
+          linkUrl: 'https://example.com/sponsor',
+          altText: 'Header Ad',
+          label: 'Sponsored Content'
+        },
+        aboveFooterAd: {
+          enabled: true,
+          type: 'banner',
+          imageUrl: 'https://example.com/footer-banner.png',
+          linkUrl: 'https://example.com/sponsor',
+          altText: 'Footer Banner',
+          label: 'Sponsored Content'
+        },
+        updatedAt: '2026-11-20T00:00:00.000Z',
+        updatedBy: 'admin'
+      })
+    );
+
+    const disabledBelowHeaderHtml = renderToString(
+      React.createElement(AdSlot, { placement: 'below_header' })
+    );
+    assert.equal(disabledBelowHeaderHtml, '', 'disabled below_header placement must collapse cleanly');
+
+    // 2. Enabled below_header renders responsively with displaySettings
     store.set(
       'isezerano_ads_settings',
       JSON.stringify({
@@ -111,10 +150,15 @@ async function testAdSlotBelowHeaderCollapsedAndAboveFooterSizing(): Promise<voi
       })
     );
 
-    const belowHeaderHtml = renderToString(
-      React.createElement(AdSlot, { placement: 'below_header' as any })
+    const enabledBelowHeaderHtml = renderToString(
+      React.createElement(AdSlot, { placement: 'below_header' })
     );
-    assert.equal(belowHeaderHtml, '', 'below_header placement must always collapse cleanly');
+    assert.match(enabledBelowHeaderHtml, /data-ad-placement="below_header"[^>]*margin-top:20px;margin-bottom:20px/);
+    assert.match(
+      enabledBelowHeaderHtml,
+      /data-testid="ad-slot-sized-below_header"[^>]*width:78%;max-width:860px/
+    );
+    assert.match(enabledBelowHeaderHtml, /object-contain/);
 
     const aboveFooterBannerHtml = renderToString(
       React.createElement(AdSlot, { placement: 'above_footer' })
@@ -131,7 +175,7 @@ async function testAdSlotBelowHeaderCollapsedAndAboveFooterSizing(): Promise<voi
     assert.match(aboveFooterBannerHtml, /object-contain/);
     assert.match(aboveFooterBannerHtml, /max-height:110px/);
 
-    // 2. Verify code-mode above_footer container sizing
+    // 3. Verify code-mode above_footer container sizing
     store.set(
       'isezerano_ads_settings',
       JSON.stringify({
@@ -167,7 +211,7 @@ async function testAdSlotBelowHeaderCollapsedAndAboveFooterSizing(): Promise<voi
     (globalThis as any).localStorage = prevLocalStorage;
   }
 
-  console.log('✓ 4. Removed below_header collapses cleanly & above_footer (banner + code) display sizing verified');
+  console.log('✓ 2. below_header (collapse + enabled render) & above_footer (banner + code) display sizing verified');
 }
 
 function testAdminControlsPersistenceAndSafetyWiring(): void {
@@ -202,7 +246,7 @@ function testAdminControlsPersistenceAndSafetyWiring(): void {
 
 async function runSuite(): Promise<void> {
   testAdsDisplayNormalization();
-  await testAdSlotBelowHeaderCollapsedAndAboveFooterSizing();
+  await testAdSlotBelowHeaderAndAboveFooterSizing();
   testAdminControlsPersistenceAndSafetyWiring();
   console.log('\nALL DISPLAY SIZE CONTROLS SUITE TESTS PASSED!');
 }

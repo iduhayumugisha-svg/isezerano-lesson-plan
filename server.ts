@@ -6,7 +6,6 @@ import express from 'express';
 import type { Express, Request, Response, NextFunction } from 'express';
 import {
   fetchPublishedBlogPostsFromFirestore,
-  fetchSinglePublishedPostByIdFromFirestore,
   fetchWebsiteDesignMetadataFromFirestore,
   findPublishedPostBySlugOrId,
   handleBlogOgImageRequest,
@@ -15,6 +14,7 @@ import {
   renderMissingArticleHtml,
   renderWebsiteDefaultHtml,
   resolveHomepageSocialImageUrl,
+  resolveLivePublishedPostBySlugOrId,
   resolvePublicOrigin
 } from './server/ogMeta.ts';
 import type { OgDataProviders } from './server/ogMeta.ts';
@@ -235,7 +235,7 @@ export function createServerApp(options: ServerAppOptions = {}): Express {
         const [posts, designMeta] = await Promise.all([loadPosts(), loadDesignMeta()]);
         let post = findPublishedPostBySlugOrId(posts, route.slugOrId);
         if (!post && !providers.fetchPosts) {
-          post = await fetchSinglePublishedPostByIdFromFirestore(route.slugOrId);
+          post = await resolveLivePublishedPostBySlugOrId(route.slugOrId, posts);
         }
 
         if (post) {

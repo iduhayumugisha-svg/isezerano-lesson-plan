@@ -9,6 +9,7 @@ import {
   installIntrusivePopunderDomGuard,
   isSafeAdScriptUrl,
   normalizeVignetteAdConfig,
+  shouldExecuteThirdPartyAdScripts,
   shouldSkipDuplicateOverlayScript
 } from '../utils/inArticleAdUtils';
 
@@ -25,8 +26,8 @@ export const __resetMonetagVignetteCacheForTests = (): void => {
 /**
  * Dedicated Monetag Vignette Banner controller (overlay/interstitial format).
  * Executes cleanly at most once per session/config across React SPA navigation,
- * never creates an inline box below the website header, respects Monetag native
- * frequency capping & dismissal, and never runs on /admin.
+ * never creates an inline box below the website header, suppresses execution inside
+ * cross-origin/local preview iframes, respects mobile/desktop toggles, and never runs on /admin.
  */
 export const MonetagVignetteBanner: React.FC<MonetagVignetteBannerProps> = ({ currentPage }) => {
   const [adsSettings, setAdsSettings] = useState<AdsSettings>(() => getCachedAdsSettingsSync());
@@ -61,6 +62,7 @@ export const MonetagVignetteBanner: React.FC<MonetagVignetteBannerProps> = ({ cu
 
     installIntrusivePopunderDomGuard();
 
+    if (!shouldExecuteThirdPartyAdScripts()) return;
     if (!adsSettings.masterEnabled || !vignette.enabled) return;
     if (!vignette.scriptUrl || !isSafeAdScriptUrl(vignette.scriptUrl)) return;
 
@@ -88,9 +90,12 @@ export const MonetagVignetteBanner: React.FC<MonetagVignetteBannerProps> = ({ cu
       return;
     }
 
+    script.onerror = () => {
+      script.remove();
+    };
+
     executedVignetteKeys.add(execKey);
-    const targetParent =
-      document.head || document.documentElement || document.body;
+    const targetParent = document.head || document.documentElement || document.body;
     targetParent?.appendChild(script);
   }, [
     currentPage,

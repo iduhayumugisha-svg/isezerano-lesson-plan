@@ -6,7 +6,7 @@ import { WebsiteFooter, WhatsAppFloatingButton } from './components/WebsiteFoote
 import { HomeView } from './views/HomeView';
 import { AdSlot } from './components/AdSlot';
 import { GlobalAdScripts } from './components/GlobalAdScripts';
-import { HilltopAdsHeaderBanner } from './components/HilltopAdsBanners';
+import { MonetagVignetteBanner } from './components/MonetagVignetteBanner';
 
 // Code-split Secondary Public Views & Modals
 const BlogView = lazy(() => import('./views/BlogView').then((m) => ({ default: m.BlogView })));
@@ -306,7 +306,8 @@ function AppContent() {
         color: 'var(--app-body-text)'
       }}
     >
-      {/* Site-Wide Global Head Scripts & HilltopAds MultiTag Video Slider (skipped on /admin) */}
+      {/* Site-Wide Monetag Vignette, In-Page Push, Onclick & Global Head Scripts (skipped on /admin) */}
+      <MonetagVignetteBanner currentPage={currentPage} />
       <GlobalAdScripts currentPage={currentPage} />
 
       {/* 1. Unified Sticky Top Area: Global Newspaper Header */}
@@ -324,8 +325,8 @@ function AppContent() {
         />
       </div>
 
-      {/* Below-Header HilltopAds 300x100 Banner (skipped on /admin, loaded once across navigation) */}
-      <HilltopAdsHeaderBanner currentPage={currentPage} />
+      {/* Header Advertising Area (natural scroll flow below sticky header; collapses when disabled/empty) */}
+      <AdSlot placement="below_header" className="no-print" />
 
       {/* 2. Natural Document Flow Main Body */}
       <main className="flex-1 w-full min-w-0 relative z-0">

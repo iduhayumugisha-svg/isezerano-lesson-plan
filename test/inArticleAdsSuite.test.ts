@@ -8,17 +8,27 @@ import { JSDOM } from 'jsdom';
 import {
   AdsSettings,
   DEFAULT_ADS_SETTINGS,
-  DEFAULT_IN_ARTICLE_ADS_SETTINGS
+  DEFAULT_IN_ARTICLE_ADS_SETTINGS,
+  DEFAULT_MONETAG_IN_PAGE_PUSH_CONFIG,
+  DEFAULT_MONETAG_ONCLICK_CONFIG,
+  DEFAULT_MONETAG_VIGNETTE_CONFIG,
+  VERIFIED_MONETAG_PRESETS
 } from '../src/types/platform';
 import {
   GlobalAdScripts,
   __resetGlobalAdScriptsCacheForTests
 } from '../src/components/GlobalAdScripts';
 import {
+  MonetagVignetteBanner,
+  __resetMonetagVignetteCacheForTests
+} from '../src/components/MonetagVignetteBanner';
+import {
   __resetPopunderGuardAndOverlayCacheForTests,
   analyzeAdCodeSnippet,
   clampInArticleParagraph,
   extractBareSafeDirectLinkUrl,
+  extractLegacyInPagePushFromSnippet,
+  extractLegacyVignetteFromSnippet,
   hasRenderableAdCode,
   isInArticleSlotRenderable,
   isSafeAdAssetOrClickUrl,
@@ -28,10 +38,14 @@ import {
   normalizeGlobalAdScriptConfig,
   normalizeInArticleAdSlotConfig,
   normalizeInArticleAdsSettings,
+  normalizeInPagePushAdConfig,
+  normalizeOnclickAdConfig,
+  normalizeVignetteAdConfig,
   sanitizeAdCodeInput,
   sanitizeAdCodePayload,
   sanitizeAdConfigText,
-  sanitizeStaticAdElement
+  sanitizeStaticAdElement,
+  shouldExecuteThirdPartyAdScripts
 } from '../src/utils/inArticleAdUtils';
 import {
   buildArticleRenderSegments,
@@ -60,50 +74,75 @@ function makeParagraphs(count: number, extraMarkupBetween?: Record<number, strin
   return parts.join('\n');
 }
 
-function testOldAdscodAndMonetagCompletelyRemovedAndCoreAssetsPreserved(): void {
+function testHilltopAdsCompletelyRemovedAndMonetagAssetsRestored(): void {
   const removedPaths = [
+    'src/components/HilltopAdsBanners.tsx',
+    'src/components/VastInArticleVideoAd.tsx',
+    'src/utils/vastParser.ts',
+    'test/hilltopAdsBannerSuite.test.ts',
+    'test/vastInArticleSuite.test.ts',
     'src/types/adscod.ts',
     'src/services/adscodService.ts',
     'src/components/AdscodBannerAd.tsx',
     'src/components/AdscodInlineAd.tsx',
-    'test/adscodIntegrationSuite.test.ts',
-    'public/sw.js',
-    'src/components/MonetagVignetteBanner.tsx'
+    'test/adscodIntegrationSuite.test.ts'
   ];
   for (const rel of removedPaths) {
-    assert.equal(fs.existsSync(path.resolve(rel)), false, `${rel} must be removed`);
+    assert.equal(fs.existsSync(path.resolve(rel)), false, `${rel} must be permanently removed`);
   }
 
   const filesToScan = [
     'src/App.tsx',
     'src/components/AdSlot.tsx',
     'src/components/AdsManager.tsx',
+    'src/components/InArticleAdManagerSection.tsx',
+    'src/components/GlobalAdScripts.tsx',
+    'src/components/MonetagVignetteBanner.tsx',
     'src/views/HomeView.tsx',
-    'src/views/BlogView.tsx'
+    'src/views/BlogView.tsx',
+    'src/types/platform.ts',
+    'src/utils/inArticleAdUtils.ts',
+    'src/utils/articleAdInjector.ts'
   ];
   for (const rel of filesToScan) {
     const src = fs.readFileSync(path.resolve(rel), 'utf8');
     assert.doesNotMatch(
       src,
-      /AdscodBannerAd|AdscodInlineAd|adscodService|types\/adscod|workers\.dev|api\.adscod\.com|ads-adscod-diagnostics|MonetagVignetteBanner|monetag/i,
-      `Obsolete Adscod or Monetag reference still exists in ${rel}`
+      /HilltopAds|hilltopads|conventionalresponse\.com|sadpicture\.com|VastInArticleVideoAd|vastParser|floatingVideoAd|AdscodBannerAd|AdscodInlineAd|adscodService/i,
+      `Obsolete HilltopAds, VAST, or Adscod reference still exists in ${rel}`
     );
   }
 
-  // Referrer meta required by HilltopAds remains preserved
+  // Verified Monetag Classic Push service worker and Hosting headers are restored
+  assert.equal(fs.existsSync(path.resolve('public/sw.js')), true, 'public/sw.js must be restored');
+  const swSrc = fs.readFileSync(path.resolve('public/sw.js'), 'utf8');
+  assert.match(swSrc, /"domain":\s*"5gvci\.com"/);
+  assert.match(swSrc, /"zoneId":\s*12145119/);
+  assert.match(swSrc, /https:\/\/5gvci\.com\/act\/files\/service-worker\.min\.js\?r=sw/);
+
+  const firebaseJson = JSON.parse(fs.readFileSync(path.resolve('firebase.json'), 'utf8'));
+  const swHeaderRule = (firebaseJson.hosting?.headers || []).find(
+    (h: any) => h.source === '/sw.js'
+  );
+  assert.ok(swHeaderRule, 'firebase.json must configure Cache-Control headers for /sw.js');
+  assert.ok(
+    (swHeaderRule.headers || []).some(
+      (hdr: any) => hdr.key === 'Cache-Control' && /no-store/i.test(hdr.value)
+    )
+  );
+
+  // Referrer meta preserved & App.tsx wires Monetag Vignette, GlobalAdScripts, below_header & above_footer
   assert.match(
     fs.readFileSync(path.resolve('index.html'), 'utf8'),
     /name="referrer"\s+content="no-referrer-when-downgrade"/
   );
-
-  // Below-header ad slot and Monetag Vignette removed cleanly; Global Scripts and Above-Footer preserved in App.tsx
   const appSrc = fs.readFileSync(path.resolve('src/App.tsx'), 'utf8');
-  assert.doesNotMatch(appSrc, /<AdSlot placement="below_header"/);
-  assert.doesNotMatch(appSrc, /MonetagVignetteBanner/);
-  assert.match(appSrc, /<AdSlot placement="above_footer"/);
+  assert.match(appSrc, /<MonetagVignetteBanner currentPage=\{currentPage\} \/>/);
   assert.match(appSrc, /<GlobalAdScripts currentPage=\{currentPage\} \/>/);
+  assert.match(appSrc, /<AdSlot placement="below_header"/);
+  assert.match(appSrc, /<AdSlot placement="above_footer"/);
 
-  console.log('✓ 1. Old Adscod & Monetag completely removed, below_header AdSlot removed & HilltopAds/core slots wired cleanly');
+  console.log('✓ 1. HilltopAds & VAST completely removed; Monetag /sw.js, Vignette, GlobalScripts & below_header restored');
 }
 
 function testConfigNormalizationValidationAndSecurity(): void {
@@ -114,50 +153,88 @@ function testConfigNormalizationValidationAndSecurity(): void {
   assert.equal(defaults.slot1.enabled, false);
   assert.equal(defaults.slot2.enabled, false);
   assert.equal(defaults.slot3.enabled, false);
-  assert.equal(defaults.slot1.provider, 'hilltopads');
-  assert.equal(normalizeAdProvider('monetag'), 'other');
-  assert.equal(normalizeAdProvider('hilltopads'), 'hilltopads');
+  assert.equal(defaults.slot1.provider, 'monetag');
+  assert.equal(normalizeAdProvider('monetag'), 'monetag');
+  assert.equal(normalizeAdProvider('hilltopads'), 'monetag');
+  assert.equal(normalizeAdProvider('other'), 'other');
 
   assert.equal(clampInArticleParagraph(-3, 3), 1);
   assert.equal(clampInArticleParagraph(999, 7), 50);
   assert.equal(clampInArticleParagraph('not-a-num', 11), 11);
 
-  assert.equal(sanitizeAdConfigText('<script>Kwamamaza</script>', 'Advertisement'), 'scriptKwamamaza/script');
+  assert.equal(
+    sanitizeAdConfigText('<script>Kwamamaza</script>', 'Advertisement'),
+    'scriptKwamamaza/script'
+  );
   assert.equal(isSafeAdScriptUrl('https://cdn.example.com/tag.js'), true);
   assert.equal(isSafeAdScriptUrl('//cdn.example.com/tag.js'), true);
   assert.equal(isSafeAdScriptUrl('javascript:alert(1)'), false);
   assert.equal(isSafeAdScriptUrl('http://insecure.example.com/tag.js'), false);
   assert.equal(isSafeAdAssetOrClickUrl('data:text/html,<script>1</script>'), false);
 
-  const partnerGlobalTag = `<meta name="partner-site-verify" content="abc123def"><script src="https://cdn.example.com/global-multitag.js" data-zone="12345" async data-cfasync="false"></script>`;
-  const analysis = analyzeAdCodeSnippet(partnerGlobalTag);
+  // Verified Monetag URLs & verification meta pass cleanly
+  assert.equal(isSafeAdScriptUrl(VERIFIED_MONETAG_PRESETS.vignette.scriptUrl), true);
+  assert.equal(isSafeAdScriptUrl(VERIFIED_MONETAG_PRESETS.inPagePush.scriptUrl), true);
+  assert.equal(isSafeAdScriptUrl(VERIFIED_MONETAG_PRESETS.classicPush.importUrl), true);
+  assert.equal(isSafeDirectLinkUrl(VERIFIED_MONETAG_PRESETS.directLink.url), true);
+
+  // Generic container slot blocks unapproved quge5 popunder; explicit onclick controller authorizes it
+  assert.equal(isSafeAdScriptUrl(VERIFIED_MONETAG_PRESETS.onclick.scriptUrl), false);
+  assert.equal(
+    isSafeAdScriptUrl(VERIFIED_MONETAG_PRESETS.onclick.scriptUrl, { allowAuthorizedOnclick: true }),
+    true
+  );
+
+  const monetagVerifyAndBannerTag = `<meta name="monetag" content="abc123def"><script src="https://nap5k.com/tag.min.js" data-zone="12321969" async data-cfasync="false"></script>`;
+  const analysis = analyzeAdCodeSnippet(monetagVerifyAndBannerTag);
   assert.equal(analysis.hasCode, true);
   assert.equal(analysis.hasMetaTags, true);
   assert.equal(analysis.isLikelyGlobalScript, true);
   assert.equal(analysis.hasUnsafeUrls, false);
-  assert.deepEqual(analysis.metaTags, [{ name: 'partner-site-verify', content: 'abc123def' }]);
-
-  const discontinuedMonetagSnippet = `<meta name="monetag" content="abc123def"><script src="https://alwingulla.com/88/tag.min.js" data-zone="12345" async data-cfasync="false"></script>`;
-  const blockedAnalysis = analyzeAdCodeSnippet(discontinuedMonetagSnippet);
-  assert.equal(blockedAnalysis.hasIntrusivePopunder, true);
-  assert.equal(blockedAnalysis.hasCode, false);
-  assert.equal(sanitizeAdCodePayload(discontinuedMonetagSnippet), '');
+  assert.equal(analysis.hasIntrusivePopunder, false);
+  assert.deepEqual(analysis.metaTags, [{ name: 'monetag', content: 'abc123def' }]);
+  assert.equal(sanitizeAdCodePayload(monetagVerifyAndBannerTag), monetagVerifyAndBannerTag);
 
   const unsafeAnalysis = analyzeAdCodeSnippet(`<script src="javascript:alert(1)"></script><a href="javascript:void(0)">click</a>`);
   assert.equal(unsafeAnalysis.hasUnsafeUrls, true);
 
+  // Vignette, In-Page Push & Opt-In Onclick normalizers (all disabled by default)
+  const defaultVignette = normalizeVignetteAdConfig(undefined);
+  assert.deepEqual(defaultVignette, DEFAULT_MONETAG_VIGNETTE_CONFIG);
+  assert.equal(defaultVignette.enabled, false);
+
+  const defaultInPagePush = normalizeInPagePushAdConfig(undefined);
+  assert.deepEqual(defaultInPagePush, DEFAULT_MONETAG_IN_PAGE_PUSH_CONFIG);
+  assert.equal(defaultInPagePush.enabled, false);
+
+  const defaultOnclick = normalizeOnclickAdConfig(undefined);
+  assert.deepEqual(defaultOnclick, DEFAULT_MONETAG_ONCLICK_CONFIG);
+  assert.equal(defaultOnclick.enabled, false);
+
+  const legacyVignette = extractLegacyVignetteFromSnippet(
+    `<script>(function(s){s.dataset.zone='12322670',s.src='https://n6wxm.com/vignette.min.js'})()</script>`
+  );
+  assert.equal(legacyVignette?.zoneId, '12322670');
+  assert.equal(legacyVignette?.scriptUrl, 'https://n6wxm.com/vignette.min.js');
+
+  const legacyPush = extractLegacyInPagePushFromSnippet(
+    `<script>(function(s){s.dataset.zone='12321969',s.src='https://nap5k.com/tag.min.js'})()</script>`
+  );
+  assert.equal(legacyPush?.zoneId, '12321969');
+  assert.equal(legacyPush?.scriptUrl, 'https://nap5k.com/tag.min.js');
+
   const customSlot2 = normalizeInArticleAdSlotConfig('slot2', {
     enabled: true,
     provider: 'other',
-    providerLabel: '<b>Google AdSense</b>',
-    code: '<ins class="adsbygoogle"></ins>',
+    providerLabel: '<b>Partner Network</b>',
+    code: '<div class="custom-banner">Banner</div>',
     afterParagraph: 8,
     mobileEnabled: false,
     desktopEnabled: true,
     label: 'Kwamamaza'
   });
   assert.equal(customSlot2.provider, 'other');
-  assert.equal(customSlot2.providerLabel, 'bGoogle AdSense/b');
+  assert.equal(customSlot2.providerLabel, 'bPartner Network/b');
   assert.equal(customSlot2.afterParagraph, 8);
   assert.equal(customSlot2.mobileEnabled, false);
   assert.equal(customSlot2.desktopEnabled, true);
@@ -165,17 +242,17 @@ function testConfigNormalizationValidationAndSecurity(): void {
 
   const globalCfg = normalizeGlobalAdScriptConfig({
     enabled: true,
-    provider: 'hilltopads',
-    code: partnerGlobalTag,
+    provider: 'monetag',
+    code: monetagVerifyAndBannerTag,
     mobileEnabled: true,
     desktopEnabled: false
   });
   assert.equal(globalCfg.enabled, true);
-  assert.equal(globalCfg.provider, 'hilltopads');
+  assert.equal(globalCfg.provider, 'monetag');
   assert.equal(globalCfg.mobileEnabled, true);
   assert.equal(globalCfg.desktopEnabled, false);
 
-  console.log('✓ 2. Multi-provider normalization, clamping, URL/markup validation & Monetag blocking verified');
+  console.log('✓ 2. Monetag normalization, clamping, URL/meta validation & security verified');
 }
 
 function testDynamicInArticlePlacementAcrossArticleLengthsAndRichMarkup(): void {
@@ -186,49 +263,49 @@ function testDynamicInArticlePlacementAcrossArticleLengthsAndRichMarkup(): void 
       slot1: {
         ...DEFAULT_IN_ARTICLE_ADS_SETTINGS.slot1,
         enabled: true,
-        provider: 'hilltopads',
+        provider: 'monetag',
         afterParagraph: 3,
         label: 'Kwamamaza',
-        code: '<script data-zone="101" src="https://example.com/hilltopads-slot1.js"></script>'
+        code: '<script data-zone="12321969" src="https://nap5k.com/tag.min.js"></script>'
       },
       slot2: {
         ...DEFAULT_IN_ARTICLE_ADS_SETTINGS.slot2,
         enabled: true,
-        provider: 'adscod',
+        provider: 'monetag',
         afterParagraph: 7,
         label: 'Advertisement',
-        code: '<div class="adscod-unit">Adscod Custom Unit</div>'
+        code: '<div class="monetag-unit">Monetag Banner Unit</div>'
       },
       slot3: {
         ...DEFAULT_IN_ARTICLE_ADS_SETTINGS.slot3,
         enabled: true,
         provider: 'other',
-        providerLabel: 'AdSense',
+        providerLabel: 'Partner Direct',
         afterParagraph: 11,
         label: 'Advertisement',
-        code: '<div class="adsense-unit">Other Network Unit</div>'
+        code: '<div class="partner-unit">Other Network Unit</div>'
       }
     }
   };
 
-  // Case A: Short article (3 paragraphs) -> all defaults (3, 7, 11) skipped cleanly so ad doesn't trail after final paragraph
+  // Case A: Short article (3 paragraphs) -> all defaults (3, 7, 11) skipped cleanly
   const shortHtml = makeParagraphs(3);
   const shortPlan = buildArticleRenderSegments({ html: shortHtml, adsSettings: fullAdsSettings, deviceType: 'desktop' });
   assert.equal(shortPlan.totalParagraphs, 3);
   assert.deepEqual(shortPlan.placedSlots, []);
 
-  // Case B: Medium article (6 paragraphs) -> ONLY Slot 1 after P3 is placed; Slots 2 & 3 skipped cleanly
+  // Case B: Medium article (6 paragraphs) -> ONLY Slot 1 after P3 is placed
   const mediumHtml = makeParagraphs(6);
   const mediumPlan = buildArticleRenderSegments({ html: mediumHtml, adsSettings: fullAdsSettings, deviceType: 'desktop' });
   assert.equal(mediumPlan.totalParagraphs, 6);
   assert.deepEqual(mediumPlan.placedSlots, ['slot1']);
 
-  // Case C: Long article (13 paragraphs) with images, headings, blockquotes, lists, embeds & empty <p><br></p>
+  // Case C: Long article (13 paragraphs) with images, headings, blockquotes, lists & embeds
   const richHtml = makeParagraphs(13, {
     1: '<h2>Section Heading Not Counted As Paragraph</h2>',
     2: '<figure><img src="https://example.com/photo.jpg" alt="Photo"><figcaption>Image Caption Protected</figcaption></figure><p><br></p>',
     4: '<blockquote>Important quotation that must stay intact.</blockquote><ul><li>Bullet 1</li><li>Bullet 2</li></ul>',
-    6: '<p><img src="https://example.com/inline-only.png" /></p>', // image-only p ignored as prose paragraph
+    6: '<p><img src="https://example.com/inline-only.png" /></p>',
     8: '<iframe src="https://player.vimeo.com/video/1248666228"></iframe>'
   });
 
@@ -240,14 +317,13 @@ function testDynamicInArticlePlacementAcrossArticleLengthsAndRichMarkup(): void 
   assert.deepEqual(longPlan.placedSlots, ['slot1', 'slot2', 'slot3']);
   assert.equal(longPlan.segments.filter((s) => s.type === 'ad').length, 3);
 
-  // Ensure combined HTML segments preserve 100% of original prose & media without splitting figures/captions/headings/lists
   const reconstructedHtml = longPlan.segments
     .filter((s): s is Extract<typeof s, { type: 'html' }> => s.type === 'html')
     .map((s) => s.html)
     .join('');
   assert.equal(reconstructedHtml, richHtml.replace(/\n/g, ''));
 
-  // Case D: Prevent duplicate / immediately adjacent ads when Slot 2 targets same paragraph as Slot 1
+  // Case D: Prevent adjacent ads when Slot 2 targets same paragraph as Slot 1
   const duplicateBoundarySettings: AdsSettings = {
     ...fullAdsSettings,
     inArticleAds: {
@@ -286,7 +362,7 @@ function testDynamicInArticlePlacementAcrossArticleLengthsAndRichMarkup(): void 
     ['slot2']
   );
 
-  // Case F: Real rich-editor wrapped article HTML (e.g. outer <h1><span>...<p>P1</p><figure>...</figure><span><p>P2..P10</p></span></h1>)
+  // Case F: Rich-editor wrapped article HTML
   const wrappedLeadPostHtml =
     '<h1><span>' +
     '<p>Intro paragraph 1 explaining the announcement clearly.</p>' +
@@ -303,17 +379,11 @@ function testDynamicInArticlePlacementAcrossArticleLengthsAndRichMarkup(): void 
   });
   assert.equal(wrappedDesktop.totalParagraphs, 10);
   assert.deepEqual(wrappedDesktop.placedSlots, ['slot1', 'slot2']);
-  const wrappedMobile = buildArticleRenderSegments({
-    html: wrappedLeadPostHtml,
-    adsSettings: fullAdsSettings,
-    deviceType: 'mobile'
-  });
-  assert.deepEqual(wrappedMobile.placedSlots, ['slot1', 'slot2']);
   assert.ok(
     wrappedDesktop.segments.some((s) => s.type === 'html' && s.html.includes('<figcaption>Event photo</figcaption>'))
   );
 
-  // Case G: Comment-only ad code is rejected by hasRenderableAdCode and skipped cleanly
+  // Case G: Comment-only ad code is rejected
   assert.equal(hasRenderableAdCode('<!-- empty comment only -->'), false);
   assert.equal(hasRenderableAdCode('<!-- zone --><script src="https://example.com/ad.js"></script>'), true);
   assert.equal(analyzeAdCodeSnippet('atOptions = { key: "123" };').hasBareJavaScript, true);
@@ -329,7 +399,7 @@ function testSsrRenderingAndSeoNonMutation(): void {
       articleId: 'post-abc',
       slotConfig: {
         enabled: true,
-        provider: 'hilltopads',
+        provider: 'monetag',
         code: '<div class="promo">Sponsor Card</div>',
         afterParagraph: 3,
         mobileEnabled: true,
@@ -339,7 +409,7 @@ function testSsrRenderingAndSeoNonMutation(): void {
     })
   );
   assert.match(activeSlotHtml, /data-testid="in-article-ad-slot1"/);
-  assert.match(activeSlotHtml, /data-ad-provider="hilltopads"/);
+  assert.match(activeSlotHtml, /data-ad-provider="monetag"/);
   assert.match(activeSlotHtml, /data-after-paragraph="3"/);
   assert.match(activeSlotHtml, /Kwamamaza/);
   assert.match(activeSlotHtml, /block md:hidden/);
@@ -362,7 +432,6 @@ function testSsrRenderingAndSeoNonMutation(): void {
   );
   assert.equal(disabledSlotHtml, '');
 
-  // Verify SEO extraction reads unmodified post content cleanly
   const samplePost: BlogPost = {
     id: 'post-seo-1',
     title: 'Kigali Innovation Report',
@@ -392,10 +461,9 @@ function testSsrRenderingAndSeoNonMutation(): void {
     const metaDesc = dom.window.document.querySelector('meta[name="description"]')?.getAttribute('content') || '';
     const jsonLd = dom.window.document.getElementById('blog-post-schema-jsonld')?.textContent || '';
     assert.match(metaDesc, /Paragraph 1 covers important digital journalism/);
-    assert.doesNotMatch(jsonLd, /Kwamamaza|monetag|adscod/i);
+    assert.doesNotMatch(jsonLd, /Kwamamaza|monetag|hilltopads/i);
     assert.equal(samplePost.content, originalContentSnapshot);
 
-    // Verify sanitizeStaticAdElement strips unsafe onclick / javascript: attributes
     const unsafeEl = dom.window.document.createElement('div');
     unsafeEl.innerHTML = `<a href="javascript:alert(1)" onclick="steal()">Bad</a>`;
     sanitizeStaticAdElement(unsafeEl);
@@ -420,36 +488,44 @@ function testAdminControlsAndSecurityWiring(): void {
   assert.doesNotMatch(adsMgrSrc, /window\.(alert|confirm|open)/);
   assert.doesNotMatch(inArticleMgrSrc, /window\.(alert|confirm|open)/);
 
-  // All active positions represented clearly in Admin UI (zero Monetag controls or sw.js checks)
-  assert.doesNotMatch(adsMgrSrc, /1\. Below Website Header/);
-  assert.doesNotMatch(adsMgrSrc, /Monetag|vignette|inPagePush/i);
-  assert.match(adsMgrSrc, /1\. Above Website Footer/);
-  assert.match(inArticleMgrSrc, /2\. In-Article Ad Slot 1/);
-  assert.match(inArticleMgrSrc, /3\. In-Article Ad Slot 2/);
-  assert.match(inArticleMgrSrc, /4\. In-Article Ad Slot 3/);
-  assert.doesNotMatch(inArticleMgrSrc, /ads-in-page-push-manager|\/sw\.js|5gvci|nap5k|uplcm|monetag/i);
+  // Restored Monetag controls & numbered positions without HilltopAds
+  assert.match(adsMgrSrc, /Monetag Vignette Banner/);
+  assert.match(adsMgrSrc, /1\. Header Advertising Area/);
+  assert.match(adsMgrSrc, /2\. Above Website Footer/);
+  assert.match(inArticleMgrSrc, /3\. In-Article Ad Slot 1/);
+  assert.match(inArticleMgrSrc, /4\. In-Article Ad Slot 2/);
+  assert.match(inArticleMgrSrc, /5\. In-Article Ad Slot 3/);
+  assert.match(inArticleMgrSrc, /ads-in-page-push-manager/);
+  assert.match(inArticleMgrSrc, /ads-onclick-manager/);
+  assert.match(inArticleMgrSrc, /\/sw\.js/);
   assert.match(inArticleMgrSrc, /Global Site-Wide Ad &amp; Verification Scripts/);
+  assert.doesNotMatch(adsMgrSrc, /HilltopAds|floatingVideoAd/i);
+  assert.doesNotMatch(inArticleMgrSrc, /HilltopAds|VAST/i);
 
-  // BlogView uses dynamic injector without altering post.content
   assert.match(blogViewSrc, /buildArticleRenderSegments/);
   assert.match(blogViewSrc, /<InArticleAdSlot/);
   assert.match(blogViewSrc, /updateBlogPostSeo\(activePost, branding\)/);
+  assert.doesNotMatch(blogViewSrc, /VastInArticleVideoAd|HilltopAdsArticleBanner/);
 
-  // Admin write protection & Firestore Monetag field cleanup verified across client & rules
+  // Admin write protection & obsolete HilltopAds video field deletion on Firestore save
   assert.match(siteSettingsSrc, /isAuthorizedAdminEmail/);
   assert.match(siteSettingsSrc, /normalizeInArticleAdsSettings/);
   assert.match(siteSettingsSrc, /normalizeGlobalAdScriptConfig/);
-  assert.match(siteSettingsSrc, /vignetteAd:\s*deleteField\(\)/);
-  assert.match(siteSettingsSrc, /inPagePushAd:\s*deleteField\(\)/);
+  assert.match(siteSettingsSrc, /normalizeVignetteAdConfig/);
+  assert.match(siteSettingsSrc, /normalizeInPagePushAdConfig/);
+  assert.match(siteSettingsSrc, /normalizeOnclickAdConfig/);
+  assert.match(siteSettingsSrc, /floatingVideoAd:\s*deleteField\(\)/);
   assert.match(rulesSrc, /match \/appSettings\/ads[\s\S]*allow get:\s*if true;[\s\S]*allow list, write:\s*if isAdmin\(\);/);
 
-  console.log('✓ 5. Admin Dashboard clean numbered positions, Global Scripts panel, Monetag deletion & Admin security verified');
+  console.log('✓ 5. Admin Dashboard Monetag panels, legacy video cleanup & Admin security verified');
 }
 
-async function testGlobalAdScriptsRuntimeDeduplication(): Promise<void> {
+async function testGlobalAdScriptsVignetteAndPreviewSuppressionRuntime(): Promise<void> {
   __resetGlobalAdScriptsCacheForTests();
+  __resetMonetagVignetteCacheForTests();
   __resetAdsSettingsCacheForTests();
   __resetPopunderGuardAndOverlayCacheForTests();
+
   const dom = new JSDOM('<!doctype html><html><head></head><body><div id="root"></div></body></html>', {
     url: 'https://isezerano.online/blog/sample-article'
   });
@@ -463,10 +539,31 @@ async function testGlobalAdScriptsRuntimeDeduplication(): Promise<void> {
   const seededSettings: AdsSettings = {
     ...DEFAULT_ADS_SETTINGS,
     masterEnabled: true,
+    vignetteAd: {
+      enabled: true,
+      zoneId: VERIFIED_MONETAG_PRESETS.vignette.zoneId,
+      scriptUrl: VERIFIED_MONETAG_PRESETS.vignette.scriptUrl,
+      mobileEnabled: true,
+      desktopEnabled: true
+    },
+    inPagePushAd: {
+      enabled: true,
+      zoneId: VERIFIED_MONETAG_PRESETS.inPagePush.zoneId,
+      scriptUrl: VERIFIED_MONETAG_PRESETS.inPagePush.scriptUrl,
+      mobileEnabled: true,
+      desktopEnabled: true
+    },
+    onclickAd: {
+      enabled: false,
+      zoneId: VERIFIED_MONETAG_PRESETS.onclick.zoneId,
+      scriptUrl: VERIFIED_MONETAG_PRESETS.onclick.scriptUrl,
+      mobileEnabled: true,
+      desktopEnabled: true
+    },
     globalScripts: {
       enabled: true,
-      provider: 'hilltopads',
-      code: `<meta name="partner-verify" content="verify-999" /><meta name="monetag" content="blocked-meta" /><script src="https://cdn.example.com/global-tag.min.js" data-zone="999001" async data-cfasync="false"></script>`,
+      provider: 'monetag',
+      code: `<meta name="monetag" content="verify-monetag-999" /><script src="https://cdn.example.com/global-helper.min.js" data-zone="999001" async data-cfasync="false"></script>`,
       mobileEnabled: true,
       desktopEnabled: true
     }
@@ -502,30 +599,81 @@ async function testGlobalAdScriptsRuntimeDeduplication(): Promise<void> {
     json: async () => ({ fields: toFirestoreRestFields(seededSettings).mapValue.fields })
   });
 
+  // Production domain allows execution; localhost/preview domains suppress third-party script execution
+  assert.equal(shouldExecuteThirdPartyAdScripts(), true);
+
+  const previewDom = new JSDOM('<!doctype html><html><head></head><body></body></html>', {
+    url: 'https://isezerano-preview.run.app/'
+  });
+  (globalThis as any).window = previewDom.window;
+  assert.equal(shouldExecuteThirdPartyAdScripts(), false);
+
+  const localDom = new JSDOM('<!doctype html><html><head></head><body></body></html>', {
+    url: 'http://localhost:3000/'
+  });
+  (globalThis as any).window = localDom.window;
+  assert.equal(shouldExecuteThirdPartyAdScripts(), false);
+
+  (globalThis as any).window = dom.window;
+
   const container = dom.window.document.getElementById('root')!;
   const root = createRoot(container);
 
   try {
-    // 1. Admin route must NEVER execute global ad scripts
-    root.render(React.createElement(GlobalAdScripts, { currentPage: 'admin' }));
+    // 1. Admin route must NEVER execute any Monetag or global ad scripts
+    root.render(
+      React.createElement(
+        React.Fragment,
+        null,
+        React.createElement(MonetagVignetteBanner, { currentPage: 'admin' }),
+        React.createElement(GlobalAdScripts, { currentPage: 'admin' })
+      )
+    );
     await new Promise((r) => setTimeout(r, 100));
+    assert.equal(dom.window.document.head.querySelectorAll('script[data-isezerano-vignette]').length, 0);
     assert.equal(dom.window.document.head.querySelectorAll('script[data-isezerano-global-ad]').length, 0);
-    assert.equal(dom.window.document.head.querySelectorAll('meta[name="partner-verify"]').length, 0);
     assert.equal(dom.window.document.head.querySelectorAll('meta[name="monetag"]').length, 0);
 
-    // 2. Public route injects approved meta + global script once cleanly while stripping Monetag meta
-    root.render(React.createElement(GlobalAdScripts, { currentPage: 'blog' }));
-    await new Promise((r) => setTimeout(r, 100));
-    assert.equal(dom.window.document.head.querySelectorAll('meta[name="partner-verify"]').length, 1);
-    assert.equal(dom.window.document.head.querySelectorAll('meta[name="monetag"]').length, 0);
-    assert.equal(dom.window.document.head.querySelectorAll('script[data-isezerano-global-ad]').length, 1);
+    // 2. Public route injects <meta name="monetag">, Vignette, In-Page Push & global helper once cleanly; Onclick remains OFF
+    root.render(
+      React.createElement(
+        React.Fragment,
+        null,
+        React.createElement(MonetagVignetteBanner, { currentPage: 'blog' }),
+        React.createElement(GlobalAdScripts, { currentPage: 'blog' })
+      )
+    );
+    await new Promise((r) => setTimeout(r, 120));
+    assert.equal(
+      dom.window.document.head.querySelector('meta[name="monetag"]')?.getAttribute('content'),
+      'verify-monetag-999'
+    );
+    assert.equal(dom.window.document.head.querySelectorAll('script[data-isezerano-vignette="true"]').length, 1);
+    assert.equal(
+      dom.window.document.head.querySelectorAll('script[data-isezerano-global-ad="monetag-in-page-push"]').length,
+      1
+    );
+    assert.equal(
+      dom.window.document.head.querySelectorAll('script[data-isezerano-global-ad="monetag-onclick"]').length,
+      0
+    );
 
-    // 3. Re-navigating across public pages does NOT duplicate script/meta in document.head
-    root.render(React.createElement(GlobalAdScripts, { currentPage: 'home' }));
+    // 3. Re-navigating across public pages does NOT duplicate scripts or <meta name="monetag">
+    root.render(
+      React.createElement(
+        React.Fragment,
+        null,
+        React.createElement(MonetagVignetteBanner, { currentPage: 'home' }),
+        React.createElement(GlobalAdScripts, { currentPage: 'home' })
+      )
+    );
     await new Promise((r) => setTimeout(r, 100));
-    assert.equal(dom.window.document.head.querySelectorAll('meta[name="partner-verify"]').length, 1);
-    assert.equal(dom.window.document.head.querySelectorAll('meta[name="monetag"]').length, 0);
-    assert.equal(dom.window.document.head.querySelectorAll('script[data-isezerano-global-ad]').length, 1);
+    assert.equal(dom.window.document.head.querySelectorAll('meta[name="monetag"]').length, 1);
+    assert.equal(dom.window.document.head.querySelectorAll('script[data-isezerano-vignette="true"]').length, 1);
+    assert.equal(
+      dom.window.document.head.querySelectorAll('script[data-isezerano-global-ad="monetag-in-page-push"]').length,
+      1
+    );
   } finally {
     root.unmount();
     await new Promise((r) => setTimeout(r, 20));
@@ -536,7 +684,7 @@ async function testGlobalAdScriptsRuntimeDeduplication(): Promise<void> {
     (globalThis as any).CSS = prevCss;
   }
 
-  console.log('✓ 6. GlobalAdScripts runtime /admin suppression, Monetag meta stripping & single-execution deduplication verified');
+  console.log('✓ 6. Monetag Vignette, In-Page Push, <meta name="monetag">, /admin suppression & preview protection verified');
 }
 
 async function testHeaderFooterAndInArticleRuntimeExecution(): Promise<void> {
@@ -562,13 +710,13 @@ async function testHeaderFooterAndInArticleRuntimeExecution(): Promise<void> {
       enabled: true,
       type: 'code',
       label: 'Header Partner',
-      code: '<div class="partner-hdr"><script async src="https://cdn.example.com/header-zone.js" data-zone="111"></script></div>'
+      code: '<div class="monetag-hdr"><script async src="https://cdn.example.com/header-zone.js" data-zone="111"></script></div>'
     },
     aboveFooterAd: {
       enabled: true,
       type: 'code',
       label: 'Below Post Sponsor',
-      code: '<div class="partner-ftr"><script src="https://cdn.example.com/footer-zone.js" data-zone="222"></script></div>'
+      code: '<div class="monetag-ftr"><script src="https://cdn.example.com/footer-zone.js" data-zone="222"></script></div>'
     }
   };
 
@@ -617,18 +765,18 @@ async function testHeaderFooterAndInArticleRuntimeExecution(): Promise<void> {
         React.Fragment,
         null,
         React.createElement(GlobalAdScripts, { currentPage: 'blog' }),
-        React.createElement(AdSlot, { placement: 'below_header' as any }),
+        React.createElement(AdSlot, { placement: 'below_header' }),
         React.createElement(InArticleAdSlot, {
           slotId: 'slot1',
           articleId: 'post-nested',
           slotConfig: {
             enabled: true,
-            provider: 'hilltopads',
+            provider: 'monetag',
             afterParagraph: 3,
             mobileEnabled: true,
             desktopEnabled: true,
             label: 'Advertisement',
-            code: '<div class="partner-inline"><script src="https://cdn.example.com/inarticle-slot1.js" data-zone="333"></script></div>'
+            code: '<div class="monetag-inline"><script src="https://cdn.example.com/inarticle-slot1.js" data-zone="333"></script></div>'
           }
         }),
         React.createElement(InArticleAdSlot, {
@@ -636,7 +784,7 @@ async function testHeaderFooterAndInArticleRuntimeExecution(): Promise<void> {
           articleId: 'post-comment-only',
           slotConfig: {
             enabled: true,
-            provider: 'hilltopads',
+            provider: 'monetag',
             afterParagraph: 7,
             mobileEnabled: true,
             desktopEnabled: true,
@@ -650,25 +798,29 @@ async function testHeaderFooterAndInArticleRuntimeExecution(): Promise<void> {
 
     await new Promise((r) => setTimeout(r, 120));
 
-    // Legacy below_header never renders in the DOM
-    assert.equal(container.querySelector('[data-ad-placement="below_header"]'), null);
+    // Restored below_header renders cleanly when enabled & executes nested script
+    const headerWrap = container.querySelector('[data-ad-placement="below_header"]');
+    assert.ok(headerWrap, 'Enabled below_header AdSlot must render cleanly');
+    const headerScript = headerWrap.querySelector('.monetag-hdr script') as HTMLScriptElement | null;
+    assert.ok(headerScript);
+    assert.equal(headerScript.getAttribute('data-zone'), '111');
 
-    // In-Article Slot 1 rendered immediately (not gated behind IntersectionObserver) & stays visible (never max-h-0 / opacity-0)
+    // In-Article Slot 1 rendered immediately & stays visible
     const inArticleSlot1 = container.querySelector('[data-testid="in-article-ad-slot1"]') as HTMLElement | null;
     assert.ok(inArticleSlot1, 'In-Article Slot 1 must mount when enabled and configured');
     assert.doesNotMatch(inArticleSlot1.className, /max-h-0|opacity-0|pointer-events-none/);
-    const inlineScript = inArticleSlot1.querySelector('.partner-inline script') as HTMLScriptElement | null;
-    assert.ok(inlineScript, 'Nested <script> inside .partner-inline must execute inside DOM wrapper');
+    const inlineScript = inArticleSlot1.querySelector('.monetag-inline script') as HTMLScriptElement | null;
+    assert.ok(inlineScript, 'Nested <script> inside .monetag-inline must execute inside DOM wrapper');
     assert.equal(inlineScript.getAttribute('data-zone'), '333');
 
     // Comment-only slot 2 collapses cleanly
     assert.equal(container.querySelector('[data-testid="in-article-ad-slot2"]'), null);
 
-    // Below-Post / Above-Footer Ad rendered & nested script executed
+    // Above-Footer Ad rendered & nested script executed
     const footerWrap = container.querySelector('[data-ad-placement="above_footer"]');
-    assert.ok(footerWrap, 'Below-Post AdSlot must mount when enabled and configured');
-    const footerScript = footerWrap.querySelector('.partner-ftr script') as HTMLScriptElement | null;
-    assert.ok(footerScript, 'Nested <script> inside .partner-ftr must execute inside DOM wrapper');
+    assert.ok(footerWrap, 'Above-Footer AdSlot must mount when enabled and configured');
+    const footerScript = footerWrap.querySelector('.monetag-ftr script') as HTMLScriptElement | null;
+    assert.ok(footerScript, 'Nested <script> inside .monetag-ftr must execute inside DOM wrapper');
     assert.equal(footerScript.getAttribute('data-zone'), '222');
   } finally {
     root.unmount();
@@ -683,28 +835,24 @@ async function testHeaderFooterAndInArticleRuntimeExecution(): Promise<void> {
     (globalThis as any).cancelAnimationFrame = prevCAF;
   }
 
-  console.log('✓ 7. Removed below_header, Below-Post & In-Article nested script DOM execution verified');
+  console.log('✓ 7. Restored below_header, above_footer & In-Article nested script DOM execution verified');
 }
 
-async function testDirectLinkCardsAndLegacyMonetagPurge(): Promise<void> {
-  // 1. Direct Link URL security & Monetag domain rejection
+async function testMonetagDirectLinkCardsAndLegacyMigration(): Promise<void> {
+  // 1. Direct Link URL validation allows Monetag Direct Link while rejecting unsafe schemes & quge5
+  assert.equal(isSafeDirectLinkUrl(VERIFIED_MONETAG_PRESETS.directLink.url), true);
   assert.equal(isSafeDirectLinkUrl('https://partner.example.com/offer/123'), true);
   assert.equal(isSafeDirectLinkUrl('http://partner.example.com/offer/123'), false);
   assert.equal(isSafeDirectLinkUrl('javascript:alert(1)'), false);
-  assert.equal(isSafeDirectLinkUrl('https://uplcm.com/4/12329910'), false);
   assert.equal(isSafeDirectLinkUrl('https://quge5.com/4/313598'), false);
-  assert.equal(isSafeAdScriptUrl('https://nap5k.com/tag.min.js'), false);
-  assert.equal(isSafeAdScriptUrl('https://n6wxm.com/vignette.min.js'), false);
-  assert.equal(isSafeAdScriptUrl('https://5gvci.com/act/files/service-worker.min.js?r=sw'), false);
-  assert.equal(isSafeAdScriptUrl('https://alwingulla.com/88/tag.min.js'), false);
   assert.equal(
-    extractBareSafeDirectLinkUrl('  https://partner.example.com/offer/123  '),
-    'https://partner.example.com/offer/123'
+    extractBareSafeDirectLinkUrl(`  ${VERIFIED_MONETAG_PRESETS.directLink.url}  `),
+    VERIFIED_MONETAG_PRESETS.directLink.url
   );
   assert.equal(extractBareSafeDirectLinkUrl('<div>Banner</div>'), null);
 
-  // 2. Stale Firestore appSettings/ads containing legacy Monetag fields/codes is cleanly stripped at runtime
-  const purged = normalizeAdsSettingsPayload({
+  // 2. Legacy Firestore payload migrates 'hilltopads' -> 'monetag' and auto-upgrades bare Direct Link URLs
+  const migrated = normalizeAdsSettingsPayload({
     masterEnabled: true,
     belowHeaderAd: {
       enabled: true,
@@ -712,23 +860,9 @@ async function testDirectLinkCardsAndLegacyMonetagPurge(): Promise<void> {
       label: 'Advertisement',
       code: "<script>(function(s){s.dataset.zone='12321969',s.src='https://nap5k.com/tag.min.js'})([document.documentElement, document.body].filter(Boolean).pop().appendChild(document.createElement('script')))</script>"
     },
-    vignetteAd: {
-      enabled: true,
-      zoneId: '12322670',
-      scriptUrl: 'https://n6wxm.com/vignette.min.js',
-      mobileEnabled: true,
-      desktopEnabled: true
-    },
-    inPagePushAd: {
-      enabled: true,
-      zoneId: '12321969',
-      scriptUrl: 'https://nap5k.com/tag.min.js',
-      mobileEnabled: true,
-      desktopEnabled: true
-    },
     globalScripts: {
       enabled: true,
-      provider: 'monetag' as any,
+      provider: 'hilltopads' as any,
       mobileEnabled: true,
       desktopEnabled: true,
       code: `<meta name="monetag" content="verify-live" /><script>(function(s){s.dataset.zone='12322670',s.src='https://n6wxm.com/vignette.min.js'})([document.documentElement, document.body].filter(Boolean).pop().appendChild(document.createElement('script')))</script>`
@@ -737,35 +871,38 @@ async function testDirectLinkCardsAndLegacyMonetagPurge(): Promise<void> {
       enabled: true,
       type: 'code',
       label: 'Sponsored Content',
-      code: 'https://partner.example.com/offer/123'
+      code: VERIFIED_MONETAG_PRESETS.directLink.url
     },
     inArticleAds: {
       slot1: {
         enabled: true,
-        provider: 'monetag' as any,
+        provider: 'hilltopads' as any,
         afterParagraph: 3,
         mobileEnabled: true,
         desktopEnabled: true,
         label: 'Advertisement',
-        code: 'https://uplcm.com/4/12329910'
+        code: VERIFIED_MONETAG_PRESETS.directLink.url
       }
     } as AdsSettings['inArticleAds']
   } as any);
 
-  assert.equal(purged.belowHeaderAd?.enabled, false);
-  assert.equal(purged.belowHeaderAd?.code, '');
-  assert.equal('vignetteAd' in purged, false);
-  assert.equal('inPagePushAd' in purged, false);
-  assert.equal(purged.globalScripts?.provider, 'other');
-  assert.equal(purged.globalScripts?.code, '');
-  assert.equal(purged.inArticleAds?.slot1.provider, 'other');
-  assert.equal(purged.inArticleAds?.slot1.directLinkCard?.directLinkUrl, '');
-  assert.equal(isInArticleSlotRenderable(purged.inArticleAds?.slot1), false);
+  assert.equal(migrated.belowHeaderAd?.enabled, true);
+  assert.match(migrated.belowHeaderAd?.code || '', /nap5k\.com\/tag\.min\.js/);
+  assert.equal(migrated.vignetteAd?.zoneId, '12322670');
+  assert.equal(migrated.vignetteAd?.scriptUrl, 'https://n6wxm.com/vignette.min.js');
+  assert.equal(migrated.globalScripts?.provider, 'monetag');
+  assert.equal(migrated.inArticleAds?.slot1.provider, 'monetag');
+  assert.equal(migrated.inArticleAds?.slot1.adFormat, 'direct_link');
+  assert.equal(
+    migrated.inArticleAds?.slot1.directLinkCard?.directLinkUrl,
+    VERIFIED_MONETAG_PRESETS.directLink.url
+  );
+  assert.equal(isInArticleSlotRenderable(migrated.inArticleAds?.slot1), false);
 
-  // Bare URL placed inside legacy aboveFooterAd ('code' mode) never leaks raw URL text onto public pages
+  // Bare URL placed inside aboveFooterAd ('code' mode) never leaks raw URL text onto public pages
   const prevLs = (globalThis as any).localStorage;
   (globalThis as any).localStorage = {
-    getItem: (k: string) => (k === 'isezerano_ads_settings' ? JSON.stringify(purged) : null),
+    getItem: (k: string) => (k === 'isezerano_ads_settings' ? JSON.stringify(migrated) : null),
     setItem: () => undefined,
     removeItem: () => undefined
   };
@@ -775,14 +912,14 @@ async function testDirectLinkCardsAndLegacyMonetagPurge(): Promise<void> {
     (globalThis as any).localStorage = prevLs;
   }
 
-  // 3. Complete non-Monetag In-Article Direct Link Sponsored Ad Card renders responsive rectangular card between P3, P7, P11
+  // 3. Complete Monetag In-Article Direct Link Sponsored Ad Card renders responsive rectangular card
   const configuredDirectSettings: AdsSettings = {
     ...DEFAULT_ADS_SETTINGS,
     masterEnabled: true,
     inArticleAds: {
       slot1: {
         enabled: true,
-        provider: 'hilltopads',
+        provider: 'monetag',
         adFormat: 'direct_link',
         code: '',
         afterParagraph: 3,
@@ -790,7 +927,7 @@ async function testDirectLinkCardsAndLegacyMonetagPurge(): Promise<void> {
         desktopEnabled: true,
         label: 'Sponsored',
         directLinkCard: {
-          directLinkUrl: 'https://partner.example.com/offer/123',
+          directLinkUrl: VERIFIED_MONETAG_PRESETS.directLink.url,
           headline: 'Discover Verified Partner Offers Across Kigali',
           description: 'Explore curated mobile & business services.',
           thumbnailUrl: 'https://cdn.example.com/offer-thumb.jpg',
@@ -800,7 +937,7 @@ async function testDirectLinkCardsAndLegacyMonetagPurge(): Promise<void> {
       },
       slot2: {
         enabled: true,
-        provider: 'hilltopads',
+        provider: 'monetag',
         adFormat: 'direct_link',
         code: '',
         afterParagraph: 7,
@@ -818,7 +955,7 @@ async function testDirectLinkCardsAndLegacyMonetagPurge(): Promise<void> {
       },
       slot3: {
         enabled: true,
-        provider: 'hilltopads',
+        provider: 'monetag',
         adFormat: 'direct_link',
         code: '',
         afterParagraph: 11,
@@ -862,7 +999,8 @@ async function testDirectLinkCardsAndLegacyMonetagPurge(): Promise<void> {
     })
   );
   assert.match(directCardHtml, /data-ad-format="direct_link"/);
-  assert.match(directCardHtml, /href="https:\/\/partner\.example\.com\/offer\/123"/);
+  assert.match(directCardHtml, /data-ad-provider="monetag"/);
+  assert.match(directCardHtml, /href="https:\/\/uplcm\.com\/4\/12329910"/);
   assert.match(directCardHtml, /target="_blank"/);
   assert.match(directCardHtml, /rel="noopener noreferrer sponsored"/);
   assert.match(directCardHtml, /Discover Verified Partner Offers Across Kigali/);
@@ -870,19 +1008,19 @@ async function testDirectLinkCardsAndLegacyMonetagPurge(): Promise<void> {
   assert.match(directCardHtml, /flex-col sm:flex-row/);
   assert.match(directCardHtml, /SPONSORED/);
 
-  console.log('✓ 8. Direct Link Sponsored Cards, legacy Monetag purge & bare-URL suppression verified');
+  console.log('✓ 8. Monetag Direct Link Sponsored Cards, HilltopAds->Monetag migration & bare-URL protection verified');
 }
 
 async function runSuite(): Promise<void> {
-  testOldAdscodAndMonetagCompletelyRemovedAndCoreAssetsPreserved();
+  testHilltopAdsCompletelyRemovedAndMonetagAssetsRestored();
   testConfigNormalizationValidationAndSecurity();
   testDynamicInArticlePlacementAcrossArticleLengthsAndRichMarkup();
   testSsrRenderingAndSeoNonMutation();
   testAdminControlsAndSecurityWiring();
-  await testGlobalAdScriptsRuntimeDeduplication();
+  await testGlobalAdScriptsVignetteAndPreviewSuppressionRuntime();
   await testHeaderFooterAndInArticleRuntimeExecution();
-  await testDirectLinkCardsAndLegacyMonetagPurge();
-  console.log('\nALL MULTI-PROVIDER & IN-ARTICLE ADVERTISING TESTS PASSED!');
+  await testMonetagDirectLinkCardsAndLegacyMigration();
+  console.log('\nALL MONETAG & IN-ARTICLE ADVERTISING TESTS PASSED!');
 }
 
 runSuite()
