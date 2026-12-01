@@ -46,6 +46,7 @@ import {
   getProviderDisplayName,
   hasRenderableAdCode,
   isInArticleSlotRenderable,
+  isPlaceholderAdImageUrl,
   isSafeAdAssetOrClickUrl,
   isSafeAdScriptUrl,
   isSafeDirectLinkUrl,
@@ -66,6 +67,8 @@ interface InArticleAdManagerSectionProps {
   slotSaveStatuses?: Partial<
     Record<InArticleAdSlotKey, { type: 'success' | 'error'; text: string } | null>
   >;
+  autoDisabledSlots?: InArticleAdSlotKey[];
+  duplicateWarningBySlot?: Partial<Record<InArticleAdSlotKey, string>>;
   inArticleAds: InArticleAdsSettings;
   globalScripts: GlobalAdScriptConfig;
   inPagePushAd?: MonetagInPagePushConfig;
@@ -129,15 +132,19 @@ function describeRuntimeTelemetry(
   switch (entry.scriptStatus) {
     case 'card_rendered':
       return {
-        label: 'Runtime: Direct Link Card rendered on article page',
+        label: entry.adRequestMade
+          ? 'Runtime: Direct Link Card & thumbnail rendered'
+          : 'Runtime: Local Direct Link Card rendered',
         toneClass: 'bg-emerald-50 text-emerald-800 border-emerald-200'
       };
     case 'loaded':
       return {
         label: entry.domFilled
-          ? 'Runtime: Script loaded & creative rendered in DOM'
-          : 'Runtime: Script loaded & ad requested (delivery controlled by Monetag)',
-        toneClass: 'bg-sky-50 text-sky-800 border-sky-200'
+          ? 'Runtime: Script loaded & visible creative detected'
+          : 'Runtime: Script loaded (no visible DOM creative yet)',
+        toneClass: entry.domFilled
+          ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+          : 'bg-sky-50 text-sky-800 border-sky-200'
       };
     case 'loading':
       return {
@@ -183,6 +190,8 @@ export const InArticleAdManagerSection: React.FC<InArticleAdManagerSectionProps>
   runtimeTelemetry,
   inPagePushStatus,
   slotSaveStatuses,
+  autoDisabledSlots = [],
+  duplicateWarningBySlot,
   inArticleAds,
   globalScripts,
   inPagePushAd = DEFAULT_MONETAG_IN_PAGE_PUSH_CONFIG,
@@ -294,6 +303,8 @@ export const InArticleAdManagerSection: React.FC<InArticleAdManagerSectionProps>
               description={meta.description}
               defaultParagraph={DEFAULT_IN_ARTICLE_SLOT_PARAGRAPHS[meta.key]}
               masterEnabled={masterEnabled}
+              wasAutoDisabledOnLoad={autoDisabledSlots.includes(meta.key)}
+              duplicateCopyWarning={duplicateWarningBySlot?.[meta.key]}
               runtimeEntry={runtimeTelemetry?.[`inArticle_${meta.key}` as AdRuntimePlacementKey]}
               saveStatus={slotSaveStatuses?.[meta.key]}
               isSaving={isSaving}
@@ -938,6 +949,8 @@ interface InArticleSlotCardProps {
   description: string;
   defaultParagraph: number;
   masterEnabled: boolean;
+  wasAutoDisabledOnLoad?: boolean;
+  duplicateCopyWarning?: string;
   runtimeEntry?: AdRuntimeEntry;
   saveStatus?: { type: 'success' | 'error'; text: string } | null;
   isSaving: boolean;
@@ -952,6 +965,8 @@ const InArticleSlotCard: React.FC<InArticleSlotCardProps> = ({
   description,
   defaultParagraph,
   masterEnabled,
+  wasAutoDisabledOnLoad = false,
+  duplicateCopyWarning,
   runtimeEntry,
   saveStatus,
   isSaving,
@@ -1074,6 +1089,28 @@ const InArticleSlotCard: React.FC<InArticleSlotCardProps> = ({
           )}
         </button>
       </div>
+
+      {wasAutoDisabledOnLoad && !slot.enabled && (
+        <div
+          data-testid={`ads-in-article-${slotKey}-autodisabled-notice`}
+          className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2"
+        >
+          <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
+          <span>
+            This slot was safely switched <strong>OFF</strong> because its saved Direct Link URL or ad code was empty. Enter a valid destination URL or ad code first, then re-enable and click Save.
+          </span>
+        </div>
+      )}
+
+      {duplicateCopyWarning && slot.enabled && (
+        <div
+          data-testid={`ads-in-article-${slotKey}-duplicate-notice`}
+          className="p-3 rounded-xl bg-sky-50 border border-sky-200 text-xs text-sky-900 flex items-start gap-2"
+        >
+          <AlertTriangle className="w-4 h-4 text-sky-600 shrink-0 mt-0.5" aria-hidden="true" />
+          <span>{duplicateCopyWarning}</span>
+        </div>
+      )}
 
       {needsConfiguration && (
         <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2">
@@ -1361,7 +1398,13 @@ const InArticleSlotCard: React.FC<InArticleSlotCardProps> = ({
                 maxLength={120}
                 value={directCard.headline}
                 onChange={(e) => updateDirectCard({ headline: e.target.value })}
-                placeholder="e.g. Discover Partner Resources"
+                placeholder={
+                  slotKey === 'slot1'
+                    ? 'Enter sponsor headline for Slot 1'
+                    : slotKey === 'slot2'
+                    ? 'Enter distinct headline for Slot 2'
+                    : 'Enter distinct headline for Slot 3'
+                }
                 className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-teal-500"
               />
             </div>
@@ -1408,7 +1451,7 @@ const InArticleSlotCard: React.FC<InArticleSlotCardProps> = ({
                 type="url"
                 value={directCard.thumbnailUrl || ''}
                 onChange={(e) => updateDirectCard({ thumbnailUrl: e.target.value })}
-                placeholder="https://example.com/sponsor-thumb.jpg"
+                placeholder="Optional real HTTPS image URL (leave blank if unused)"
                 className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-teal-500"
               />
             </div>
@@ -1418,6 +1461,13 @@ const InArticleSlotCard: React.FC<InArticleSlotCardProps> = ({
             <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-[11px] text-rose-800 flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" aria-hidden="true" />
               <span>Please provide a safe <code className="font-mono">https://</code> Direct Link destination URL (Popunder domains remain blocked).</span>
+            </div>
+          )}
+
+          {isPlaceholderAdImageUrl(directCard.thumbnailUrl) && (
+            <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-900 flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>Placeholder thumbnail URLs (e.g. example.com) are automatically ignored. Leave blank to render a clean text-only card or provide a real HTTPS image URL.</span>
             </div>
           )}
 
@@ -1606,7 +1656,9 @@ const InArticleSlotCard: React.FC<InArticleSlotCardProps> = ({
                   </div>
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0">
-                      {directCard.thumbnailUrl && isSafeAdAssetOrClickUrl(directCard.thumbnailUrl) ? (
+                      {directCard.thumbnailUrl &&
+                      !isPlaceholderAdImageUrl(directCard.thumbnailUrl) &&
+                      isSafeAdAssetOrClickUrl(directCard.thumbnailUrl) ? (
                         <img
                           src={directCard.thumbnailUrl}
                           alt={directCard.headline}
@@ -1653,9 +1705,13 @@ const InArticleSlotCard: React.FC<InArticleSlotCardProps> = ({
               )
             ) : (
               <div className="py-2 px-3 rounded-lg bg-slate-50 border border-dashed border-slate-300 text-center text-[11px] text-slate-500">
-                {formatMode === 'direct_link' && !hasDirectHeadline && !hasDirectCta
-                  ? 'Slot currently collapsed cleanly (enter Headline, CTA Text, and valid Direct Link URL to display card).'
-                  : 'Slot currently collapsed cleanly (enable slot and complete required fields above to activate).'}
+                {slot.enabled
+                  ? formatMode === 'direct_link'
+                    ? !hasValidDirectUrl || !hasDirectHeadline || !hasDirectCta
+                      ? 'Slot is enabled, but hidden until Direct Link URL, Headline, and CTA Text are completed above.'
+                      : 'Slot is enabled and checking configuration.'
+                    : 'Slot is enabled, but hidden on public articles until valid HTML/JS ad code is entered above.'
+                  : 'Slot currently disabled (complete required fields and enable slot above to activate).'}
               </div>
             )}
 

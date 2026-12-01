@@ -12,12 +12,14 @@ import {
   subscribeToAdsSettings
 } from '../services/siteSettingsService';
 import {
+  INCOMPATIBLE_CONTAINER_SCRIPT_PATTERN,
   extractBareSafeDirectLinkUrl,
   getProviderDisplayName,
   hasRenderableAdCode,
   installIntrusivePopunderDomGuard,
   isBelowArticleAdRenderable,
   isIntrusivePopunderElement,
+  isPlaceholderAdImageUrl,
   isSafeAdAssetOrClickUrl,
   isSafeAdScriptUrl,
   normalizeBelowArticleAdConfig,
@@ -213,36 +215,118 @@ function appendWrittenHtmlFragment(
   }
 }
 
+function isHiddenAdNode(el: HTMLElement): boolean {
+  if (el.hidden || el.getAttribute('aria-hidden') === 'true') return true;
+  if (
+    el.style.display === 'none' ||
+    el.style.visibility === 'hidden' ||
+    el.style.opacity === '0'
+  ) {
+    return true;
+  }
+  if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+    try {
+      const style = window.getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
+        return true;
+      }
+    } catch {
+      // ignore computed style errors
+    }
+  }
+  return false;
+}
+
+function isTinyTrackingPixelOrZeroBox(el: HTMLElement): boolean {
+  const attrW = Number(el.getAttribute('width'));
+  const attrH = Number(el.getAttribute('height'));
+  const styleW = parseFloat(el.style.width || '');
+  const styleH = parseFloat(el.style.height || '');
+  const explicitW = Number.isFinite(attrW) && el.hasAttribute('width')
+    ? attrW
+    : Number.isFinite(styleW)
+    ? styleW
+    : null;
+  const explicitH = Number.isFinite(attrH) && el.hasAttribute('height')
+    ? attrH
+    : Number.isFinite(styleH)
+    ? styleH
+    : null;
+
+  if (explicitW !== null && explicitH !== null) {
+    if (explicitW <= 2 && explicitH <= 2) return true;
+    if (explicitW === 0 || explicitH === 0) return true;
+  }
+  if (
+    el.offsetWidth > 0 &&
+    el.offsetHeight > 0 &&
+    el.offsetWidth <= 2 &&
+    el.offsetHeight <= 2
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function getVisibleTextLength(node: Node): number {
+  if (!node) return 0;
+  if (node.nodeType === 3) {
+    return (node.textContent || '').trim().length;
+  }
+  if (node.nodeType !== 1) return 0;
+  const el = node as HTMLElement;
+  const tag = el.tagName?.toUpperCase();
+  if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT' || tag === 'TEMPLATE') {
+    return 0;
+  }
+  if (isHiddenAdNode(el)) return 0;
+  let total = 0;
+  for (const child of Array.from(el.childNodes)) {
+    total += getVisibleTextLength(child);
+    if (total > 0) return total;
+  }
+  return total;
+}
+
 function hasVisibleAdContent(container: HTMLElement): boolean {
   if (!container) return false;
   const visualNodes = container.querySelectorAll(
     'iframe, img, svg, video, canvas, ins, a, button'
   );
   for (const el of Array.from(visualNodes)) {
-    if (el.nodeType === 1) {
-      const htmlEl = el as HTMLElement;
-      if (
-        htmlEl.tagName === 'IFRAME' ||
-        htmlEl.tagName === 'IMG' ||
-        htmlEl.offsetHeight > 4 ||
-        htmlEl.offsetWidth > 4 ||
-        (htmlEl.textContent || '').trim().length > 0
-      ) {
-        return true;
-      }
-    }
-  }
-  const visibleContainers = container.querySelectorAll('div, span, p, section');
-  for (const el of Array.from(visibleContainers)) {
+    if (el.nodeType !== 1) continue;
     const htmlEl = el as HTMLElement;
+    if (isHiddenAdNode(htmlEl) || isTinyTrackingPixelOrZeroBox(htmlEl)) {
+      continue;
+    }
+    if (htmlEl.tagName === 'IFRAME') {
+      return true;
+    }
+    if (htmlEl.tagName === 'IMG') {
+      const img = htmlEl as HTMLImageElement;
+      const src = img.getAttribute('src')?.trim() || '';
+      if (!src || isPlaceholderAdImageUrl(src)) continue;
+      if (img.complete && img.naturalWidth === 0) continue;
+      return true;
+    }
     if (
-      el.nodeType === 1 &&
-      (htmlEl.offsetHeight > 8 || (htmlEl.textContent || '').trim().length > 0)
+      htmlEl.offsetHeight > 4 ||
+      htmlEl.offsetWidth > 4 ||
+      getVisibleTextLength(htmlEl) > 0
     ) {
       return true;
     }
   }
-  return (container.textContent || '').trim().length > 0;
+  const visibleContainers = container.querySelectorAll('div, span, p, section');
+  for (const el of Array.from(visibleContainers)) {
+    if (el.nodeType !== 1) continue;
+    const htmlEl = el as HTMLElement;
+    if (isHiddenAdNode(htmlEl)) continue;
+    if (htmlEl.offsetHeight > 8 || getVisibleTextLength(htmlEl) > 0) {
+      return true;
+    }
+  }
+  return getVisibleTextLength(container) > 0;
 }
 
 export const AdSlot: React.FC<AdSlotProps> = ({ placement, articleKey = '', className = '' }) => {
@@ -442,7 +526,8 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, articleKey = '', clas
         slotConfig &&
         slotConfig.enabled &&
         resolvedFormat === 'banner' &&
-        isSafeAdAssetOrClickUrl(slotConfig.imageUrl)
+        isSafeAdAssetOrClickUrl(slotConfig.imageUrl) &&
+        (!isBelowArticle || !isPlaceholderAdImageUrl(slotConfig.imageUrl))
     );
     const isDirectLinkReady = Boolean(
       adsSettings.masterEnabled &&
@@ -457,6 +542,7 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, articleKey = '', clas
         slotConfig.enabled &&
         resolvedFormat === 'code' &&
         !extractBareSafeDirectLinkUrl(rawCode) &&
+        (!isBelowArticle || !INCOMPATIBLE_CONTAINER_SCRIPT_PATTERN.test(rawCode)) &&
         hasRenderableAdCode(rawCode)
     );
 
@@ -544,9 +630,14 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, articleKey = '', clas
       if (codeContainerRef.current) codeContainerRef.current.innerHTML = '';
       if (outerWrapperRef.current) outerWrapperRef.current.style.height = '';
       setAdFillState('filled');
+      const hasCardThumbnailRequest = Boolean(
+        directCard?.thumbnailUrl &&
+          !isPlaceholderAdImageUrl(directCard.thumbnailUrl) &&
+          isSafeAdAssetOrClickUrl(directCard.thumbnailUrl)
+      );
       reportBelowArticle({
         scriptStatus: 'card_rendered',
-        adRequestMade: false,
+        adRequestMade: hasCardThumbnailRequest,
         domFilled: true,
         scriptCount: 0,
         detail: 'Direct Link Sponsored Card rendered below article content.'
@@ -927,13 +1018,16 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, articleKey = '', clas
   }
 
   const hasCustomBanner =
-    resolvedFormat === 'banner' && isSafeAdAssetOrClickUrl(slotConfig.imageUrl);
+    resolvedFormat === 'banner' &&
+    isSafeAdAssetOrClickUrl(slotConfig.imageUrl) &&
+    (!isBelowArticle || !isPlaceholderAdImageUrl(slotConfig.imageUrl));
   const hasDirectLinkCard =
     resolvedFormat === 'direct_link' && isBelowArticleAdRenderable(slotConfig) && Boolean(directCard);
   const hasCustomCode =
     shouldExecuteThirdPartyAdScripts() &&
     resolvedFormat === 'code' &&
     !extractBareSafeDirectLinkUrl(rawCode) &&
+    (!isBelowArticle || !INCOMPATIBLE_CONTAINER_SCRIPT_PATTERN.test(rawCode)) &&
     hasRenderableAdCode(rawCode);
 
   // Never render an empty bordered ad container if neither custom banner nor valid card/code is populated
@@ -977,6 +1071,7 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, articleKey = '', clas
     const hasThumbnail =
       Boolean(directCard.thumbnailUrl) &&
       !thumbFailed &&
+      !isPlaceholderAdImageUrl(directCard.thumbnailUrl) &&
       isSafeAdAssetOrClickUrl(directCard.thumbnailUrl);
 
     return (

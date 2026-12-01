@@ -47,7 +47,12 @@ import {
   createDefaultInArticleDirectLinkCardConfig,
   normalizeAdsDisplaySettings
 } from '../types/platform';
-import { getAdsSettings, saveAdsSettings } from '../services/siteSettingsService';
+import {
+  getAdsSettings,
+  getAdsSyncSource,
+  saveAdsSettings,
+  wasBelowArticleOverlayStripped
+} from '../services/siteSettingsService';
 import { useAuth } from '../context/AuthContext';
 import { InArticleAdManagerSection } from './InArticleAdManagerSection';
 import { HomepageInFeedAdManagerSection } from './HomepageInFeedAdManagerSection';
@@ -56,6 +61,7 @@ import {
   AD_PROVIDER_OPTIONS,
   AdRuntimeEntry,
   AdRuntimePlacementKey,
+  INCOMPATIBLE_CONTAINER_SCRIPT_PATTERN,
   analyzeAdCodeSnippet,
   detectMisplacedMonetagAds,
   extractBareSafeDirectLinkUrl,
@@ -63,6 +69,7 @@ import {
   hasRenderableAdCode,
   isBelowArticleAdRenderable,
   isInArticleSlotRenderable,
+  isPlaceholderAdImageUrl,
   isSafeAdAssetOrClickUrl,
   isSafeAdScriptUrl,
   normalizeBelowArticleAdConfig,
@@ -106,6 +113,9 @@ export const AdsManager: React.FC = () => {
   const [belowArticleSnippetDraft, setBelowArticleSnippetDraft] = useState('');
   const [belowArticleValidationError, setBelowArticleValidationError] = useState<string | null>(null);
   const [showAdditionalPlacements, setShowAdditionalPlacements] = useState(false);
+  const [autoDisabledSlotsOnLoad, setAutoDisabledSlotsOnLoad] = useState<InArticleAdSlotKey[]>([]);
+  const [cleanedBelowArticleOverlayOnLoad, setCleanedBelowArticleOverlayOnLoad] = useState(false);
+  const [syncOrigin, setSyncOrigin] = useState<'firestore' | 'local_fallback' | 'default'>('default');
 
   useEffect(() => {
     loadSettings();
@@ -115,10 +125,33 @@ export const AdsManager: React.FC = () => {
     return () => unsubTelemetry();
   }, []);
 
+  const sanitizeIncompleteInArticleSlots = (
+    rawInArticle: AdsSettings['inArticleAds']
+  ): { sanitized: AdsSettings['inArticleAds']; disabledKeys: InArticleAdSlotKey[] } => {
+    const normalized = normalizeInArticleAdsSettings(rawInArticle, true);
+    const disabledKeys: InArticleAdSlotKey[] = [];
+    const nextSlots = { ...normalized };
+    (['slot1', 'slot2', 'slot3'] as const).forEach((key) => {
+      const slot = nextSlots[key];
+      if (slot.enabled && !isInArticleSlotRenderable(slot)) {
+        disabledKeys.push(key);
+        nextSlots[key] = { ...slot, enabled: false };
+      }
+    });
+    return { sanitized: nextSlots, disabledKeys };
+  };
+
   const loadSettings = async () => {
     setIsLoading(true);
     try {
       const data = await getAdsSettings(true);
+      const { sanitized: safeInArticle, disabledKeys } = sanitizeIncompleteInArticleSlots(
+        data.inArticleAds
+      );
+      const strippedBelowOverlay = wasBelowArticleOverlayStripped();
+      setAutoDisabledSlotsOnLoad(disabledKeys);
+      setCleanedBelowArticleOverlayOnLoad(strippedBelowOverlay);
+      setSyncOrigin(getAdsSyncSource());
       setSettings({
         ...data,
         belowHeaderAd: normalizeStandardAdSlotConfig(
@@ -135,12 +168,12 @@ export const AdsManager: React.FC = () => {
         vignetteAd: normalizeVignetteAdConfig(data.vignetteAd),
         inPagePushAd: normalizeInPagePushAdConfig(data.inPagePushAd),
         onclickAd: normalizeOnclickAdConfig(data.onclickAd),
-        inArticleAds: normalizeInArticleAdsSettings(data.inArticleAds),
+        inArticleAds: safeInArticle,
         homepageInFeedAds: normalizeHomepageInFeedAdsSettings(data.homepageInFeedAds),
         globalScripts: normalizeGlobalAdScriptConfig(data.globalScripts),
         displaySettings: normalizeAdsDisplaySettings(data.displaySettings)
       });
-      setHasUnsavedChanges(false);
+      setHasUnsavedChanges(disabledKeys.length > 0 || strippedBelowOverlay);
     } catch (err) {
       console.error('Error loading ads settings:', err);
     } finally {
@@ -148,23 +181,28 @@ export const AdsManager: React.FC = () => {
     }
   };
 
-  const buildPayloadToSave = (sourceSettings: AdsSettings): AdsSettings => ({
-    ...sourceSettings,
-    belowHeaderAd: normalizeStandardAdSlotConfig(
-      sourceSettings.belowHeaderAd,
-      DEFAULT_ADS_SETTINGS.belowHeaderAd,
-      true
-    ),
-    belowArticleAd: normalizeBelowArticleAdConfig(sourceSettings.belowArticleAd, true),
-    aboveFooterAd: normalizeStandardAdConfigForSave(sourceSettings.aboveFooterAd),
-    vignetteAd: normalizeVignetteAdConfig(sourceSettings.vignetteAd),
-    inPagePushAd: normalizeInPagePushAdConfig(sourceSettings.inPagePushAd),
-    onclickAd: normalizeOnclickAdConfig(sourceSettings.onclickAd),
-    inArticleAds: normalizeInArticleAdsSettings(sourceSettings.inArticleAds),
-    homepageInFeedAds: normalizeHomepageInFeedAdsSettings(sourceSettings.homepageInFeedAds),
-    globalScripts: normalizeGlobalAdScriptConfig(sourceSettings.globalScripts),
-    displaySettings: normalizeAdsDisplaySettings(sourceSettings.displaySettings)
-  });
+  const buildPayloadToSave = (sourceSettings: AdsSettings): AdsSettings => {
+    const { sanitized: safeInArticle } = sanitizeIncompleteInArticleSlots(
+      sourceSettings.inArticleAds
+    );
+    return {
+      ...sourceSettings,
+      belowHeaderAd: normalizeStandardAdSlotConfig(
+        sourceSettings.belowHeaderAd,
+        DEFAULT_ADS_SETTINGS.belowHeaderAd,
+        true
+      ),
+      belowArticleAd: normalizeBelowArticleAdConfig(sourceSettings.belowArticleAd, true),
+      aboveFooterAd: normalizeStandardAdConfigForSave(sourceSettings.aboveFooterAd),
+      vignetteAd: normalizeVignetteAdConfig(sourceSettings.vignetteAd),
+      inPagePushAd: normalizeInPagePushAdConfig(sourceSettings.inPagePushAd),
+      onclickAd: normalizeOnclickAdConfig(sourceSettings.onclickAd),
+      inArticleAds: safeInArticle,
+      homepageInFeedAds: normalizeHomepageInFeedAdsSettings(sourceSettings.homepageInFeedAds),
+      globalScripts: normalizeGlobalAdScriptConfig(sourceSettings.globalScripts),
+      displaySettings: normalizeAdsDisplaySettings(sourceSettings.displaySettings)
+    };
+  };
 
   const handleSave = async () => {
     if (!user) return;
@@ -176,6 +214,8 @@ export const AdsManager: React.FC = () => {
       if (result.success) {
         setSettings(payloadToSave);
         setHasUnsavedChanges(false);
+        setCleanedBelowArticleOverlayOnLoad(false);
+        setSyncOrigin(result.isLocalFallback ? 'local_fallback' : 'firestore');
         setStatusMessage({
           type: 'success',
           text: result.isLocalFallback
@@ -228,7 +268,17 @@ export const AdsManager: React.FC = () => {
 
   const updateBelowArticle = (patch: Partial<AdSlotConfig>) => {
     setHasUnsavedChanges(true);
-    setBelowArticleValidationError(null);
+    const hasBlockedOverlayInput =
+      (typeof patch.code === 'string' && INCOMPATIBLE_CONTAINER_SCRIPT_PATTERN.test(patch.code)) ||
+      (typeof patch.scriptUrl === 'string' &&
+        INCOMPATIBLE_CONTAINER_SCRIPT_PATTERN.test(patch.scriptUrl));
+    if (hasBlockedOverlayInput) {
+      setBelowArticleValidationError(
+        'Vignette, In-Page Push, and Popunder scripts are blocked from the Below-Article Banner. Keep them in Section 1 / Section 2 and use a Direct Link Sponsored Card or container banner code here.'
+      );
+    } else {
+      setBelowArticleValidationError(null);
+    }
     setSettings((prev) => {
       const current = normalizeBelowArticleAdConfig(prev.belowArticleAd, false);
       const nextRaw: AdSlotConfig = {
@@ -240,7 +290,7 @@ export const AdsManager: React.FC = () => {
       }
       return {
         ...prev,
-        belowArticleAd: normalizeBelowArticleAdConfig(nextRaw, false)
+        belowArticleAd: normalizeBelowArticleAdConfig(nextRaw, hasBlockedOverlayInput)
       };
     });
   };
@@ -391,6 +441,8 @@ export const AdsManager: React.FC = () => {
       if (result.success) {
         setSettings(payloadToSave);
         setHasUnsavedChanges(false);
+        setCleanedBelowArticleOverlayOnLoad(false);
+        setSyncOrigin(result.isLocalFallback ? 'local_fallback' : 'firestore');
         const msg = {
           type: 'success' as const,
           text: result.isLocalFallback
@@ -484,8 +536,12 @@ export const AdsManager: React.FC = () => {
     Boolean(misplacedAds.inPagePushInFooter) ||
     Boolean(misplacedAds.inPagePushInHeader) ||
     misplacedAds.globalTagInHeader ||
+    misplacedAds.vignetteOrPushInBelowArticle ||
+    cleanedBelowArticleOverlayOnLoad ||
+    autoDisabledSlotsOnLoad.length > 0 ||
     misplacedAds.incompleteInArticleSlots.length > 0 ||
-    misplacedAds.incompleteBelowArticleBanner;
+    misplacedAds.incompleteBelowArticleBanner ||
+    misplacedAds.duplicateInArticleCards.length > 0;
 
   const canRunExternalScriptsHere = shouldExecuteThirdPartyAdScripts();
   const activeHostname =
@@ -572,6 +628,15 @@ export const AdsManager: React.FC = () => {
       );
       return;
     }
+    if (
+      INCOMPATIBLE_CONTAINER_SCRIPT_PATTERN.test(parsed.scriptUrl) ||
+      INCOMPATIBLE_CONTAINER_SCRIPT_PATTERN.test(belowArticleSnippetDraft)
+    ) {
+      setBelowArticleValidationError(
+        'Vignette, In-Page Push, and Popunder scripts cannot run inside the Below-Article Banner. Keep them in Section 1 / Section 2 and use a Direct Link Sponsored Card or HTML/JS banner embed here.'
+      );
+      return;
+    }
     setBelowArticleValidationError(null);
     updateBelowArticle({
       provider: 'monetag',
@@ -624,12 +689,24 @@ export const AdsManager: React.FC = () => {
       currentInPagePushAd.scriptUrl &&
       isSafeAdScriptUrl(currentInPagePushAd.scriptUrl)
   );
-  const renderableInArticleCount = (['slot1', 'slot2', 'slot3'] as const).filter((k) =>
+  const readyInArticleSlots = (['slot1', 'slot2', 'slot3'] as const).filter((k) =>
     isInArticleSlotRenderable(currentInArticleAds[k])
-  ).length;
+  );
+  const renderableInArticleCount = readyInArticleSlots.length;
   const enabledInArticleCount = (['slot1', 'slot2', 'slot3'] as const).filter(
     (k) => currentInArticleAds[k].enabled
   ).length;
+  const readyParagraphSummary =
+    readyInArticleSlots.length > 0
+      ? readyInArticleSlots.map((k) => `P${currentInArticleAds[k].afterParagraph}`).join(', ')
+      : 'None';
+  const duplicateWarningBySlot: Partial<Record<InArticleAdSlotKey, string>> = {};
+  for (const group of misplacedAds.duplicateInArticleCards) {
+    const slotNames = group.slots.map((s) => s.toUpperCase()).join(' & ');
+    for (const s of group.slots) {
+      duplicateWarningBySlot[s] = `Duplicate Direct Link card copy: ${slotNames} currently share the headline "${group.headline}" and destination URL. Consider varying headlines/CTAs if desired.`;
+    }
+  }
   const belowArticleConfigReady = isBelowArticleAdRenderable(currentBelowArticleAd);
 
   const vignetteRuntime = runtimeTelemetry.vignette;
@@ -873,14 +950,20 @@ export const AdsManager: React.FC = () => {
                     : 'bg-slate-200 text-slate-700'
                 }`}
               >
-                {renderableInArticleCount}/{enabledInArticleCount || 3} Ready
+                {enabledInArticleCount === 0
+                  ? '0 Active'
+                  : renderableInArticleCount === enabledInArticleCount
+                  ? `${renderableInArticleCount}/${enabledInArticleCount} Active Ready`
+                  : `${renderableInArticleCount}/${enabledInArticleCount} Ready`}
               </span>
             </div>
             <div className="text-[11px] text-slate-600 font-mono">
-              Slots active: {renderableInArticleCount} (After P{currentInArticleAds.slot1.afterParagraph}, P{currentInArticleAds.slot2.afterParagraph}, P{currentInArticleAds.slot3.afterParagraph})
+              Active placements: {renderableInArticleCount} ({renderableInArticleCount > 0 ? `After ${readyParagraphSummary}` : 'None'})
             </div>
             <div className="text-[11px] text-slate-600">
-              Inserted strictly between genuine reading paragraphs; short stories skip overflow slots cleanly.
+              {autoDisabledSlotsOnLoad.length > 0
+                ? `${autoDisabledSlotsOnLoad.map((k) => k.toUpperCase()).join(', ')} safely disabled until required URL/code is filled.`
+                : 'Inserted strictly between genuine reading paragraphs; short stories skip overflow slots cleanly.'}
             </div>
           </div>
 
@@ -897,9 +980,11 @@ export const AdsManager: React.FC = () => {
               >
                 {belowArticleConfigReady
                   ? settings.masterEnabled
-                    ? 'Config Saved'
+                    ? syncOrigin === 'local_fallback'
+                      ? 'Saved Locally'
+                      : 'Saved in Firestore'
                     : 'Paused (Master OFF)'
-                  : 'Needs Setup / OFF'}
+                  : 'Needs Creative / OFF'}
               </span>
             </div>
             <div className="text-[11px] text-slate-600 font-mono">
@@ -957,6 +1042,21 @@ export const AdsManager: React.FC = () => {
               </li>
             )}
 
+            {(cleanedBelowArticleOverlayOnLoad || misplacedAds.vignetteOrPushInBelowArticle) && (
+              <li className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-white/80 border border-amber-200">
+                <span>
+                  <strong>Removed Site-Wide Vignette / Overlay Script from Below-Article Banner:</strong> Section 1 Vignette (<code className="font-mono font-bold">{currentVignetteAd.zoneId || '12322670'}</code>) stays active site-wide, while the incompatible Vignette snippet inside Below-Article Banner was stripped. Switch Section 4 to a Direct Link Sponsored Card or paste container-friendly HTML/JS banner code and click Save.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => updateBelowArticle({ adFormat: 'direct_link', enabled: true })}
+                  className="px-3 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-600 text-white font-bold text-xs cursor-pointer shrink-0"
+                >
+                  Switch Below-Article to Direct Link Card
+                </button>
+              </li>
+            )}
+
             {(misplacedAds.inPagePushInFooter || misplacedAds.inPagePushInHeader) && (
               <li className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-white/80 border border-amber-200">
                 <span>
@@ -983,6 +1083,15 @@ export const AdsManager: React.FC = () => {
               </li>
             )}
 
+            {autoDisabledSlotsOnLoad.length > 0 && (
+              <li className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-white/80 border border-amber-200">
+                <span>
+                  <strong>Incomplete Slot Safely Disabled:</strong>{' '}
+                  {autoDisabledSlotsOnLoad.map((k) => k.toUpperCase()).join(', ')} had empty required fields (Direct Link URL or ad code) and was automatically switched OFF while complete slots stay active. Click <strong>Save Unsaved Changes</strong> to sync this repair to Firestore.
+                </span>
+              </li>
+            )}
+
             {misplacedAds.incompleteInArticleSlots.length > 0 && (
               <li className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-white/80 border border-amber-200">
                 <span>
@@ -992,10 +1101,19 @@ export const AdsManager: React.FC = () => {
               </li>
             )}
 
+            {misplacedAds.duplicateInArticleCards.map((dup, idx) => (
+              <li key={`dup-${idx}`} className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-white/80 border border-amber-200">
+                <span>
+                  <strong>Duplicate In-Article Card Copy ({dup.slots.map((s) => s.toUpperCase()).join(' &amp; ')}):</strong>{' '}
+                  Both slots display identical headline (<code className="font-mono">{dup.headline}</code>) and destination URL. Update one slot&apos;s headline/CTA in Section 3 if you want readers to see varied promos.
+                </span>
+              </li>
+            ))}
+
             {misplacedAds.incompleteBelowArticleBanner && (
               <li className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-white/80 border border-amber-200">
                 <span>
-                  <strong>Incomplete Below-Article Banner:</strong> Section 4 (Below Action Bar / Above Comments) is switched ON, but has no valid Zone Script URL, HTML/JS code, Direct Link Card, or Banner Image URL yet.
+                  <strong>Incomplete Below-Article Banner:</strong> Section 4 (Below Action Bar / Above Comments) is switched ON, but needs a Direct Link Sponsored Card, container-friendly HTML/JS banner code, or clickable Banner Image URL.
                 </span>
               </li>
             )}
@@ -1306,6 +1424,8 @@ export const AdsManager: React.FC = () => {
           masterEnabled={settings.masterEnabled}
           runtimeTelemetry={runtimeTelemetry}
           slotSaveStatuses={slotSaveStatuses}
+          autoDisabledSlots={autoDisabledSlotsOnLoad}
+          duplicateWarningBySlot={duplicateWarningBySlot}
           inArticleAds={currentInArticleAds}
           globalScripts={currentGlobalScripts}
           inPagePushAd={currentInPagePushAd}
@@ -1555,7 +1675,7 @@ export const AdsManager: React.FC = () => {
 
               <div className="space-y-1.5 md:col-span-2">
                 <label htmlFor="ads-below-article-script-url" className="block text-xs font-bold text-slate-700">
-                  Banner Script URL (HTTPS)
+                  Container Banner Script URL (HTTPS)
                 </label>
                 <input
                   id="ads-below-article-script-url"
@@ -1563,7 +1683,7 @@ export const AdsManager: React.FC = () => {
                   type="url"
                   value={currentBelowArticleAd.scriptUrl || ''}
                   onChange={(e) => updateBelowArticle({ scriptUrl: e.target.value })}
-                  placeholder="https://example.com/banner-tag.min.js"
+                  placeholder="Optional HTTPS container banner script URL"
                   className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-teal-500"
                 />
               </div>
@@ -1735,9 +1855,14 @@ export const AdsManager: React.FC = () => {
                     }
                   })
                 }
-                placeholder="https://example.com/sponsor-thumb.jpg"
+                placeholder="Optional real HTTPS image URL (leave blank if unused)"
                 className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-teal-500"
               />
+              {isPlaceholderAdImageUrl(currentBelowArticleAd.directLinkCard?.thumbnailUrl) && (
+                <p className="text-[11px] text-amber-800 m-0">
+                  Placeholder thumbnail URLs (e.g. example.com) are ignored automatically; leave blank or enter a real HTTPS image.
+                </p>
+              )}
             </div>
           </div>
         )}
@@ -1755,7 +1880,7 @@ export const AdsManager: React.FC = () => {
                 type="url"
                 value={currentBelowArticleAd.imageUrl || ''}
                 onChange={(e) => updateBelowArticle({ imageUrl: e.target.value })}
-                placeholder="https://example.com/banner-728x90.jpg"
+                placeholder="Enter real HTTPS sponsor banner image URL (e.g. 728x90)"
                 className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-teal-500"
               />
             </div>
@@ -1868,12 +1993,14 @@ export const AdsManager: React.FC = () => {
                 {!currentBelowArticleAd.enabled
                   ? 'Disabled'
                   : !belowArticleConfigReady
-                  ? 'Incomplete (Missing Code/URL)'
+                  ? 'Incomplete (Needs Banner Code or Direct Link Card)'
                   : hasUnsavedChanges
                   ? 'Unsaved Edits Pending'
+                  : syncOrigin === 'local_fallback'
+                  ? 'Saved Locally Only (Firestore sync pending)'
                   : settings.masterEnabled
-                  ? 'Saved & Ready'
-                  : 'Saved (Master Switch OFF)'}
+                  ? 'Saved in Firestore & Ready'
+                  : 'Saved in Firestore (Master Switch OFF)'}
               </div>
             </div>
 
@@ -1908,9 +2035,9 @@ export const AdsManager: React.FC = () => {
                 {!belowArticleRuntime
                   ? 'Not recorded yet'
                   : belowArticleRuntime.adRequestMade
-                  ? 'Yes — Request Dispatched'
+                  ? 'Yes — Network Request Dispatched'
                   : belowArticleRuntime.scriptStatus === 'card_rendered'
-                  ? 'Direct Card Rendered Locally'
+                  ? 'No (Local Direct Link Card — zero external request)'
                   : 'No'}
               </div>
             </div>
@@ -1930,9 +2057,9 @@ export const AdsManager: React.FC = () => {
                 {!belowArticleRuntime
                   ? 'Awaiting live article check'
                   : belowArticleRuntime.domFilled
-                  ? 'Visible in Article DOM'
+                  ? 'Visible Creative Confirmed in DOM'
                   : belowArticleRuntime.scriptStatus === 'loaded'
-                  ? 'Script Loaded, No Creative Returned (Empty)'
+                  ? 'Script Loaded Only — No Creative Markup Returned'
                   : belowArticleRuntime.scriptStatus === 'error'
                   ? 'No Creative Displayed (Blocked/Error)'
                   : 'Not Displayed'}
@@ -2450,7 +2577,7 @@ const AdPlacementCard: React.FC<AdPlacementCardProps> = ({
               type="url"
               value={config.imageUrl || ''}
               onChange={(e) => onChange({ imageUrl: e.target.value })}
-              placeholder="https://example.com/banner-ad-728x90.jpg"
+              placeholder="Enter real HTTPS banner image URL (e.g. 728x90)"
               className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-teal-500"
             />
           </div>

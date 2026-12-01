@@ -10,6 +10,7 @@ import {
   installIntrusivePopunderDomGuard,
   isInArticleSlotRenderable,
   isIntrusivePopunderElement,
+  isPlaceholderAdImageUrl,
   isSafeAdAssetOrClickUrl,
   isSafeAdScriptUrl,
   normalizeInArticleAdSlotConfig,
@@ -190,38 +191,118 @@ function appendWrittenHtmlFragment(
   }
 }
 
+function isHiddenAdNode(el: HTMLElement): boolean {
+  if (el.hidden || el.getAttribute('aria-hidden') === 'true') return true;
+  if (
+    el.style.display === 'none' ||
+    el.style.visibility === 'hidden' ||
+    el.style.opacity === '0'
+  ) {
+    return true;
+  }
+  if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+    try {
+      const style = window.getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
+        return true;
+      }
+    } catch {
+      // ignore computed style errors
+    }
+  }
+  return false;
+}
+
+function isTinyTrackingPixelOrZeroBox(el: HTMLElement): boolean {
+  const attrW = Number(el.getAttribute('width'));
+  const attrH = Number(el.getAttribute('height'));
+  const styleW = parseFloat(el.style.width || '');
+  const styleH = parseFloat(el.style.height || '');
+  const explicitW = Number.isFinite(attrW) && el.hasAttribute('width')
+    ? attrW
+    : Number.isFinite(styleW)
+    ? styleW
+    : null;
+  const explicitH = Number.isFinite(attrH) && el.hasAttribute('height')
+    ? attrH
+    : Number.isFinite(styleH)
+    ? styleH
+    : null;
+
+  if (explicitW !== null && explicitH !== null) {
+    if (explicitW <= 2 && explicitH <= 2) return true;
+    if (explicitW === 0 || explicitH === 0) return true;
+  }
+  if (
+    el.offsetWidth > 0 &&
+    el.offsetHeight > 0 &&
+    el.offsetWidth <= 2 &&
+    el.offsetHeight <= 2
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function getVisibleTextLength(node: Node): number {
+  if (!node) return 0;
+  if (node.nodeType === 3) {
+    return (node.textContent || '').trim().length;
+  }
+  if (node.nodeType !== 1) return 0;
+  const el = node as HTMLElement;
+  const tag = el.tagName?.toUpperCase();
+  if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT' || tag === 'TEMPLATE') {
+    return 0;
+  }
+  if (isHiddenAdNode(el)) return 0;
+  let total = 0;
+  for (const child of Array.from(el.childNodes)) {
+    total += getVisibleTextLength(child);
+    if (total > 0) return total;
+  }
+  return total;
+}
+
 function hasVisibleAdContent(container: HTMLElement): boolean {
   if (!container) return false;
   const visualNodes = container.querySelectorAll(
     'iframe, img, svg, video, canvas, ins, a, button'
   );
   for (const el of Array.from(visualNodes)) {
-    if (el.nodeType === 1) {
-      const htmlEl = el as HTMLElement;
-      if (
-        htmlEl.tagName === 'IFRAME' ||
-        htmlEl.tagName === 'IMG' ||
-        htmlEl.offsetHeight > 4 ||
-        htmlEl.offsetWidth > 4 ||
-        (htmlEl.textContent || '').trim().length > 0
-      ) {
-        return true;
-      }
-    } else {
+    if (el.nodeType !== 1) continue;
+    const htmlEl = el as HTMLElement;
+    if (isHiddenAdNode(htmlEl) || isTinyTrackingPixelOrZeroBox(htmlEl)) {
+      continue;
+    }
+    if (htmlEl.tagName === 'IFRAME') {
+      return true;
+    }
+    if (htmlEl.tagName === 'IMG') {
+      const img = htmlEl as HTMLImageElement;
+      const src = img.getAttribute('src')?.trim() || '';
+      if (!src || isPlaceholderAdImageUrl(src)) continue;
+      if (img.complete && img.naturalWidth === 0) continue;
+      return true;
+    }
+    if (
+      htmlEl.offsetHeight > 4 ||
+      htmlEl.offsetWidth > 4 ||
+      getVisibleTextLength(htmlEl) > 0
+    ) {
       return true;
     }
   }
   const visibleDivs = container.querySelectorAll('div, span, p, section');
   for (const el of Array.from(visibleDivs)) {
+    if (el.nodeType !== 1) continue;
     const htmlEl = el as HTMLElement;
-    if (
-      el.nodeType === 1 &&
-      (htmlEl.offsetHeight > 8 || (htmlEl.textContent || '').trim().length > 0)
-    ) {
+    if (isHiddenAdNode(htmlEl)) continue;
+    if (htmlEl.offsetHeight > 8 || getVisibleTextLength(htmlEl) > 0) {
       return true;
     }
   }
-  return (container.textContent || '').trim().length > 0;
+  return getVisibleTextLength(container) > 0;
 }
 
 export const InArticleAdSlot: React.FC<InArticleAdSlotProps> = ({
@@ -405,9 +486,14 @@ export const InArticleAdSlot: React.FC<InArticleAdSlotProps> = ({
       if (container) container.innerHTML = '';
       if (outer) outer.style.height = '';
       setAdFillState('filled');
+      const hasCardThumbnailRequest = Boolean(
+        directCard?.thumbnailUrl &&
+          !isPlaceholderAdImageUrl(directCard.thumbnailUrl) &&
+          isSafeAdAssetOrClickUrl(directCard.thumbnailUrl)
+      );
       reportAdRuntimeState(placementKey, {
         scriptStatus: 'card_rendered',
-        adRequestMade: true,
+        adRequestMade: hasCardThumbnailRequest,
         domFilled: true,
         detail: `Direct Link Card rendered after paragraph ${normalizedSlot.afterParagraph}.`
       });
@@ -613,13 +699,16 @@ export const InArticleAdSlot: React.FC<InArticleAdSlotProps> = ({
       }
     };
 
-    const mutationObserver = new MutationObserver(evaluateContentVisibility);
-    mutationObserver.observe(container, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ['width', 'height', 'style']
-    });
+    let mutationObserver: MutationObserver | null = null;
+    if (typeof MutationObserver !== 'undefined') {
+      mutationObserver = new MutationObserver(evaluateContentVisibility);
+      mutationObserver.observe(container, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['width', 'height', 'style']
+      });
+    }
 
     let resizeObserver: ResizeObserver | null = null;
     if (typeof ResizeObserver !== 'undefined') {
@@ -645,7 +734,7 @@ export const InArticleAdSlot: React.FC<InArticleAdSlotProps> = ({
     return () => {
       cancelled = true;
       container.removeEventListener('load', evaluateContentVisibility, true);
-      mutationObserver.disconnect();
+      mutationObserver?.disconnect();
       resizeObserver?.disconnect();
       window.removeEventListener('resize', syncResponsiveEmbedLayout);
       if (hasRaf) {
@@ -701,6 +790,7 @@ export const InArticleAdSlot: React.FC<InArticleAdSlotProps> = ({
     const hasThumbnail =
       Boolean(directCard.thumbnailUrl) &&
       !thumbFailed &&
+      !isPlaceholderAdImageUrl(directCard.thumbnailUrl) &&
       isSafeAdAssetOrClickUrl(directCard.thumbnailUrl);
 
     return (

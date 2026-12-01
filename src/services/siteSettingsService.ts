@@ -14,6 +14,8 @@ import {
 import {
   extractLegacyInPagePushFromSnippet,
   extractLegacyVignetteFromSnippet,
+  isSafeAdAssetOrClickUrl,
+  isSafeAdScriptUrl,
   normalizeBelowArticleAdConfig,
   normalizeGlobalAdScriptConfig,
   normalizeHomepageInFeedAdsSettings,
@@ -64,7 +66,7 @@ export const normalizeAdsSettingsPayload = (
   }
 
   let globalScripts = normalizeGlobalAdScriptConfig(remoteData.globalScripts, true);
-  const belowHeaderAd = normalizeStandardAdSlotConfig(
+  let belowHeaderAd = normalizeStandardAdSlotConfig(
     remoteData.belowHeaderAd,
     DEFAULT_ADS_SETTINGS.belowHeaderAd,
     true
@@ -127,6 +129,41 @@ export const normalizeAdsSettingsPayload = (
     }
   }
 
+  // Only remove Vignette or In-Page Push from Header Banner AFTER confirming dedicated section is configured
+  const hasDedicatedVignette = Boolean(
+    remoteData.vignetteAd && vignetteAd.zoneId && isSafeAdScriptUrl(vignetteAd.scriptUrl)
+  );
+  if (hasDedicatedVignette) {
+    const headerVignette = extractLegacyVignetteFromSnippet(belowHeaderAd.code);
+    if (headerVignette) {
+      const hasBannerFallback =
+        belowHeaderAd.type === 'banner' && isSafeAdAssetOrClickUrl(belowHeaderAd.imageUrl);
+      belowHeaderAd = {
+        ...belowHeaderAd,
+        code: headerVignette.cleanedRemainder,
+        enabled:
+          headerVignette.cleanedRemainder || hasBannerFallback ? belowHeaderAd.enabled : false
+      };
+    }
+  }
+
+  const hasDedicatedInPagePush = Boolean(
+    remoteData.inPagePushAd && inPagePushAd.zoneId && isSafeAdScriptUrl(inPagePushAd.scriptUrl)
+  );
+  if (hasDedicatedInPagePush) {
+    const headerInPagePush = extractLegacyInPagePushFromSnippet(belowHeaderAd.code);
+    if (headerInPagePush) {
+      const hasBannerFallback =
+        belowHeaderAd.type === 'banner' && isSafeAdAssetOrClickUrl(belowHeaderAd.imageUrl);
+      belowHeaderAd = {
+        ...belowHeaderAd,
+        code: headerInPagePush.cleanedRemainder,
+        enabled:
+          headerInPagePush.cleanedRemainder || hasBannerFallback ? belowHeaderAd.enabled : false
+      };
+    }
+  }
+
   return {
     masterEnabled: remoteData.masterEnabled ?? DEFAULT_ADS_SETTINGS.masterEnabled,
     belowHeaderAd,
@@ -171,11 +208,18 @@ const sharedAdsSubscribers = new Set<(settings: AdsSettings) => void>();
 let sharedAdsUnsubscribe: (() => void) | null = null;
 let pendingAdsFetch: Promise<AdsSettings> | null = null;
 let suppressAdsSnapshotForTests = false;
+let lastAdsSyncSource: 'firestore' | 'local_fallback' | 'default' = 'default';
+let lastBelowArticleVignetteStripped = false;
+
+export const getAdsSyncSource = (): 'firestore' | 'local_fallback' | 'default' => lastAdsSyncSource;
+export const wasBelowArticleOverlayStripped = (): boolean => lastBelowArticleVignetteStripped;
 
 export const __resetAdsSettingsCacheForTests = (suppressSnapshot = false): void => {
   sharedAdsSettings = null;
   pendingAdsFetch = null;
   suppressAdsSnapshotForTests = suppressSnapshot;
+  lastAdsSyncSource = 'default';
+  lastBelowArticleVignetteStripped = false;
   sharedAdsSubscribers.clear();
   if (sharedAdsUnsubscribe) {
     sharedAdsUnsubscribe();
@@ -265,7 +309,17 @@ export const getAdsSettings = async (forceRefresh = false): Promise<AdsSettings>
     try {
       const restData = await fetchAdsSettingsViaRest();
       if (restData) {
+        lastBelowArticleVignetteStripped = Boolean(
+          restData.belowArticleAd &&
+            (/(?:vignette\.min\.js|nap5k\.com\/tag\.min\.js|in-page-push|alwingulla\.com\/88\/tag\.min\.js|quge5\.com)/i.test(
+              restData.belowArticleAd.code || ''
+            ) ||
+              /(?:vignette\.min\.js|nap5k\.com\/tag\.min\.js|in-page-push|quge5\.com)/i.test(
+                restData.belowArticleAd.scriptUrl || ''
+              ))
+        );
         const merged = normalizeAdsSettingsPayload(restData);
+        lastAdsSyncSource = 'firestore';
         try {
           localStorage.setItem(ADS_STORAGE_KEY, JSON.stringify(merged));
         } catch {
@@ -281,7 +335,18 @@ export const getAdsSettings = async (forceRefresh = false): Promise<AdsSettings>
         const docRef = doc(db, 'appSettings', 'ads');
         const snap = await getDoc(docRef);
         if (snap.exists()) {
-          const merged = normalizeAdsSettingsPayload(snap.data() as Partial<AdsSettings>);
+          const snapData = snap.data() as Partial<AdsSettings>;
+          lastBelowArticleVignetteStripped = Boolean(
+            snapData.belowArticleAd &&
+              (/(?:vignette\.min\.js|nap5k\.com\/tag\.min\.js|in-page-push|alwingulla\.com\/88\/tag\.min\.js|quge5\.com)/i.test(
+                snapData.belowArticleAd.code || ''
+              ) ||
+                /(?:vignette\.min\.js|nap5k\.com\/tag\.min\.js|in-page-push|quge5\.com)/i.test(
+                  snapData.belowArticleAd.scriptUrl || ''
+                ))
+          );
+          const merged = normalizeAdsSettingsPayload(snapData);
+          lastAdsSyncSource = 'firestore';
           try {
             localStorage.setItem(ADS_STORAGE_KEY, JSON.stringify(merged));
           } catch {
@@ -296,6 +361,7 @@ export const getAdsSettings = async (forceRefresh = false): Promise<AdsSettings>
     } finally {
       pendingAdsFetch = null;
     }
+    lastAdsSyncSource = hasCachedAdsSettingsSync() ? 'local_fallback' : 'default';
     return localData;
   })();
 
@@ -372,9 +438,12 @@ export const saveAdsSettings = async (
         },
         { merge: true }
       );
+      lastAdsSyncSource = 'firestore';
+      lastBelowArticleVignetteStripped = false;
       return { success: true };
     } catch (err: any) {
       console.warn('Could not save ads settings to Firestore:', err);
+      lastAdsSyncSource = 'local_fallback';
       return {
         success: true,
         isLocalFallback: true,
@@ -383,6 +452,7 @@ export const saveAdsSettings = async (
     }
   }
 
+  lastAdsSyncSource = 'local_fallback';
   return { success: true, isLocalFallback: true };
 };
 
