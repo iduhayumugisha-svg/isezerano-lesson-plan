@@ -298,6 +298,34 @@ export const HomeView: React.FC<HomeViewProps> = ({
     ? `filtered:${activeCategory}:${trimmedQuery}`
     : 'frontpage';
 
+  const postCardMetaById = useMemo(() => {
+    const disallowedDescriptions = [branding?.websiteDescription];
+    const map = new Map<
+      string,
+      {
+        thumb: string;
+        dateInfo: ReturnType<typeof formatPublicationDate>;
+        excerpt240: string;
+        excerpt220: string;
+        excerpt150: string;
+        excerpt145: string;
+        excerpt130: string;
+      }
+    >();
+    for (const post of resolvedPosts) {
+      map.set(post.id, {
+        thumb: getSingleArticleThumbnailUrl(post),
+        dateInfo: formatPublicationDate(post.publishedAt || post.updatedAt),
+        excerpt240: getArticleCardExcerpt(post, 240, disallowedDescriptions),
+        excerpt220: getArticleCardExcerpt(post, 220, disallowedDescriptions),
+        excerpt150: getArticleCardExcerpt(post, 150, disallowedDescriptions),
+        excerpt145: getArticleCardExcerpt(post, 145, disallowedDescriptions),
+        excerpt130: getArticleCardExcerpt(post, 130, disallowedDescriptions)
+      });
+    }
+    return map;
+  }, [resolvedPosts, branding?.websiteDescription]);
+
   return (
     <div
       className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-3.5 pb-6 sm:pt-5 sm:pb-8 flex flex-col"
@@ -492,8 +520,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
               {/* Spotlight first story in category */}
               {(() => {
                 const topStory = filteredPosts[0];
-                const topThumb = getSingleArticleThumbnailUrl(topStory);
-                const topDate = formatPublicationDate(topStory.publishedAt || topStory.updatedAt);
+                const topMeta = postCardMetaById.get(topStory.id);
+                const topThumb = topMeta?.thumb || '';
+                const topDate = topMeta?.dateInfo || null;
                 const adAfterFirst = homepageAdPlan.placementsByPosition[1];
 
                 return (
@@ -532,14 +561,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
                           >
                             {topStory.title}
                           </h2>
-                          {(() => {
-                            const cardExcerpt = getArticleCardExcerpt(topStory, 220, [branding?.websiteDescription]);
-                            return cardExcerpt ? (
-                              <p className="text-sm leading-relaxed line-clamp-4" style={{ color: 'var(--app-muted-text)' }}>
-                                {cardExcerpt}
-                              </p>
-                            ) : null;
-                          })()}
+                          {topMeta?.excerpt220 ? (
+                            <p className="text-sm leading-relaxed line-clamp-4" style={{ color: 'var(--app-muted-text)' }}>
+                              {topMeta.excerpt220}
+                            </p>
+                          ) : null}
                         </div>
                         <div
                           className="pt-4 border-t flex flex-wrap items-center justify-between gap-2 text-xs"
@@ -587,8 +613,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
               {filteredPosts.length > 1 && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3" style={{ gap: 'var(--app-space-gap)' }}>
                   {filteredPosts.slice(1).map((post, idx) => {
-                    const thumb = getSingleArticleThumbnailUrl(post);
-                    const dateInfo = formatPublicationDate(post.publishedAt || post.updatedAt);
+                    const cardMeta = postCardMetaById.get(post.id);
+                    const thumb = cardMeta?.thumb || '';
+                    const dateInfo = cardMeta?.dateInfo || null;
                     const feedPosition = idx + 2;
                     const adAfterCard = homepageAdPlan.placementsByPosition[feedPosition];
 
@@ -628,14 +655,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
                               >
                                 {post.title}
                               </h3>
-                              {(() => {
-                                const cardExcerpt = getArticleCardExcerpt(post, 150, [branding?.websiteDescription]);
-                                return cardExcerpt ? (
-                                  <p className="text-xs sm:text-sm leading-relaxed line-clamp-3" style={{ color: 'var(--app-muted-text)' }}>
-                                    {cardExcerpt}
-                                  </p>
-                                ) : null;
-                              })()}
+                              {cardMeta?.excerpt150 ? (
+                                <p className="text-xs sm:text-sm leading-relaxed line-clamp-3" style={{ color: 'var(--app-muted-text)' }}>
+                                  {cardMeta.excerpt150}
+                                </p>
+                              ) : null}
                             </div>
                             <div
                               className="pt-3 border-t flex items-center justify-between gap-2 text-xs"
@@ -699,7 +723,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     style={{ borderColor: 'var(--app-border-color)' }}
                   >
                     <ArticleThumbnailImage
-                      src={getSingleArticleThumbnailUrl(leadPost)}
+                      src={postCardMetaById.get(leadPost.id)?.thumb || ''}
                       alt={leadPost.thumbnailAlt || leadPost.title}
                       priority={true}
                       className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
@@ -715,9 +739,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                           {leadPost.category}
                         </span>
                         {(() => {
-                          const leadDate = formatPublicationDate(
-                            leadPost.publishedAt || leadPost.updatedAt
-                          );
+                          const leadDate = postCardMetaById.get(leadPost.id)?.dateInfo;
                           return leadDate ? (
                             <>
                               <span className="opacity-45">·</span>
@@ -741,7 +763,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                       </h1>
 
                       {(() => {
-                        const cardExcerpt = getArticleCardExcerpt(leadPost, 240, [branding?.websiteDescription]);
+                        const cardExcerpt = postCardMetaById.get(leadPost.id)?.excerpt240;
                         return cardExcerpt ? (
                           <p className="text-sm sm:text-base leading-relaxed line-clamp-3" style={{ color: 'var(--app-muted-text)' }}>
                             {cardExcerpt}
@@ -821,10 +843,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
                     <div className="divide-y" style={{ borderColor: 'var(--app-border-color)' }}>
                       {headlineWirePosts.map((post, idx) => {
-                        const thumb = getSingleArticleThumbnailUrl(post);
-                        const dateInfo = formatPublicationDate(
-                          post.publishedAt || post.updatedAt
-                        );
+                        const wireMeta = postCardMetaById.get(post.id);
+                        const thumb = wireMeta?.thumb || '';
+                        const dateInfo = wireMeta?.dateInfo || null;
                         const feedPosition = idx + 2;
                         const isLastWireItem = idx === headlineWirePosts.length - 1;
                         const adAfterWire = !isLastWireItem
@@ -943,8 +964,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3" style={{ gap: 'var(--app-space-gap)' }}>
                 {recentGridPosts.map((post, idx) => {
-                  const thumb = getSingleArticleThumbnailUrl(post);
-                  const dateInfo = formatPublicationDate(post.publishedAt || post.updatedAt);
+                  const gridMeta = postCardMetaById.get(post.id);
+                  const thumb = gridMeta?.thumb || '';
+                  const dateInfo = gridMeta?.dateInfo || null;
                   const feedPosition = frontPageOffsets.tier2Start + idx + 1;
                   const adAfterCard = homepageAdPlan.placementsByPosition[feedPosition];
 
@@ -984,14 +1006,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
                             >
                               {post.title}
                             </h3>
-                            {(() => {
-                              const cardExcerpt = getArticleCardExcerpt(post, 145, [branding?.websiteDescription]);
-                              return cardExcerpt ? (
-                                <p className="text-xs sm:text-sm leading-relaxed line-clamp-3" style={{ color: 'var(--app-muted-text)' }}>
-                                  {cardExcerpt}
-                                </p>
-                              ) : null;
-                            })()}
+                            {gridMeta?.excerpt145 ? (
+                              <p className="text-xs sm:text-sm leading-relaxed line-clamp-3" style={{ color: 'var(--app-muted-text)' }}>
+                                {gridMeta.excerpt145}
+                              </p>
+                            ) : null}
                           </div>
                           <div
                             className="pt-3 border-t flex items-center justify-between gap-2 text-xs"
@@ -1070,8 +1089,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3" style={{ gap: 'var(--app-space-gap)' }}>
                   {articles.slice(0, 3).map((post, idx) => {
-                    const thumb = getSingleArticleThumbnailUrl(post);
-                    const dateInfo = formatPublicationDate(post.publishedAt || post.updatedAt);
+                    const secMeta = postCardMetaById.get(post.id);
+                    const thumb = secMeta?.thumb || '';
+                    const dateInfo = secMeta?.dateInfo || null;
                     const feedPosition = sectionStart + idx + 1;
                     const adAfterCard = homepageAdPlan.placementsByPosition[feedPosition];
 
@@ -1111,14 +1131,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
                               >
                                 {post.title}
                               </h3>
-                              {(() => {
-                                const cardExcerpt = getArticleCardExcerpt(post, 130, [branding?.websiteDescription]);
-                                return cardExcerpt ? (
-                                  <p className="text-xs sm:text-sm leading-relaxed line-clamp-2" style={{ color: 'var(--app-muted-text)' }}>
-                                    {cardExcerpt}
-                                  </p>
-                                ) : null;
-                              })()}
+                              {secMeta?.excerpt130 ? (
+                                <p className="text-xs sm:text-sm leading-relaxed line-clamp-2" style={{ color: 'var(--app-muted-text)' }}>
+                                  {secMeta.excerpt130}
+                                </p>
+                              ) : null}
                             </div>
                             <div
                               className="pt-3 border-t flex items-center justify-between gap-2 text-xs"

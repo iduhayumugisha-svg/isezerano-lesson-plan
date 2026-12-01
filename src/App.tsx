@@ -95,7 +95,7 @@ const getBlogSlugFromUrl = (): string | null => {
 };
 
 function AppContent() {
-  const { user, isAdmin, signOutUser } = useAuth();
+  const { user, isAdmin, signOutUser, ensureAuthSession } = useAuth();
   const { branding, logoUrl } = useWebsiteDesign();
 
   // Route state initialized from browser URL
@@ -223,10 +223,13 @@ function AppContent() {
     };
   }, []);
 
-  // Track SPA navigation in Google Analytics 4 and keep browser title/SEO metadata in sync with Admin branding
+  // Track SPA navigation in Google Analytics 4 and hydrate Auth SDK only when visiting Admin
   useEffect(() => {
     trackPageView(currentPage);
-  }, [currentPage]);
+    if (currentPage === 'admin') {
+      void ensureAuthSession();
+    }
+  }, [currentPage, ensureAuthSession]);
 
   useEffect(() => {
     setRegisteredWebsiteLogoUrl(logoUrl);
@@ -360,6 +363,9 @@ function AppContent() {
             <BlogView
               initialSlug={activeBlogSlug}
               onSelectPostSlug={handleSelectBlogPostSlug}
+              posts={publishedPosts}
+              categories={newsCategories}
+              isNewsLoading={isNewsLoading}
               selectedCategory={selectedNewsCategory}
               onSelectCategory={setSelectedNewsCategory}
               onReturnHome={() => handleNavigate('home')}

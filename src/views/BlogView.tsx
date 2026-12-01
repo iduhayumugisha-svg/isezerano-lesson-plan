@@ -15,7 +15,9 @@ import {
   subscribeToBlogPosts,
   incrementPostViews,
   subscribeToBlogCategories,
-  mergeCategoriesForDisplay
+  mergeCategoriesForDisplay,
+  fetchPublishedPostBySlugViaRest,
+  isSummaryOnlyPost
 } from '../services/blogService';
 import { subscribeToApprovedCommentCounts } from '../services/commentService';
 import {
@@ -51,6 +53,9 @@ import {
 interface BlogViewProps {
   initialSlug?: string | null;
   onSelectPostSlug?: (slug: string | null) => void;
+  posts?: BlogPost[];
+  categories?: BlogCategory[];
+  isNewsLoading?: boolean;
   selectedCategory?: string;
   onSelectCategory?: (category: string) => void;
   onReturnHome?: () => void;
@@ -62,6 +67,9 @@ interface BlogViewProps {
 export const BlogView: React.FC<BlogViewProps> = ({
   initialSlug = null,
   onSelectPostSlug,
+  posts: externalPosts,
+  categories: externalCategories,
+  isNewsLoading: externalLoading,
   selectedCategory: externalSelectedCategory,
   onSelectCategory,
   onReturnHome,
@@ -71,12 +79,14 @@ export const BlogView: React.FC<BlogViewProps> = ({
 }) => {
   const { branding, categoryNav, logoUrl } = useWebsiteDesign();
   const allNewsLabel = resolveAllNewsLabel(branding);
-  const [posts, setPosts] = useState<BlogPost[]>([]);
-  const [rawCategories, setRawCategories] = useState<BlogCategory[]>(DEFAULT_AI_BLOG_CATEGORIES);
-  const [categoriesInitialized, setCategoriesInitialized] = useState(false);
+  const [internalPosts, setInternalPosts] = useState<BlogPost[]>([]);
+  const [internalRawCategories, setInternalRawCategories] = useState<BlogCategory[]>(DEFAULT_AI_BLOG_CATEGORIES);
+  const [internalCategoriesInitialized, setInternalCategoriesInitialized] = useState(false);
   const [internalCommentCounts, setInternalCommentCounts] = useState<Record<string, number>>({});
-  const [isLoading, setIsLoading] = useState(true);
+  const [internalLoading, setInternalLoading] = useState(true);
   const [activeSlug, setActiveSlug] = useState<string | null>(initialSlug);
+  const [directFetchedPost, setDirectFetchedPost] = useState<BlogPost | null>(null);
+  const [isDirectPostLoading, setIsDirectPostLoading] = useState<boolean>(Boolean(initialSlug));
   const [searchQuery, setSearchQuery] = useState('');
   const [internalSelectedCategory, setInternalSelectedCategory] = useState<string>('All Categories');
   const [autoFocusCommentsForm, setAutoFocusCommentsForm] = useState(false);
@@ -87,7 +97,13 @@ export const BlogView: React.FC<BlogViewProps> = ({
   });
   const incrementedPostIdsRef = useRef<Set<string>>(new Set());
 
+  const usesExternalPosts = externalPosts !== undefined;
+  const usesExternalCategories = externalCategories !== undefined;
   const usesExternalCommentCounts = externalCommentCounts !== undefined;
+
+  const posts = usesExternalPosts ? externalPosts || [] : internalPosts;
+  const isLoading = externalLoading !== undefined ? externalLoading : internalLoading;
+
   const resolvedCommentCounts = usesExternalCommentCounts
     ? externalCommentCounts || {}
     : internalCommentCounts;
@@ -107,16 +123,24 @@ export const BlogView: React.FC<BlogViewProps> = ({
   }, [initialSlug]);
 
   useEffect(() => {
-    setIsLoading(true);
-    const unsubPosts = subscribeToBlogPosts((publishedPosts) => {
-      setPosts(publishedPosts);
-      setIsLoading(false);
-    }, false);
+    if (usesExternalPosts && usesExternalCategories && usesExternalCommentCounts) return;
 
-    const unsubCategories = subscribeToBlogCategories((fetchedCats, initialized) => {
-      setRawCategories(fetchedCats);
-      setCategoriesInitialized(initialized);
-    });
+    if (!usesExternalPosts) {
+      setInternalLoading(true);
+    }
+    const unsubPosts = usesExternalPosts
+      ? () => {}
+      : subscribeToBlogPosts((publishedPosts) => {
+          setInternalPosts(publishedPosts);
+          setInternalLoading(false);
+        }, false);
+
+    const unsubCategories = usesExternalCategories
+      ? () => {}
+      : subscribeToBlogCategories((fetchedCats, initialized) => {
+          setInternalRawCategories(fetchedCats);
+          setInternalCategoriesInitialized(initialized);
+        });
 
     const unsubComments = usesExternalCommentCounts
       ? () => {}
@@ -129,7 +153,7 @@ export const BlogView: React.FC<BlogViewProps> = ({
       unsubCategories();
       unsubComments();
     };
-  }, [usesExternalCommentCounts]);
+  }, [usesExternalPosts, usesExternalCategories, usesExternalCommentCounts]);
 
   useEffect(() => {
     let active = true;
@@ -164,12 +188,22 @@ export const BlogView: React.FC<BlogViewProps> = ({
     };
   }, []);
 
-  const categories = mergeCategoriesForDisplay(rawCategories, categoriesInitialized, posts);
-  const categoryTabs = [
-    'All Categories',
-    ...categories.map((c) => c.name),
-    ...(posts.some((p) => p.category === 'Uncategorized') ? ['Uncategorized'] : [])
-  ];
+  const categories = useMemo(
+    () =>
+      usesExternalCategories
+        ? externalCategories || []
+        : mergeCategoriesForDisplay(internalRawCategories, internalCategoriesInitialized, posts),
+    [usesExternalCategories, externalCategories, internalRawCategories, internalCategoriesInitialized, posts]
+  );
+
+  const categoryTabs = useMemo(
+    () => [
+      'All Categories',
+      ...categories.map((c) => c.name),
+      ...(posts.some((p) => p.category === 'Uncategorized') ? ['Uncategorized'] : [])
+    ],
+    [categories, posts]
+  );
   const selectedCategoryObj = categories.find((c) => c.name === selectedCategory);
 
   useEffect(() => {
@@ -187,15 +221,68 @@ export const BlogView: React.FC<BlogViewProps> = ({
     }
   };
 
-  const activePost = activeSlug
-    ? posts.find((p) => {
-        const target = normalizeLookupKey(activeSlug);
+  const targetSlugKey = normalizeLookupKey(activeSlug);
+
+  const listMatchedPost = useMemo(() => {
+    if (!activeSlug) return null;
+    return (
+      posts.find((p) => {
         return (
-          normalizeLookupKey(p.slug) === target ||
-          normalizeLookupKey(p.id) === target
+          normalizeLookupKey(p.slug) === targetSlugKey ||
+          normalizeLookupKey(p.id) === targetSlugKey
         );
       }) || null
-    : null;
+    );
+  }, [posts, activeSlug, targetSlugKey]);
+
+  const directMatchedPost = useMemo(() => {
+    if (!activeSlug || !directFetchedPost) return null;
+    const matches =
+      normalizeLookupKey(directFetchedPost.slug) === targetSlugKey ||
+      normalizeLookupKey(directFetchedPost.id) === targetSlugKey;
+    return matches ? directFetchedPost : null;
+  }, [activeSlug, directFetchedPost, targetSlugKey]);
+
+  const activePost = useMemo(() => {
+    if (!activeSlug) return null;
+    if (listMatchedPost && !isSummaryOnlyPost(listMatchedPost)) {
+      return listMatchedPost;
+    }
+    if (directMatchedPost && !isSummaryOnlyPost(directMatchedPost)) {
+      return directMatchedPost;
+    }
+    return listMatchedPost || directMatchedPost || null;
+  }, [activeSlug, listMatchedPost, directMatchedPost]);
+
+  // Fast single-article REST hydration when opening a URL directly or clicking a summary card
+  useEffect(() => {
+    if (!activeSlug) {
+      setIsDirectPostLoading(false);
+      return;
+    }
+    if (activePost && !isSummaryOnlyPost(activePost)) {
+      setIsDirectPostLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setIsDirectPostLoading(true);
+    fetchPublishedPostBySlugViaRest(activeSlug)
+      .then((fetched) => {
+        if (!cancelled && fetched) {
+          setDirectFetchedPost(fetched);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsDirectPostLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSlug, activePost]);
 
   const articleRenderPlan = useMemo(
     () =>
@@ -229,12 +316,14 @@ export const BlogView: React.FC<BlogViewProps> = ({
         incrementedPostIdsRef.current.add(activePost.id);
         incrementPostViews(activePost.id);
       }
+    } else if (isDirectPostLoading) {
+      // Preserve prerendered SEO tags while fast direct article REST fetch completes
     } else if (!activeSlug) {
       resetDefaultSeo(branding);
     } else if (!isLoading) {
       updateMissingArticleSeo(activeSlug, branding);
     }
-  }, [activePost?.id, activeSlug, isLoading, branding, logoUrl]);
+  }, [activePost?.id, activeSlug, isLoading, isDirectPostLoading, branding, logoUrl]);
 
   // Scroll cleanly to comments when navigated via a card Comment button or #article-comments hash
   useEffect(() => {
@@ -274,20 +363,41 @@ export const BlogView: React.FC<BlogViewProps> = ({
     scrollMainContentToTop('auto');
   };
 
-  const filteredPosts = posts.filter((post) => {
-    const matchesCat =
-      selectedCategory === 'All Categories' || post.category === selectedCategory;
-    const matchesQuery =
-      !searchQuery.trim() ||
-      post.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (post.excerpt || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (post.author?.name || '').toLowerCase().includes(searchQuery.toLowerCase());
-    return matchesCat && matchesQuery;
-  });
+  const filteredPosts = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return posts.filter((post) => {
+      const matchesCat =
+        selectedCategory === 'All Categories' || post.category === selectedCategory;
+      const matchesQuery =
+        !q ||
+        post.title.toLowerCase().includes(q) ||
+        (post.excerpt || '').toLowerCase().includes(q) ||
+        (post.author?.name || '').toLowerCase().includes(q);
+      return matchesCat && matchesQuery;
+    });
+  }, [posts, selectedCategory, searchQuery]);
+
+  const relatedPosts = useMemo(() => {
+    if (!activePost) return [];
+    return posts
+      .filter((p) => p.id !== activePost.id)
+      .sort((a, b) => {
+        const aSameCat = a.category === activePost.category ? 1 : 0;
+        const bSameCat = b.category === activePost.category ? 1 : 0;
+        if (aSameCat !== bSameCat) return bSameCat - aSameCat;
+        return new Date(b.publishedAt || b.updatedAt || 0).getTime() -
+          new Date(a.publishedAt || a.updatedAt || 0).getTime();
+      })
+      .slice(0, 3);
+  }, [posts, activePost?.id, activePost?.category]);
 
   // ================= FULL ARTICLE READING VIEW =================
   if (activeSlug) {
-    if (isLoading) {
+    const stillResolvingArticle =
+      (isLoading && !activePost) ||
+      (isDirectPostLoading && (!activePost || isSummaryOnlyPost(activePost)));
+
+    if (stillResolvingArticle) {
       return (
         <div className="max-w-3xl mx-auto px-4 sm:px-6 py-16 text-center space-y-3">
           <Loader2 className="w-6 h-6 animate-spin mx-auto" style={{ color: 'var(--app-primary)' }} />
@@ -324,18 +434,6 @@ export const BlogView: React.FC<BlogViewProps> = ({
       featuredThumb && (!firstBodyImg || featuredThumb !== firstBodyImg)
     );
     const dateInfo = formatPublicationDate(activePost.publishedAt || activePost.updatedAt);
-
-    // Related articles: prioritize same category, then most recent (max 3)
-    const relatedPosts = posts
-      .filter((p) => p.id !== activePost.id)
-      .sort((a, b) => {
-        const aSameCat = a.category === activePost.category ? 1 : 0;
-        const bSameCat = b.category === activePost.category ? 1 : 0;
-        if (aSameCat !== bSameCat) return bSameCat - aSameCat;
-        return new Date(b.publishedAt || b.updatedAt || 0).getTime() -
-          new Date(a.publishedAt || a.updatedAt || 0).getTime();
-      })
-      .slice(0, 3);
 
     return (
       <article className="max-w-3xl mx-auto px-4 sm:px-6 pt-5 pb-10 sm:pt-7 sm:pb-12 space-y-7">

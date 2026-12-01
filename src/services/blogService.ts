@@ -1,20 +1,9 @@
 import {
-  collection,
-  doc,
-  getDoc,
-  getDocs,
-  setDoc,
-  deleteDoc,
-  updateDoc,
-  increment,
-  onSnapshot,
-  writeBatch
-} from 'firebase/firestore';
-import {
-  initFirestoreIfConfigured,
-  getFirebaseApp,
+  initFirestoreAsync,
+  getFirebaseAppAsync,
   getFirebaseConfig,
-  getFirebaseAuth
+  getFirebaseAuth,
+  getFirebaseAuthAsync
 } from '../config/firebase';
 import { isAuthorizedAdminEmail } from '../context/AuthContext';
 import {
@@ -140,8 +129,13 @@ const sortPostsChronologically = (posts: BlogPost[]): BlogPost[] => {
 /**
  * Verifies that the currently signed-in Firebase user is the authorized admin.
  */
-const verifyCurrentAdminAuth = (): { ok: boolean; email?: string; uid?: string; error?: string } => {
-  const auth = getFirebaseAuth();
+const verifyCurrentAdminAuthAsync = async (): Promise<{
+  ok: boolean;
+  email?: string;
+  uid?: string;
+  error?: string;
+}> => {
+  const auth = getFirebaseAuth() || (await getFirebaseAuthAsync());
   const currentUser = auth?.currentUser;
   if (!currentUser) {
     return {
@@ -162,55 +156,435 @@ const verifyCurrentAdminAuth = (): { ok: boolean; email?: string; uid?: string; 
   };
 };
 
+// ==================== LIGHTWEIGHT FIRESTORE REST HELPERS ====================
+const getFirestoreRestDocsUrl = (): string | null => {
+  const cfg = getFirebaseConfig();
+  if (!cfg.projectId) return null;
+  const dbId = encodeURIComponent(cfg.firestoreDatabaseId || '(default)');
+  return `https://firestore.googleapis.com/v1/projects/${cfg.projectId}/databases/${dbId}/documents`;
+};
+
+const decodeFirestoreRestValue = (val: any): any => {
+  if (!val || typeof val !== 'object') return undefined;
+  if ('stringValue' in val) return val.stringValue;
+  if ('integerValue' in val) return Number(val.integerValue);
+  if ('doubleValue' in val) return Number(val.doubleValue);
+  if ('booleanValue' in val) return Boolean(val.booleanValue);
+  if ('nullValue' in val) return null;
+  if ('timestampValue' in val) return val.timestampValue;
+  if ('arrayValue' in val) {
+    return Array.isArray(val.arrayValue?.values)
+      ? val.arrayValue.values.map(decodeFirestoreRestValue)
+      : [];
+  }
+  if ('mapValue' in val) {
+    const out: Record<string, any> = {};
+    const fields = val.mapValue?.fields || {};
+    for (const [k, v] of Object.entries(fields)) {
+      out[k] = decodeFirestoreRestValue(v);
+    }
+    return out;
+  }
+  return undefined;
+};
+
+const decodeFirestoreRestDocument = (docObj: any): Record<string, any> | null => {
+  if (!docObj || typeof docObj !== 'object' || !docObj.fields) return null;
+  const id = typeof docObj.name === 'string' ? docObj.name.split('/').pop() || '' : '';
+  const data: Record<string, any> = {};
+  for (const [k, v] of Object.entries(docObj.fields)) {
+    const decoded = decodeFirestoreRestValue(v);
+    if (decoded !== undefined) {
+      data[k] = decoded;
+    }
+  }
+  if (id && !data.id) {
+    data.id = id;
+  }
+  return data;
+};
+
+const normalizeRestBlogPost = (raw: Record<string, any>): BlogPost => {
+  const status = raw.status === 'published' ? 'published' : 'draft';
+  return {
+    ...(raw as BlogPost),
+    id: String(raw.id || ''),
+    title: String(raw.title || ''),
+    slug: String(raw.slug || raw.id || ''),
+    excerpt: String(raw.excerpt || ''),
+    content: typeof raw.content === 'string' ? raw.content : '',
+    thumbnailUrl: typeof raw.thumbnailUrl === 'string' ? raw.thumbnailUrl : '',
+    thumbnailAlt: typeof raw.thumbnailAlt === 'string' ? raw.thumbnailAlt : '',
+    category: typeof raw.category === 'string' && raw.category.trim() ? raw.category : 'General News',
+    author:
+      raw.author && typeof raw.author === 'object'
+        ? raw.author
+        : { name: 'ISEZERANO Editorial', role: 'Administrator' },
+    publishedAt: typeof raw.publishedAt === 'string' ? raw.publishedAt : '',
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : '',
+    status,
+    readTimeMinutes: typeof raw.readTimeMinutes === 'number' ? raw.readTimeMinutes : 1,
+    views: typeof raw.views === 'number' ? raw.views : 0
+  };
+};
+
+const POST_SUMMARY_FIELD_PATHS = [
+  'id',
+  'title',
+  'slug',
+  'excerpt',
+  'thumbnailUrl',
+  'thumbnailAlt',
+  'thumbnailIsCustomOverride',
+  'thumbnailStorageMode',
+  'category',
+  'author',
+  'publishedAt',
+  'updatedAt',
+  'status',
+  'readTimeMinutes',
+  'views',
+  'tags'
+] as const;
+
+const fullPostCacheById = new Map<string, BlogPost>();
+let latestPublicPostsSnapshot: BlogPost[] | null = null;
+let pendingSummaryRestFetch: Promise<BlogPost[] | null> | null = null;
+const pendingSinglePostRestFetches = new Map<string, Promise<BlogPost | null>>();
+
+export const isSummaryOnlyPost = (post: BlogPost | null | undefined): boolean =>
+  Boolean(post && !(post.content || '').trim());
+
+/**
+ * Fetches lightweight published article metadata (omitting heavy body HTML & inline images)
+ * via Firestore REST :runQuery so the homepage & navigation paint quickly on mobile connections.
+ */
+export const fetchPublishedPostsSummaryViaRest = async (): Promise<BlogPost[] | null> => {
+  if (typeof fetch !== 'function') return null;
+  if (pendingSummaryRestFetch) return pendingSummaryRestFetch;
+
+  const docsUrl = getFirestoreRestDocsUrl();
+  if (!docsUrl) return null;
+
+  pendingSummaryRestFetch = (async () => {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timeoutId = controller ? setTimeout(() => controller.abort(), 5000) : null;
+
+    try {
+      const response = await fetch(`${docsUrl}:runQuery`, {
+        method: 'POST',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller?.signal,
+        body: JSON.stringify({
+          structuredQuery: {
+            from: [{ collectionId: 'posts' }],
+            where: {
+              fieldFilter: {
+                field: { fieldPath: 'status' },
+                op: 'EQUAL',
+                value: { stringValue: 'published' }
+              }
+            },
+            select: {
+              fields: POST_SUMMARY_FIELD_PATHS.map((fieldPath) => ({ fieldPath }))
+            }
+          }
+        })
+      });
+
+      if (!response.ok) {
+        return null;
+      }
+
+      const rows = (await response.json()) as Array<{ document?: any }>;
+      if (!Array.isArray(rows)) return null;
+
+      const parsed: BlogPost[] = [];
+      for (const row of rows) {
+        if (!row?.document) continue;
+        const decoded = decodeFirestoreRestDocument(row.document);
+        if (!decoded) continue;
+        const normalized = normalizeRestBlogPost(decoded);
+        if (normalized.status !== 'published') continue;
+        const cachedFull = fullPostCacheById.get(normalized.id);
+        parsed.push(
+          cachedFull && cachedFull.updatedAt === normalized.updatedAt ? cachedFull : normalized
+        );
+      }
+
+      return sortPostsChronologically(parsed);
+    } catch {
+      return null;
+    } finally {
+      if (timeoutId) clearTimeout(timeoutId);
+      pendingSummaryRestFetch = null;
+    }
+  })();
+
+  return pendingSummaryRestFetch;
+};
+
+/**
+ * Fast single-article REST fetch by slug or document ID.
+ * Downloads ONLY the requested article instead of waiting on the entire collection.
+ */
+export const fetchPublishedPostBySlugViaRest = async (
+  slugOrId: string
+): Promise<BlogPost | null> => {
+  const target = (slugOrId || '').trim().replace(/\/+$/, '').replace(/\.html$/i, '');
+  if (!target || typeof fetch !== 'function') return null;
+
+  const lookupKey = target.toLowerCase();
+  const cachedExact = Array.from(fullPostCacheById.values()).find(
+    (p) =>
+      p.status === 'published' &&
+      (p.slug.toLowerCase() === lookupKey || p.id.toLowerCase() === lookupKey) &&
+      Boolean((p.content || '').trim())
+  );
+  if (cachedExact) return cachedExact;
+
+  const existing = pendingSinglePostRestFetches.get(lookupKey);
+  if (existing) return existing;
+
+  const docsUrl = getFirestoreRestDocsUrl();
+  if (!docsUrl) return null;
+
+  const task = (async () => {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timeoutId = controller ? setTimeout(() => controller.abort(), 5000) : null;
+
+    try {
+      // 1. Try single-field slug query (works without composite index)
+      const slugCandidates = target !== lookupKey ? [target, lookupKey] : [target];
+      for (const candidate of slugCandidates) {
+        const queryRes = await fetch(`${docsUrl}:runQuery`, {
+          method: 'POST',
+          cache: 'no-store',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller?.signal,
+          body: JSON.stringify({
+            structuredQuery: {
+              from: [{ collectionId: 'posts' }],
+              where: {
+                fieldFilter: {
+                  field: { fieldPath: 'slug' },
+                  op: 'EQUAL',
+                  value: { stringValue: candidate }
+                }
+              },
+              limit: 2
+            }
+          })
+        });
+
+        if (queryRes.ok) {
+          const rows = (await queryRes.json()) as Array<{ document?: any }>;
+          if (Array.isArray(rows)) {
+            for (const row of rows) {
+              if (!row?.document) continue;
+              const decoded = decodeFirestoreRestDocument(row.document);
+              if (!decoded) continue;
+              const post = normalizeRestBlogPost(decoded);
+              if (post.status === 'published') {
+                fullPostCacheById.set(post.id, post);
+                return post;
+              }
+            }
+          }
+        }
+      }
+
+      // 2. Fallback: direct document GET when link passes document ID
+      const docRes = await fetch(`${docsUrl}/posts/${encodeURIComponent(target)}`, {
+        cache: 'no-store',
+        signal: controller?.signal
+      });
+      if (docRes.ok) {
+        const docJson = await docRes.json();
+        const decoded = decodeFirestoreRestDocument(docJson);
+        if (decoded) {
+          const post = normalizeRestBlogPost(decoded);
+          if (post.status === 'published') {
+            fullPostCacheById.set(post.id, post);
+            return post;
+          }
+        }
+      }
+
+      return null;
+    } catch {
+      return null;
+    } finally {
+      if (timeoutId) clearTimeout(timeoutId);
+      pendingSinglePostRestFetches.delete(lookupKey);
+    }
+  })();
+
+  pendingSinglePostRestFetches.set(lookupKey, task);
+  return task;
+};
+
+// Shared public blog posts multiplexer so App, HomeView, and BlogView share one pipeline
+const publicPostListeners = new Set<(posts: BlogPost[]) => void>();
+let publicPostsTearDown: (() => void) | null = null;
+
+function notifyPublicPostListeners(posts: BlogPost[]): void {
+  latestPublicPostsSnapshot = posts;
+  publicPostListeners.forEach((fn) => fn(posts));
+}
+
+function startSharedPublicBlogSubscription(): void {
+  if (publicPostsTearDown) return;
+
+  let stopped = false;
+  let unsubFirestore = () => {};
+  let snapshotArrived = false;
+  let attachTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const attachLiveFirestore = () => {
+    if (stopped) return;
+    Promise.all([initFirestoreAsync(), import('firebase/firestore')])
+      .then(([db, { collection, onSnapshot, query, where }]) => {
+        if (stopped || !db) {
+          if (!latestPublicPostsSnapshot) {
+            notifyPublicPostListeners([]);
+          }
+          return;
+        }
+
+        const publishedQuery = query(
+          collection(db, 'posts'),
+          where('status', '==', 'published')
+        );
+
+        unsubFirestore = onSnapshot(
+          publishedQuery,
+          (snapshot) => {
+            snapshotArrived = true;
+            const remotePosts: BlogPost[] = [];
+            snapshot.forEach((docSnap) => {
+              const data = docSnap.data() as BlogPost;
+              const post: BlogPost = {
+                ...data,
+                id: docSnap.id,
+                views: typeof data.views === 'number' ? data.views : 0
+              };
+              fullPostCacheById.set(post.id, post);
+              remotePosts.push(post);
+            });
+
+            notifyPublicPostListeners(sortPostsChronologically(remotePosts));
+          },
+          (error) => {
+            console.warn('Firestore blog subscription error:', error);
+            if (!latestPublicPostsSnapshot) {
+              notifyPublicPostListeners([]);
+            }
+          }
+        );
+      })
+      .catch((err) => {
+        console.error('Failed to attach Firestore blog subscription:', err);
+        if (!latestPublicPostsSnapshot) {
+          notifyPublicPostListeners([]);
+        }
+      });
+  };
+
+  void fetchPublishedPostsSummaryViaRest().then((restPosts) => {
+    if (stopped) return;
+    if (restPosts !== null && !snapshotArrived) {
+      notifyPublicPostListeners(restPosts);
+      // After immediate summary REST paint, hydrate live Firestore sync in background
+      attachTimer = setTimeout(attachLiveFirestore, 250);
+    } else if (!snapshotArrived) {
+      attachLiveFirestore();
+    }
+  });
+
+  publicPostsTearDown = () => {
+    stopped = true;
+    if (attachTimer) {
+      clearTimeout(attachTimer);
+      attachTimer = null;
+    }
+    unsubFirestore();
+    publicPostsTearDown = null;
+  };
+}
+
 /**
  * Real-time subscription to blog posts stored in Cloud Firestore `/posts`.
- * Authoritative across page refreshes, browsers, and devices (never reads stale localStorage).
+ * Public mode streams lightweight REST summaries immediately before attaching filtered live sync.
  */
 export const subscribeToBlogPosts = (
   callback: (posts: BlogPost[]) => void,
   includeDrafts: boolean = false
 ): (() => void) => {
   purgeLocalBlogPosts();
-  const db = initFirestoreIfConfigured();
 
-  if (!db) {
-    callback([]);
-    return () => {};
-  }
+  if (!includeDrafts) {
+    publicPostListeners.add(callback);
+    if (latestPublicPostsSnapshot !== null) {
+      callback(latestPublicPostsSnapshot);
+    }
+    startSharedPublicBlogSubscription();
 
-  try {
-    const postsCol = collection(db, 'posts');
-    const unsubscribe = onSnapshot(
-      postsCol,
-      (snapshot) => {
-        const remotePosts: BlogPost[] = [];
-        snapshot.forEach((docSnap) => {
-          const data = docSnap.data() as BlogPost;
-          remotePosts.push({
-            ...data,
-            id: docSnap.id,
-            views: typeof data.views === 'number' ? data.views : 0
-          });
-        });
-
-        const sorted = sortPostsChronologically(remotePosts);
-        const filtered = includeDrafts
-          ? sorted
-          : sorted.filter((p) => p.status === 'published');
-        callback(filtered);
-      },
-      (error) => {
-        console.warn('Firestore blog subscription error:', error);
-        callback([]);
+    return () => {
+      publicPostListeners.delete(callback);
+      if (publicPostListeners.size === 0 && publicPostsTearDown) {
+        publicPostsTearDown();
       }
-    );
-
-    return unsubscribe;
-  } catch (err) {
-    console.error('Failed to attach Firestore blog subscription:', err);
-    callback([]);
-    return () => {};
+    };
   }
+
+  let cancelled = false;
+  let unsubscribe = () => {};
+
+  Promise.all([initFirestoreAsync(), import('firebase/firestore')])
+    .then(([db, { collection, onSnapshot }]) => {
+      if (cancelled) return;
+      if (!db) {
+        callback([]);
+        return;
+      }
+
+      const postsCol = collection(db, 'posts');
+      unsubscribe = onSnapshot(
+        postsCol,
+        (snapshot) => {
+          const remotePosts: BlogPost[] = [];
+          snapshot.forEach((docSnap) => {
+            const data = docSnap.data() as BlogPost;
+            const post: BlogPost = {
+              ...data,
+              id: docSnap.id,
+              views: typeof data.views === 'number' ? data.views : 0
+            };
+            if (post.status === 'published') {
+              fullPostCacheById.set(post.id, post);
+            }
+            remotePosts.push(post);
+          });
+
+          callback(sortPostsChronologically(remotePosts));
+        },
+        (error) => {
+          console.warn('Firestore blog subscription error:', error);
+          callback([]);
+        }
+      );
+    })
+    .catch((err) => {
+      console.error('Failed to attach Firestore blog subscription:', err);
+      callback([]);
+    });
+
+  return () => {
+    cancelled = true;
+    unsubscribe();
+  };
 };
 
 /**
@@ -221,6 +595,14 @@ export const subscribeToBlogPost = (
   callback: (post: BlogPost | null) => void,
   includeDraft: boolean = false
 ): (() => void) => {
+  if (!includeDraft) {
+    void fetchPublishedPostBySlugViaRest(slugOrId).then((fastPost) => {
+      if (fastPost) {
+        callback(fastPost);
+      }
+    });
+  }
+
   return subscribeToBlogPosts((allPosts) => {
     const found = allPosts.find((p) => p.slug === slugOrId || p.id === slugOrId);
     if (!found) {
@@ -240,12 +622,19 @@ export const subscribeToBlogPost = (
  */
 export const getBlogPosts = async (includeDrafts: boolean = false): Promise<BlogPost[]> => {
   purgeLocalBlogPosts();
-  const db = initFirestoreIfConfigured();
+  const [db, firestoreMod] = await Promise.all([
+    initFirestoreAsync(),
+    import('firebase/firestore')
+  ]);
   if (!db) return [];
 
+  const { collection, getDocs, query, where } = firestoreMod;
+
   try {
-    const postsCol = collection(db, 'posts');
-    const snap = await getDocs(postsCol);
+    const postsSource = includeDrafts
+      ? collection(db, 'posts')
+      : query(collection(db, 'posts'), where('status', '==', 'published'));
+    const snap = await getDocs(postsSource);
     const remotePosts: BlogPost[] = [];
     snap.forEach((docSnap) => {
       const data = docSnap.data() as BlogPost;
@@ -256,8 +645,7 @@ export const getBlogPosts = async (includeDrafts: boolean = false): Promise<Blog
       });
     });
 
-    const sorted = sortPostsChronologically(remotePosts);
-    return includeDrafts ? sorted : sorted.filter((p) => p.status === 'published');
+    return sortPostsChronologically(remotePosts);
   } catch (err) {
     console.warn('Could not read posts from Firestore:', err);
     return [];
@@ -271,7 +659,12 @@ export const getBlogPostBySlug = async (
   slugOrId: string,
   includeDraft: boolean = false
 ): Promise<BlogPost | null> => {
-  const allPosts = await getBlogPosts(true);
+  if (!includeDraft) {
+    const fastRest = await fetchPublishedPostBySlugViaRest(slugOrId);
+    if (fastRest) return fastRest;
+  }
+
+  const allPosts = await getBlogPosts(includeDraft);
   const found = allPosts.find((p) => p.slug === slugOrId || p.id === slugOrId);
   if (!found) return null;
   if (!includeDraft && found.status !== 'published') return null;
@@ -402,18 +795,23 @@ export const saveBlogPost = async (
   post: BlogPost,
   _adminUid?: string
 ): Promise<{ success: boolean; post?: BlogPost; error?: string }> => {
-  const adminCheck = verifyCurrentAdminAuth();
+  const adminCheck = await verifyCurrentAdminAuthAsync();
   if (!adminCheck.ok) {
     return { success: false, error: adminCheck.error };
   }
 
-  const db = initFirestoreIfConfigured();
+  const [db, firestoreMod] = await Promise.all([
+    initFirestoreAsync(),
+    import('firebase/firestore')
+  ]);
   if (!db) {
     return {
       success: false,
       error: 'Cloud Firestore is not connected. Check Firebase configuration.'
     };
   }
+
+  const { collection, doc, getDocs, setDoc } = firestoreMod;
 
   let existingPosts: Array<{ id: string; slug: string }> = [];
   try {
@@ -435,6 +833,11 @@ export const saveBlogPost = async (
     const docRef = doc(db, 'posts', prepared.post.id);
     const firestorePayload = stripUndefinedForFirestore(prepared.post);
     await setDoc(docRef, firestorePayload, { merge: true });
+    if (firestorePayload.status === 'published') {
+      fullPostCacheById.set(firestorePayload.id, firestorePayload);
+    } else {
+      fullPostCacheById.delete(firestorePayload.id);
+    }
     purgeLocalBlogPosts();
     return { success: true, post: firestorePayload };
   } catch (err: unknown) {
@@ -477,18 +880,24 @@ export const deleteBlogPost = async (
   postId: string,
   _adminUid?: string
 ): Promise<{ success: boolean; error?: string }> => {
-  const adminCheck = verifyCurrentAdminAuth();
+  const adminCheck = await verifyCurrentAdminAuthAsync();
   if (!adminCheck.ok) {
     return { success: false, error: adminCheck.error };
   }
 
-  const db = initFirestoreIfConfigured();
+  const [db, firestoreMod] = await Promise.all([
+    initFirestoreAsync(),
+    import('firebase/firestore')
+  ]);
   if (!db) {
     return { success: false, error: 'Cloud Firestore is not connected.' };
   }
 
+  const { doc, deleteDoc } = firestoreMod;
+
   try {
     await deleteDoc(doc(db, 'posts', postId));
+    fullPostCacheById.delete(postId);
     purgeLocalBlogPosts();
     return { success: true };
   } catch (err: unknown) {
@@ -506,8 +915,14 @@ export const deleteBlogPost = async (
  * Matches firestore.rules rule requiring affectedKeys().hasOnly(['views']) and +1 delta.
  */
 export const incrementPostViews = async (postId: string): Promise<number | null> => {
-  const db = initFirestoreIfConfigured();
-  if (!db || !postId) return null;
+  if (!postId) return null;
+  const [db, firestoreMod] = await Promise.all([
+    initFirestoreAsync(),
+    import('firebase/firestore')
+  ]);
+  if (!db) return null;
+
+  const { doc, getDoc, updateDoc, increment } = firestoreMod;
 
   try {
     const docRef = doc(db, 'posts', postId);
@@ -742,7 +1157,7 @@ export const uploadAndOptimizeBlogImage = async (
   purpose: 'thumbnail' | 'inline' = 'thumbnail',
   onProgress?: (percent: number, stageText?: string) => void
 ): Promise<BlogImageUploadResult> => {
-  const adminCheck = verifyCurrentAdminAuth();
+  const adminCheck = await verifyCurrentAdminAuthAsync();
   if (!adminCheck.ok) {
     return { success: false, error: adminCheck.error };
   }
@@ -765,7 +1180,7 @@ export const uploadAndOptimizeBlogImage = async (
 
   onProgress?.(15, 'Inspecting image...');
 
-  const app = getFirebaseApp();
+  const app = await getFirebaseAppAsync();
   const config = getFirebaseConfig();
   const bucketName = config.storageBucket || 'isezerano-news.firebasestorage.app';
 
@@ -964,16 +1379,94 @@ export const mergeCategoriesForDisplay = (
   });
 };
 
+export const fetchBlogCategoriesViaRest = async (): Promise<{
+  rawCategories: BlogCategory[];
+  isInitialized: boolean;
+} | null> => {
+  if (typeof fetch !== 'function') return null;
+  const docsUrl = getFirestoreRestDocsUrl();
+  if (!docsUrl) return null;
+
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeoutId = controller ? setTimeout(() => controller.abort(), 5000) : null;
+
+  try {
+    const [catsRes, metaRes] = await Promise.all([
+      fetch(`${docsUrl}/${CATEGORIES_COLLECTION}?pageSize=100`, {
+        cache: 'no-store',
+        signal: controller?.signal
+      }),
+      fetch(`${docsUrl}/${CATEGORY_META_DOC[0]}/${CATEGORY_META_DOC[1]}`, {
+        cache: 'no-store',
+        signal: controller?.signal
+      })
+    ]);
+
+    if (!catsRes.ok && !metaRes.ok) return null;
+
+    const rawCategories: BlogCategory[] = [];
+    if (catsRes.ok) {
+      const catsJson = (await catsRes.json()) as { documents?: any[] };
+      if (Array.isArray(catsJson?.documents)) {
+        for (const docObj of catsJson.documents) {
+          const data = decodeFirestoreRestDocument(docObj);
+          if (data && typeof data.name === 'string' && data.name.trim()) {
+            rawCategories.push({
+              id: String(data.id || ''),
+              name: data.name.trim(),
+              slug: data.slug || generateCategorySlug(data.name),
+              description: data.description || '',
+              isDefault: Boolean(data.isDefault),
+              createdAt: data.createdAt,
+              updatedAt: data.updatedAt
+            });
+          }
+        }
+      }
+    }
+
+    let isInitialized = false;
+    if (metaRes.ok) {
+      const metaJson = await metaRes.json();
+      const metaDecoded = decodeFirestoreRestDocument(metaJson);
+      isInitialized = Boolean(metaDecoded?.initialized);
+    }
+
+    return { rawCategories, isInitialized };
+  } catch {
+    return null;
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+  }
+};
+
 export const getBlogCategories = async (
   postsForDiscovery?: Pick<BlogPost, 'category'>[]
 ): Promise<{ categories: BlogCategory[]; isInitialized: boolean }> => {
-  const db = initFirestoreIfConfigured();
+  const restResult = await fetchBlogCategoriesViaRest();
+  if (restResult) {
+    return {
+      categories: mergeCategoriesForDisplay(
+        restResult.rawCategories,
+        restResult.isInitialized,
+        postsForDiscovery || []
+      ),
+      isInitialized: restResult.isInitialized
+    };
+  }
+
+  const [db, firestoreMod] = await Promise.all([
+    initFirestoreAsync(),
+    import('firebase/firestore')
+  ]);
   if (!db) {
     return {
       categories: mergeCategoriesForDisplay([], false, postsForDiscovery || []),
       isInitialized: false
     };
   }
+
+  const { collection, doc, getDoc, getDocs } = firestoreMod;
 
   try {
     const [catSnap, metaSnap] = await Promise.all([
@@ -1011,91 +1504,158 @@ export const getBlogCategories = async (
   }
 };
 
-export const subscribeToBlogCategories = (
-  callback: (categories: BlogCategory[], isInitialized: boolean) => void
-): (() => void) => {
-  const db = initFirestoreIfConfigured();
-  if (!db) {
-    callback(mergeCategoriesForDisplay([], false, []), false);
-    return () => {};
-  }
+// Shared categories subscription multiplexer so App, HomeView, and BlogView share one pipeline
+const categoryListeners = new Set<(categories: BlogCategory[], isInitialized: boolean) => void>();
+let latestCategoriesSnapshot: { categories: BlogCategory[]; isInitialized: boolean } | null = null;
+let categoriesTearDown: (() => void) | null = null;
 
+function startSharedCategoriesSubscription(): void {
+  if (categoriesTearDown) return;
+
+  let stopped = false;
   let latestCats: BlogCategory[] = [];
   let isInitialized = false;
   let loadedCats = false;
   let loadedMeta = false;
+  let snapshotArrived = false;
+  let attachTimer: ReturnType<typeof setTimeout> | null = null;
+  let unsubCats = () => {};
+  let unsubMeta = () => {};
 
   const emit = () => {
-    if (!loadedCats && !loadedMeta) return;
-    callback(mergeCategoriesForDisplay(latestCats, isInitialized, []), isInitialized);
+    if (stopped || (!loadedCats && !loadedMeta)) return;
+    const merged = mergeCategoriesForDisplay(latestCats, isInitialized, []);
+    latestCategoriesSnapshot = { categories: merged, isInitialized };
+    categoryListeners.forEach((fn) => fn(merged, isInitialized));
   };
 
-  try {
-    const unsubCats = onSnapshot(
-      collection(db, CATEGORIES_COLLECTION),
-      (snapshot) => {
-        const list: BlogCategory[] = [];
-        snapshot.forEach((docSnap) => {
-          const data = docSnap.data() as Partial<BlogCategory>;
-          if (data.name && data.name.trim()) {
-            list.push({
-              id: docSnap.id,
-              name: data.name.trim(),
-              slug: data.slug || generateCategorySlug(data.name),
-              description: data.description || '',
-              isDefault: Boolean(data.isDefault),
-              createdAt: data.createdAt,
-              updatedAt: data.updatedAt
-            });
+  const attachLiveFirestore = () => {
+    if (stopped) return;
+    Promise.all([initFirestoreAsync(), import('firebase/firestore')])
+      .then(([db, { collection, doc, onSnapshot }]) => {
+        if (stopped || !db) {
+          if (!latestCategoriesSnapshot) {
+            const fallback = mergeCategoriesForDisplay([], false, []);
+            latestCategoriesSnapshot = { categories: fallback, isInitialized: false };
+            categoryListeners.forEach((fn) => fn(fallback, false));
           }
-        });
-        latestCats = list;
-        loadedCats = true;
-        emit();
-      },
-      (error) => {
-        console.warn('Firestore categories subscription error:', error);
-        loadedCats = true;
-        emit();
-      }
-    );
+          return;
+        }
 
-    const unsubMeta = onSnapshot(
-      doc(db, CATEGORY_META_DOC[0], CATEGORY_META_DOC[1]),
-      (docSnap) => {
-        isInitialized = Boolean(docSnap.exists() && docSnap.data()?.initialized);
-        loadedMeta = true;
-        emit();
-      },
-      () => {
-        loadedMeta = true;
-        emit();
-      }
-    );
+        unsubCats = onSnapshot(
+          collection(db, CATEGORIES_COLLECTION),
+          (snapshot) => {
+            snapshotArrived = true;
+            const list: BlogCategory[] = [];
+            snapshot.forEach((docSnap) => {
+              const data = docSnap.data() as Partial<BlogCategory>;
+              if (data.name && data.name.trim()) {
+                list.push({
+                  id: docSnap.id,
+                  name: data.name.trim(),
+                  slug: data.slug || generateCategorySlug(data.name),
+                  description: data.description || '',
+                  isDefault: Boolean(data.isDefault),
+                  createdAt: data.createdAt,
+                  updatedAt: data.updatedAt
+                });
+              }
+            });
+            latestCats = list;
+            loadedCats = true;
+            emit();
+          },
+          (error) => {
+            console.warn('Firestore categories subscription error:', error);
+            loadedCats = true;
+            emit();
+          }
+        );
 
-    return () => {
-      unsubCats();
-      unsubMeta();
-    };
-  } catch (err) {
-    console.warn('Failed to subscribe to blog categories:', err);
-    callback(mergeCategoriesForDisplay([], false, []), false);
-    return () => {};
+        unsubMeta = onSnapshot(
+          doc(db, CATEGORY_META_DOC[0], CATEGORY_META_DOC[1]),
+          (docSnap) => {
+            snapshotArrived = true;
+            isInitialized = Boolean(docSnap.exists() && docSnap.data()?.initialized);
+            loadedMeta = true;
+            emit();
+          },
+          () => {
+            loadedMeta = true;
+            emit();
+          }
+        );
+      })
+      .catch((err) => {
+        console.warn('Failed to subscribe to blog categories:', err);
+        if (!latestCategoriesSnapshot) {
+          const fallback = mergeCategoriesForDisplay([], false, []);
+          latestCategoriesSnapshot = { categories: fallback, isInitialized: false };
+          categoryListeners.forEach((fn) => fn(fallback, false));
+        }
+      });
+  };
+
+  void fetchBlogCategoriesViaRest().then((rest) => {
+    if (stopped) return;
+    if (rest && !snapshotArrived) {
+      latestCats = rest.rawCategories;
+      isInitialized = rest.isInitialized;
+      loadedCats = true;
+      loadedMeta = true;
+      emit();
+      attachTimer = setTimeout(attachLiveFirestore, 300);
+    } else if (!snapshotArrived) {
+      attachLiveFirestore();
+    }
+  });
+
+  categoriesTearDown = () => {
+    stopped = true;
+    if (attachTimer) {
+      clearTimeout(attachTimer);
+      attachTimer = null;
+    }
+    unsubCats();
+    unsubMeta();
+    categoriesTearDown = null;
+  };
+}
+
+export const subscribeToBlogCategories = (
+  callback: (categories: BlogCategory[], isInitialized: boolean) => void
+): (() => void) => {
+  categoryListeners.add(callback);
+  if (latestCategoriesSnapshot) {
+    callback(latestCategoriesSnapshot.categories, latestCategoriesSnapshot.isInitialized);
   }
+  startSharedCategoriesSubscription();
+
+  return () => {
+    categoryListeners.delete(callback);
+    if (categoryListeners.size === 0 && categoriesTearDown) {
+      categoriesTearDown();
+    }
+  };
 };
 
 export const ensureCategoriesInitializedForAdmin = async (
   posts: Pick<BlogPost, 'category'>[] = []
 ): Promise<{ success: boolean; error?: string }> => {
-  const authCheck = verifyCurrentAdminAuth();
+  const authCheck = await verifyCurrentAdminAuthAsync();
   if (!authCheck.ok) {
     return { success: false, error: authCheck.error };
   }
 
-  const db = initFirestoreIfConfigured();
+  const [db, firestoreMod] = await Promise.all([
+    initFirestoreAsync(),
+    import('firebase/firestore')
+  ]);
   if (!db) {
     return { success: false, error: 'Cloud Firestore is not connected.' };
   }
+
+  const { collection, doc, getDoc, getDocs, writeBatch } = firestoreMod;
 
   try {
     const metaRef = doc(db, CATEGORY_META_DOC[0], CATEGORY_META_DOC[1]);
@@ -1204,7 +1764,7 @@ export const saveBlogCategory = async (
   currentCategories: BlogCategory[],
   allPosts: BlogPost[] = []
 ): Promise<{ success: boolean; category?: BlogCategory; updatedPostsCount?: number; error?: string }> => {
-  const authCheck = verifyCurrentAdminAuth();
+  const authCheck = await verifyCurrentAdminAuthAsync();
   if (!authCheck.ok) {
     return { success: false, error: authCheck.error };
   }
@@ -1214,10 +1774,15 @@ export const saveBlogCategory = async (
     return { success: false, error: validation.error };
   }
 
-  const db = initFirestoreIfConfigured();
+  const [db, firestoreMod] = await Promise.all([
+    initFirestoreAsync(),
+    import('firebase/firestore')
+  ]);
   if (!db) {
     return { success: false, error: 'Cloud Firestore is not connected.' };
   }
+
+  const { doc, setDoc, updateDoc } = firestoreMod;
 
   const initRes = await ensureCategoriesInitializedForAdmin(allPosts);
   if (!initRes.success) {
@@ -1272,15 +1837,20 @@ export const deleteBlogCategory = async (
   allPosts: BlogPost[] = [],
   reassignToCategory?: string
 ): Promise<{ success: boolean; reassignedCount?: number; error?: string }> => {
-  const authCheck = verifyCurrentAdminAuth();
+  const authCheck = await verifyCurrentAdminAuthAsync();
   if (!authCheck.ok) {
     return { success: false, error: authCheck.error };
   }
 
-  const db = initFirestoreIfConfigured();
+  const [db, firestoreMod] = await Promise.all([
+    initFirestoreAsync(),
+    import('firebase/firestore')
+  ]);
   if (!db) {
     return { success: false, error: 'Cloud Firestore is not connected.' };
   }
+
+  const { deleteDoc, doc, updateDoc } = firestoreMod;
 
   const initRes = await ensureCategoriesInitializedForAdmin(allPosts);
   if (!initRes.success) {
@@ -1320,7 +1890,7 @@ export const updatePostCategory = async (
   postId: string,
   newCategory: string
 ): Promise<{ success: boolean; error?: string }> => {
-  const authCheck = verifyCurrentAdminAuth();
+  const authCheck = await verifyCurrentAdminAuthAsync();
   if (!authCheck.ok) {
     return { success: false, error: authCheck.error };
   }
@@ -1330,10 +1900,15 @@ export const updatePostCategory = async (
     return { success: false, error: 'Please select a valid category.' };
   }
 
-  const db = initFirestoreIfConfigured();
+  const [db, firestoreMod] = await Promise.all([
+    initFirestoreAsync(),
+    import('firebase/firestore')
+  ]);
   if (!db) {
     return { success: false, error: 'Cloud Firestore is not connected.' };
   }
+
+  const { doc, updateDoc } = firestoreMod;
 
   try {
     await updateDoc(doc(db, 'posts', postId), {

@@ -90,6 +90,8 @@ export const WebsiteFooter: React.FC<WebsiteFooterProps> = ({ onNavigate }) => {
                   <img
                     src={logoUrl}
                     alt={logoSettings?.altText || branding?.platformTitle || 'Website Logo'}
+                    loading="lazy"
+                    decoding="async"
                     className={`w-full h-full ${logoSettings?.displayFit === 'contain' ? 'object-contain p-0.5' : 'object-cover'}`}
                     referrerPolicy="no-referrer"
                   />

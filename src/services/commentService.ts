@@ -1,15 +1,4 @@
-import {
-  collection,
-  doc,
-  getDoc,
-  updateDoc,
-  deleteDoc,
-  onSnapshot,
-  query,
-  where,
-  writeBatch
-} from 'firebase/firestore';
-import { initFirestoreIfConfigured, getFirebaseAuth } from '../config/firebase';
+import { initFirestoreAsync, getFirebaseAuth, getFirebaseAuthAsync } from '../config/firebase';
 import { isAuthorizedAdminEmail } from '../context/AuthContext';
 
 export type CommentModerationStatus =
@@ -196,9 +185,13 @@ const verifyCurrentAdminAuth = (): boolean => {
 };
 
 const getAdminAuthHeaders = async (): Promise<Record<string, string>> => {
-  if (!verifyCurrentAdminAuth()) return {};
+  const auth = getFirebaseAuth() || (await getFirebaseAuthAsync());
+  const currentUser = auth?.currentUser;
+  if (!currentUser || currentUser.isAnonymous || !isAuthorizedAdminEmail(currentUser.email)) {
+    return {};
+  }
   try {
-    const token = await getFirebaseAuth()?.currentUser?.getIdToken();
+    const token = await currentUser.getIdToken();
     return token ? { Authorization: `Bearer ${token}` } : {};
   } catch {
     return {};
@@ -209,11 +202,22 @@ type ApiCallOutcome<T> =
   | { available: false }
   | { available: true; ok: boolean; status: number; data: T };
 
+let staticHostingOrigin: string | null = null;
+
+export const __resetCommentsApiCacheForTests = (): void => {
+  staticHostingOrigin = null;
+};
+
 async function callCommentsApi<T>(
   url: string,
   init: RequestInit = {}
 ): Promise<ApiCallOutcome<T>> {
   if (typeof fetch !== 'function' || typeof window === 'undefined') {
+    return { available: false };
+  }
+
+  const currentOrigin = window.location?.origin || '';
+  if (staticHostingOrigin && staticHostingOrigin === currentOrigin) {
     return { available: false };
   }
 
@@ -225,6 +229,9 @@ async function callCommentsApi<T>(
     const contentType = (res.headers.get('content-type') || '').toLowerCase();
     // Static Firebase Hosting SPA rewrites non-API routes to index.html; treat non-JSON as static host fallback
     if (!contentType.includes('application/json')) {
+      if (res.status === 200 && contentType.includes('text/html') && currentOrigin) {
+        staticHostingOrigin = currentOrigin;
+      }
       return { available: false };
     }
     const data = (await res.json()) as T;
@@ -996,7 +1003,10 @@ export const submitArticleComment = async (
   }
 
   // 2. Fallback for static Firebase Hosting without Express API
-  const db = initFirestoreIfConfigured();
+  const [db, firestoreMod] = await Promise.all([
+    initFirestoreAsync(),
+    import('firebase/firestore')
+  ]);
   if (!db) {
     return {
       success: false,
@@ -1004,6 +1014,7 @@ export const submitArticleComment = async (
     };
   }
 
+  const { collection, doc, writeBatch } = firestoreMod;
   const createdAt = new Date(nowMs).toISOString();
   const payload = buildPublicCommentPayload({
     postId: validation.sanitizedPostId,
@@ -1124,11 +1135,15 @@ export const editArticleComment = async (params: {
   }
 
   // Fallback for static Firebase Hosting OR Admin editing legacy Firestore-only comment
-  const db = initFirestoreIfConfigured();
+  const [db, firestoreMod] = await Promise.all([
+    initFirestoreAsync(),
+    import('firebase/firestore')
+  ]);
   if (!db) {
     return { success: false, error: 'Comments service is temporarily unavailable.' };
   }
 
+  const { doc, getDoc, updateDoc, writeBatch } = firestoreMod;
   const nextIso = createNextMonotonicIso(previousUpdatedAt);
   const commentRef = doc(db, 'comments', commentId);
 
@@ -1247,11 +1262,15 @@ export const deleteArticleCommentByOwner = async (
     };
   }
 
-  const db = initFirestoreIfConfigured();
+  const [db, firestoreMod] = await Promise.all([
+    initFirestoreAsync(),
+    import('firebase/firestore')
+  ]);
   if (!db) {
     return { success: false, error: 'Comments service is temporarily unavailable.' };
   }
 
+  const { doc, getDoc, writeBatch } = firestoreMod;
   const commentRef = doc(db, 'comments', commentId);
   const ownershipRef = doc(db, 'comments', commentId, 'private', 'ownership');
 
@@ -1321,7 +1340,6 @@ export const subscribeToPublishedCommentsForPost = (
     return () => {};
   }
 
-  const db = initFirestoreIfConfigured();
   const apiMap = new Map<string, ArticleComment>();
   const publishedMap = new Map<string, ArticleComment>();
   const approvedMap = new Map<string, ArticleComment>();
@@ -1416,61 +1434,67 @@ export const subscribeToPublishedCommentsForPost = (
   let unsubPublished = () => {};
   let unsubApproved = () => {};
 
-  if (db) {
-    const publishedQuery = query(
-      collection(db, 'comments'),
-      where('postId', '==', postId),
-      where('status', '==', 'published'),
-      where('publicSafe', '==', true)
-    );
+  Promise.all([initFirestoreAsync(), import('firebase/firestore')])
+    .then(([db, { collection, onSnapshot, query, where }]) => {
+      if (cancelled || !db) return;
 
-    const approvedQuery = query(
-      collection(db, 'comments'),
-      where('postId', '==', postId),
-      where('status', '==', 'approved'),
-      where('publicSafe', '==', true)
-    );
+      const publishedQuery = query(
+        collection(db, 'comments'),
+        where('postId', '==', postId),
+        where('status', '==', 'published'),
+        where('publicSafe', '==', true)
+      );
 
-    unsubPublished = onSnapshot(
-      publishedQuery,
-      (snapshot) => {
-        publishedMap.clear();
-        for (const d of snapshot.docs) {
-          publishedMap.set(d.id, parseCommentDoc(d.id, d.data() as Record<string, unknown>));
-        }
-        gotPublished = true;
-        emitMerged();
-      },
-      (err) => {
-        logFirestoreCommentError(err, OperationType.LIST, `comments(postId=${postId},published)`);
-        gotPublished = true;
-        emitMerged();
-        if (backendApiActive === false) {
-          onError?.(err);
-        }
-      }
-    );
+      const approvedQuery = query(
+        collection(db, 'comments'),
+        where('postId', '==', postId),
+        where('status', '==', 'approved'),
+        where('publicSafe', '==', true)
+      );
 
-    unsubApproved = onSnapshot(
-      approvedQuery,
-      (snapshot) => {
-        approvedMap.clear();
-        for (const d of snapshot.docs) {
-          approvedMap.set(d.id, parseCommentDoc(d.id, d.data() as Record<string, unknown>));
+      unsubPublished = onSnapshot(
+        publishedQuery,
+        (snapshot) => {
+          publishedMap.clear();
+          for (const d of snapshot.docs) {
+            publishedMap.set(d.id, parseCommentDoc(d.id, d.data() as Record<string, unknown>));
+          }
+          gotPublished = true;
+          emitMerged();
+        },
+        (err) => {
+          logFirestoreCommentError(err, OperationType.LIST, `comments(postId=${postId},published)`);
+          gotPublished = true;
+          emitMerged();
+          if (backendApiActive === false) {
+            onError?.(err);
+          }
         }
-        gotApproved = true;
-        emitMerged();
-      },
-      (err) => {
-        logFirestoreCommentError(err, OperationType.LIST, `comments(postId=${postId},approved)`);
-        gotApproved = true;
-        emitMerged();
-        if (backendApiActive === false && publishedMap.size === 0) {
-          onError?.(err);
+      );
+
+      unsubApproved = onSnapshot(
+        approvedQuery,
+        (snapshot) => {
+          approvedMap.clear();
+          for (const d of snapshot.docs) {
+            approvedMap.set(d.id, parseCommentDoc(d.id, d.data() as Record<string, unknown>));
+          }
+          gotApproved = true;
+          emitMerged();
+        },
+        (err) => {
+          logFirestoreCommentError(err, OperationType.LIST, `comments(postId=${postId},approved)`);
+          gotApproved = true;
+          emitMerged();
+          if (backendApiActive === false && publishedMap.size === 0) {
+            onError?.(err);
+          }
         }
-      }
-    );
-  }
+      );
+    })
+    .catch((err) => {
+      logFirestoreCommentError(err, OperationType.LIST, `comments(postId=${postId},init)`);
+    });
 
   return () => {
     cancelled = true;
@@ -1488,98 +1512,135 @@ export const subscribeToPublishedCommentsForPost = (
 
 export const subscribeToApprovedCommentsForPost = subscribeToPublishedCommentsForPost;
 
+const commentCountListeners = new Set<(counts: Record<string, number>) => void>();
+let latestCommentCountsSnapshot: Record<string, number> | null = null;
+let commentCountsTearDown: (() => void) | null = null;
+
+function startSharedCommentCountsSubscription(): void {
+  if (commentCountsTearDown) return;
+
+  const publishedMap = new Map<string, ArticleComment>();
+  const approvedMap = new Map<string, ArticleComment>();
+  let apiCounts: Record<string, number> | null = null;
+  let stopped = false;
+  let unsubPublished = () => {};
+  let unsubApproved = () => {};
+  let firestoreTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const emitMergedCounts = () => {
+    if (stopped) return;
+    const merged = new Map<string, ArticleComment>();
+    approvedMap.forEach((val, key) => merged.set(key, val));
+    publishedMap.forEach((val, key) => merged.set(key, val));
+    const firestoreCounts = countPublishedCommentsByPost(Array.from(merged.values()));
+
+    const combined: Record<string, number> = { ...firestoreCounts };
+    if (apiCounts) {
+      for (const [pId, count] of Object.entries(apiCounts)) {
+        combined[pId] = Math.max(combined[pId] || 0, count);
+      }
+    }
+    latestCommentCountsSnapshot = combined;
+    commentCountListeners.forEach((fn) => fn(combined));
+  };
+
+  void callCommentsApi<{ success?: boolean; counts?: Record<string, number> }>(
+    '/api/comments/counts'
+  ).then((res) => {
+    if (!stopped && res.available && res.ok && res.data?.counts) {
+      apiCounts = res.data.counts;
+      emitMergedCounts();
+    }
+  });
+
+  const attachFirestoreListeners = () => {
+    if (stopped) return;
+    Promise.all([initFirestoreAsync(), import('firebase/firestore')])
+      .then(([db, { collection, onSnapshot, query, where }]) => {
+        if (stopped || !db) {
+          emitMergedCounts();
+          return;
+        }
+
+        const publishedQuery = query(
+          collection(db, 'comments'),
+          where('status', '==', 'published'),
+          where('publicSafe', '==', true)
+        );
+        const approvedQuery = query(
+          collection(db, 'comments'),
+          where('status', '==', 'approved'),
+          where('publicSafe', '==', true)
+        );
+
+        unsubPublished = onSnapshot(
+          publishedQuery,
+          (snapshot) => {
+            publishedMap.clear();
+            for (const d of snapshot.docs) {
+              publishedMap.set(d.id, parseCommentDoc(d.id, d.data() as Record<string, unknown>));
+            }
+            emitMergedCounts();
+          },
+          (err) => {
+            logFirestoreCommentError(err, OperationType.LIST, 'comments(published)');
+            emitMergedCounts();
+          }
+        );
+
+        unsubApproved = onSnapshot(
+          approvedQuery,
+          (snapshot) => {
+            approvedMap.clear();
+            for (const d of snapshot.docs) {
+              approvedMap.set(d.id, parseCommentDoc(d.id, d.data() as Record<string, unknown>));
+            }
+            emitMergedCounts();
+          },
+          (err) => {
+            logFirestoreCommentError(err, OperationType.LIST, 'comments(approved)');
+            emitMergedCounts();
+          }
+        );
+      })
+      .catch((err) => {
+        logFirestoreCommentError(err, OperationType.LIST, 'comments(counts-init)');
+        emitMergedCounts();
+      });
+  };
+
+  // Defer background comment-count Firestore SDK download slightly so headlines render first
+  firestoreTimer = setTimeout(attachFirestoreListeners, 400);
+
+  commentCountsTearDown = () => {
+    stopped = true;
+    if (firestoreTimer) {
+      clearTimeout(firestoreTimer);
+      firestoreTimer = null;
+    }
+    unsubPublished();
+    unsubApproved();
+    commentCountsTearDown = null;
+  };
+}
+
 /**
  * Subscribes to live public comment + reply counts aggregated per postId.
  */
 export const subscribeToPublishedCommentCounts = (
   callback: (countsByPostId: Record<string, number>) => void
 ): (() => void) => {
-  const db = initFirestoreIfConfigured();
-  const publishedMap = new Map<string, ArticleComment>();
-  const approvedMap = new Map<string, ArticleComment>();
-  let apiCounts: Record<string, number> | null = null;
-  let cancelled = false;
-
-  const emitMergedCounts = () => {
-    if (cancelled) return;
-    const merged = new Map<string, ArticleComment>();
-    approvedMap.forEach((val, key) => merged.set(key, val));
-    publishedMap.forEach((val, key) => merged.set(key, val));
-    const firestoreCounts = countPublishedCommentsByPost(Array.from(merged.values()));
-
-    if (!apiCounts) {
-      callback(firestoreCounts);
-      return;
-    }
-
-    const combined: Record<string, number> = { ...firestoreCounts };
-    for (const [pId, count] of Object.entries(apiCounts)) {
-      combined[pId] = Math.max(combined[pId] || 0, count);
-    }
-    callback(combined);
-  };
-
-  void callCommentsApi<{ success?: boolean; counts?: Record<string, number> }>(
-    '/api/comments/counts'
-  ).then((res) => {
-    if (!cancelled && res.available && res.ok && res.data?.counts) {
-      apiCounts = res.data.counts;
-      emitMergedCounts();
-    }
-  });
-
-  if (!db) {
-    callback({});
-    return () => {
-      cancelled = true;
-    };
+  commentCountListeners.add(callback);
+  if (latestCommentCountsSnapshot) {
+    callback(latestCommentCountsSnapshot);
   }
-
-  const publishedQuery = query(
-    collection(db, 'comments'),
-    where('status', '==', 'published'),
-    where('publicSafe', '==', true)
-  );
-  const approvedQuery = query(
-    collection(db, 'comments'),
-    where('status', '==', 'approved'),
-    where('publicSafe', '==', true)
-  );
-
-  const unsubPublished = onSnapshot(
-    publishedQuery,
-    (snapshot) => {
-      publishedMap.clear();
-      for (const d of snapshot.docs) {
-        publishedMap.set(d.id, parseCommentDoc(d.id, d.data() as Record<string, unknown>));
-      }
-      emitMergedCounts();
-    },
-    (err) => {
-      logFirestoreCommentError(err, OperationType.LIST, 'comments(published)');
-      emitMergedCounts();
-    }
-  );
-
-  const unsubApproved = onSnapshot(
-    approvedQuery,
-    (snapshot) => {
-      approvedMap.clear();
-      for (const d of snapshot.docs) {
-        approvedMap.set(d.id, parseCommentDoc(d.id, d.data() as Record<string, unknown>));
-      }
-      emitMergedCounts();
-    },
-    (err) => {
-      logFirestoreCommentError(err, OperationType.LIST, 'comments(approved)');
-      emitMergedCounts();
-    }
-  );
+  startSharedCommentCountsSubscription();
 
   return () => {
-    cancelled = true;
-    unsubPublished();
-    unsubApproved();
+    commentCountListeners.delete(callback);
+    if (commentCountListeners.size === 0 && commentCountsTearDown) {
+      commentCountsTearDown();
+    }
   };
 };
 
@@ -1591,7 +1652,6 @@ export const subscribeToApprovedCommentCounts = subscribeToPublishedCommentCount
 export const subscribeToAllCommentsForAdmin = (
   callback: (comments: ArticleComment[]) => void
 ): (() => void) => {
-  const db = initFirestoreIfConfigured();
   if (!verifyCurrentAdminAuth()) {
     callback([]);
     return () => {};
@@ -1600,6 +1660,7 @@ export const subscribeToAllCommentsForAdmin = (
   let cancelled = false;
   const firestoreMap = new Map<string, ArticleComment>();
   const apiMap = new Map<string, ArticleComment>();
+  let unsubFirestore = () => {};
 
   const emitAll = () => {
     if (cancelled) return;
@@ -1624,26 +1685,27 @@ export const subscribeToAllCommentsForAdmin = (
     }
   });
 
-  if (!db) {
-    return () => {
-      cancelled = true;
-    };
-  }
-
-  const unsubFirestore = onSnapshot(
-    collection(db, 'comments'),
-    (snapshot) => {
-      firestoreMap.clear();
-      for (const d of snapshot.docs) {
-        firestoreMap.set(d.id, parseCommentDoc(d.id, d.data() as Record<string, unknown>));
-      }
-      emitAll();
-    },
-    (err) => {
+  Promise.all([initFirestoreAsync(), import('firebase/firestore')])
+    .then(([db, { collection, onSnapshot }]) => {
+      if (cancelled || !db) return;
+      unsubFirestore = onSnapshot(
+        collection(db, 'comments'),
+        (snapshot) => {
+          firestoreMap.clear();
+          for (const d of snapshot.docs) {
+            firestoreMap.set(d.id, parseCommentDoc(d.id, d.data() as Record<string, unknown>));
+          }
+          emitAll();
+        },
+        (err) => {
+          logFirestoreCommentError(err, OperationType.LIST, 'comments');
+          emitAll();
+        }
+      );
+    })
+    .catch((err) => {
       logFirestoreCommentError(err, OperationType.LIST, 'comments');
-      emitAll();
-    }
-  );
+    });
 
   return () => {
     cancelled = true;
@@ -1682,12 +1744,17 @@ export const moderateArticleComment = async (
     };
   }
 
-  const db = initFirestoreIfConfigured();
+  const [db, firestoreMod] = await Promise.all([
+    initFirestoreAsync(),
+    import('firebase/firestore')
+  ]);
   if (!db) {
     return apiRes.available && apiRes.ok
       ? { success: true }
       : { success: false, error: 'Cloud Firestore is not configured.' };
   }
+
+  const { doc, updateDoc } = firestoreMod;
 
   try {
     await updateDoc(doc(db, 'comments', commentId), { status });
@@ -1732,12 +1799,17 @@ export const deleteArticleComment = async (
     };
   }
 
-  const db = initFirestoreIfConfigured();
+  const [db, firestoreMod] = await Promise.all([
+    initFirestoreAsync(),
+    import('firebase/firestore')
+  ]);
   if (!db) {
     return apiRes.available && apiRes.ok
       ? { success: true }
       : { success: false, error: 'Cloud Firestore is not configured.' };
   }
+
+  const { doc, deleteDoc, writeBatch } = firestoreMod;
 
   try {
     if (childReplyIds.length > 0) {

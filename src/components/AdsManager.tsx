@@ -507,8 +507,10 @@ export const AdsManager: React.FC = () => {
                 currentVignetteAd.scriptUrl &&
                 isSafeAdScriptUrl(currentVignetteAd.scriptUrl)
                   ? 'ACTIVE SITE-WIDE'
+                  : currentVignetteAd.enabled && !settings.masterEnabled
+                  ? 'ENABLED · TURN ON MASTER ADS ABOVE'
                   : currentVignetteAd.enabled
-                  ? 'ENABLED (CHECK MASTER / SCRIPT URL)'
+                  ? 'ENABLED · CHECK SCRIPT URL'
                   : 'DISABLED'}
               </span>
             </h3>

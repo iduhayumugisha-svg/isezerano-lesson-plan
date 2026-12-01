@@ -293,8 +293,8 @@ export const DEFAULT_GLOBAL_AD_SCRIPT_CONFIG: GlobalAdScriptConfig = {
 
 export const DEFAULT_MONETAG_VIGNETTE_CONFIG: MonetagVignetteConfig = {
   enabled: false,
-  zoneId: '',
-  scriptUrl: '',
+  zoneId: VERIFIED_MONETAG_PRESETS.vignette.zoneId,
+  scriptUrl: VERIFIED_MONETAG_PRESETS.vignette.scriptUrl,
   mobileEnabled: true,
   desktopEnabled: true
 };

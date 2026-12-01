@@ -1,18 +1,10 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
-import {
-  signInWithEmailAndPassword,
-  signOut as fbSignOut,
-  onAuthStateChanged,
-  sendPasswordResetEmail,
-  GoogleAuthProvider,
-  signInWithPopup,
-  User as FirebaseUser
-} from 'firebase/auth';
-import { doc, getDoc, setDoc } from 'firebase/firestore';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
+import type { User as FirebaseUser } from 'firebase/auth';
 import { UserProfile, UserStatus } from '../types/platform';
 import {
-  initFirestoreIfConfigured,
+  initFirestoreAsync,
   getFirebaseAuth as getStorageFirebaseAuth,
+  getFirebaseAuthAsync,
   getFirebaseConfig
 } from '../config/firebase';
 
@@ -50,7 +42,7 @@ const verifyAdminSessionUser = async (fbUser: FirebaseUser): Promise<boolean> =>
  * Non-admin accounts are not granted profiles or portal access.
  */
 export const getUserProfile = async (uid: string): Promise<UserProfile | null> => {
-  const auth = getFirebaseAuth();
+  const auth = await getFirebaseAuthAsync();
   if (!auth?.currentUser || auth.currentUser.uid !== uid) {
     return null;
   }
@@ -61,10 +53,11 @@ export const getUserProfile = async (uid: string): Promise<UserProfile | null> =
   }
 
   const userEmail = auth.currentUser.email || '';
-  const db = initFirestoreIfConfigured();
+  const db = await initFirestoreAsync();
 
   if (db) {
     try {
+      const { doc, getDoc } = await import('firebase/firestore');
       const userDoc = await getDoc(doc(db, 'users', uid));
       if (userDoc.exists()) {
         const data = userDoc.data();
@@ -101,12 +94,13 @@ export const signIn = async (
   email: string,
   password: string
 ): Promise<{ success: boolean; user?: UserProfile; isAdmin?: boolean; error?: string }> => {
-  const auth = getFirebaseAuth();
+  const auth = await getFirebaseAuthAsync();
   if (!auth) {
     return { success: false, error: 'Firebase Authentication is not configured.' };
   }
 
   try {
+    const { signInWithEmailAndPassword, signOut: fbSignOut } = await import('firebase/auth');
     const credential = await signInWithEmailAndPassword(auth, email.trim(), password);
     const fbUser = credential.user;
     const isAdminUser = await verifyAdminSessionUser(fbUser);
@@ -130,9 +124,10 @@ export const signIn = async (
       updatedAt: new Date().toISOString()
     };
 
-    const db = initFirestoreIfConfigured();
+    const db = await initFirestoreAsync();
     if (db) {
       try {
+        const { doc, setDoc } = await import('firebase/firestore');
         await setDoc(doc(db, 'users', fbUser.uid), profile, { merge: true });
       } catch {
         // non-blocking
@@ -157,7 +152,7 @@ export const signInWithGoogle = async (): Promise<{
   error?: string;
   code?: string;
 }> => {
-  const auth = getFirebaseAuth();
+  const auth = await getFirebaseAuthAsync();
 
   if (!auth) {
     const config = getFirebaseConfig();
@@ -177,6 +172,7 @@ export const signInWithGoogle = async (): Promise<{
   }
 
   try {
+    const { GoogleAuthProvider, signInWithPopup, signOut: fbSignOut } = await import('firebase/auth');
     const provider = new GoogleAuthProvider();
     provider.setCustomParameters({ prompt: 'select_account' });
     const credential = await signInWithPopup(auth, provider);
@@ -214,9 +210,10 @@ export const signInWithGoogle = async (): Promise<{
       updatedAt: new Date().toISOString()
     };
 
-    const db = initFirestoreIfConfigured();
+    const db = await initFirestoreAsync();
     if (db) {
       try {
+        const { doc, setDoc } = await import('firebase/firestore');
         await setDoc(doc(db, 'users', fbUser.uid), finalProfile, { merge: true });
       } catch (e) {
         console.warn('Failed to sync admin document in Firestore:', e);
@@ -278,49 +275,110 @@ export const signInWithGoogle = async (): Promise<{
  * Sign out completely
  */
 export const signOut = async (): Promise<void> => {
-  const auth = getFirebaseAuth();
+  const auth = await getFirebaseAuthAsync();
   if (auth) {
     try {
+      const { signOut: fbSignOut } = await import('firebase/auth');
       await fbSignOut(auth);
     } catch (err) {
       console.warn('Firebase sign out warning:', err);
     }
   }
-  localStorage.removeItem(LOCAL_USER_KEY);
+  if (typeof localStorage !== 'undefined') {
+    localStorage.removeItem(LOCAL_USER_KEY);
+  }
+};
+
+const shouldEagerlyLoadAuthSdk = (): boolean => {
+  if (typeof window !== 'undefined') {
+    const pathname = window.location.pathname.toLowerCase();
+    const hash = window.location.hash.toLowerCase();
+    const search = new URLSearchParams(window.location.search);
+    if (
+      pathname === '/admin' ||
+      pathname.startsWith('/admin/') ||
+      pathname === '/manage' ||
+      pathname.startsWith('/manage/') ||
+      hash === '#admin' ||
+      hash === '#manage' ||
+      search.get('page') === 'admin'
+    ) {
+      return true;
+    }
+  }
+  if (typeof localStorage !== 'undefined') {
+    try {
+      if (localStorage.getItem(LOCAL_USER_KEY)) return true;
+    } catch {
+      // ignore
+    }
+  }
+  return false;
 };
 
 /**
- * Subscribe to Admin Auth state changes
+ * Subscribe to Admin Auth state changes cleanly without blocking public visitor boot
  */
-export const subscribeToAuth = (callback: (user: UserProfile | null) => void): (() => void) => {
-  const auth = getFirebaseAuth();
-  if (auth) {
-    return onAuthStateChanged(auth, async (fbUser: FirebaseUser | null) => {
-      if (fbUser && !fbUser.isAnonymous) {
-        const profile = await getUserProfile(fbUser.uid);
-        if (profile && profile.status === 'active') {
-          localStorage.setItem(LOCAL_USER_KEY, JSON.stringify(profile));
-          callback(profile);
-          return;
-        }
-      }
-      localStorage.removeItem(LOCAL_USER_KEY);
-      callback(null);
-    });
+export const subscribeToAuth = (
+  callback: (user: UserProfile | null) => void,
+  forceInit = false
+): (() => void) => {
+  if (!forceInit && !shouldEagerlyLoadAuthSdk()) {
+    callback(null);
+    return () => {};
   }
 
-  localStorage.removeItem(LOCAL_USER_KEY);
-  callback(null);
-  return () => {};
+  let active = true;
+  let innerUnsub: (() => void) | null = null;
+
+  Promise.all([getFirebaseAuthAsync(), import('firebase/auth')])
+    .then(([auth, { onAuthStateChanged }]) => {
+      if (!active) return;
+      if (!auth) {
+        if (typeof localStorage !== 'undefined') {
+          localStorage.removeItem(LOCAL_USER_KEY);
+        }
+        callback(null);
+        return;
+      }
+
+      innerUnsub = onAuthStateChanged(auth, async (fbUser: FirebaseUser | null) => {
+        if (!active) return;
+        if (fbUser && !fbUser.isAnonymous) {
+          const profile = await getUserProfile(fbUser.uid);
+          if (!active) return;
+          if (profile && profile.status === 'active') {
+            if (typeof localStorage !== 'undefined') {
+              localStorage.setItem(LOCAL_USER_KEY, JSON.stringify(profile));
+            }
+            callback(profile);
+            return;
+          }
+        }
+        if (typeof localStorage !== 'undefined') {
+          localStorage.removeItem(LOCAL_USER_KEY);
+        }
+        callback(null);
+      });
+    })
+    .catch(() => {
+      if (active) callback(null);
+    });
+
+  return () => {
+    active = false;
+    innerUnsub?.();
+  };
 };
 
 /**
  * Send password reset email
  */
 export const sendPasswordReset = async (email: string): Promise<{ success: boolean; error?: string }> => {
-  const auth = getFirebaseAuth();
+  const auth = await getFirebaseAuthAsync();
   if (auth) {
     try {
+      const { sendPasswordResetEmail } = await import('firebase/auth');
       await sendPasswordResetEmail(auth, email.trim());
       return { success: true };
     } catch (err: unknown) {
@@ -340,30 +398,51 @@ interface AuthContextType {
   signOutUser: () => Promise<void>;
   sendResetEmail: (email: string) => Promise<{ success: boolean; error?: string }>;
   refreshProfile: () => Promise<void>;
+  ensureAuthSession: () => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<UserProfile | null>(null);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isLoading, setIsLoading] = useState<boolean>(() => shouldEagerlyLoadAuthSdk());
+  const authUnsubRef = useRef<(() => void) | null>(null);
+  const authInitializedRef = useRef<boolean>(false);
 
-  useEffect(() => {
-    const unsubscribe = subscribeToAuth((profile) => {
+  const startAuthSubscription = useCallback((forceInit: boolean) => {
+    if (authInitializedRef.current) return;
+    if (!forceInit && !shouldEagerlyLoadAuthSdk()) {
+      setIsLoading(false);
+      return;
+    }
+    authInitializedRef.current = true;
+    setIsLoading(true);
+    authUnsubRef.current = subscribeToAuth((profile) => {
       setUser(profile);
       setIsLoading(false);
-    });
+    }, true);
+  }, []);
+
+  useEffect(() => {
+    startAuthSubscription(false);
 
     return () => {
-      unsubscribe();
+      authUnsubRef.current?.();
+      authUnsubRef.current = null;
+      authInitializedRef.current = false;
     };
-  }, []);
+  }, [startAuthSubscription]);
+
+  const ensureAuthSession = useCallback(() => {
+    startAuthSubscription(true);
+  }, [startAuthSubscription]);
 
   const signInAction = async (email: string, pass: string) => {
     setIsLoading(true);
     const result = await signIn(email, pass);
     if (result.success && result.user) {
       setUser(result.user);
+      ensureAuthSession();
     }
     setIsLoading(false);
     return result;
@@ -374,6 +453,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const result = await signInWithGoogle();
     if (result.success && result.user) {
       setUser(result.user);
+      ensureAuthSession();
     }
     setIsLoading(false);
     return result;
@@ -391,6 +471,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const refreshProfile = async () => {
+    ensureAuthSession();
     if (user?.uid) {
       const refreshed = await getUserProfile(user.uid);
       if (refreshed) {
@@ -420,7 +501,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         signInWithGoogle: signInWithGoogleAction,
         signOutUser,
         sendResetEmail,
-        refreshProfile
+        refreshProfile,
+        ensureAuthSession
       }}
     >
       {children}

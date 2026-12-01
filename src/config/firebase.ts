@@ -1,6 +1,6 @@
-import { initializeApp, getApps, getApp, FirebaseApp } from 'firebase/app';
-import { getAuth, Auth } from 'firebase/auth';
-import { getFirestore, setLogLevel, Firestore } from 'firebase/firestore';
+import type { FirebaseApp } from 'firebase/app';
+import type { Auth } from 'firebase/auth';
+import type { Firestore } from 'firebase/firestore';
 import { FirebaseConnectionConfig } from '../types/platform';
 
 const FIREBASE_CONFIG_STORAGE_KEY = 'isezerano_firebase_config';
@@ -140,11 +140,17 @@ export const getFirebaseConfig = (): FirebaseConnectionConfig => {
 let initializedFirebaseApp: FirebaseApp | null = null;
 let initializedDb: Firestore | null = null;
 let initializedAuth: Auth | null = null;
+let pendingAppInit: Promise<FirebaseApp | null> | null = null;
+let pendingDbInit: Promise<Firestore | null> | null = null;
+let pendingAuthInit: Promise<Auth | null> | null = null;
 
 export const resetFirebaseInitialization = (): void => {
   initializedFirebaseApp = null;
   initializedDb = null;
   initializedAuth = null;
+  pendingAppInit = null;
+  pendingDbInit = null;
+  pendingAuthInit = null;
 };
 
 export const saveFirebaseConfig = (config: FirebaseConnectionConfig): void => {
@@ -152,7 +158,7 @@ export const saveFirebaseConfig = (config: FirebaseConnectionConfig): void => {
     localStorage.setItem(FIREBASE_CONFIG_STORAGE_KEY, JSON.stringify(config));
   }
   resetFirebaseInitialization();
-  initFirebaseApp();
+  void initFirebaseAppAsync();
 };
 
 export const isFirebaseConfigured = (): boolean => {
@@ -160,82 +166,129 @@ export const isFirebaseConfigured = (): boolean => {
   return Boolean(config.apiKey && config.projectId);
 };
 
-export const initFirebaseApp = (): FirebaseApp | null => {
+export const initFirebaseAppAsync = async (): Promise<FirebaseApp | null> => {
   if (initializedFirebaseApp) {
     return initializedFirebaseApp;
   }
-
-  const config = getFirebaseConfig();
-  if (!config.apiKey || !config.projectId) {
-    return null;
+  if (pendingAppInit) {
+    return pendingAppInit;
   }
 
-  try {
-    if (getApps().length > 0) {
-      initializedFirebaseApp = getApp();
-    } else {
-      initializedFirebaseApp = initializeApp({
-        apiKey: config.apiKey,
-        authDomain: config.authDomain || `${config.projectId}.firebaseapp.com`,
-        projectId: config.projectId,
-        storageBucket: config.storageBucket || `${config.projectId}.firebasestorage.app`,
-        messagingSenderId: config.messagingSenderId || '',
-        appId: config.appId || '',
-        measurementId: config.measurementId || ''
-      });
+  pendingAppInit = (async () => {
+    const config = getFirebaseConfig();
+    if (!config.apiKey || !config.projectId) {
+      return null;
     }
-    return initializedFirebaseApp;
-  } catch (err) {
-    console.warn('Firebase initialization notice:', err);
-    return null;
-  }
+
+    try {
+      const { initializeApp, getApps, getApp } = await import('firebase/app');
+      if (getApps().length > 0) {
+        initializedFirebaseApp = getApp();
+      } else {
+        initializedFirebaseApp = initializeApp({
+          apiKey: config.apiKey,
+          authDomain: config.authDomain || `${config.projectId}.firebaseapp.com`,
+          projectId: config.projectId,
+          storageBucket: config.storageBucket || `${config.projectId}.firebasestorage.app`,
+          messagingSenderId: config.messagingSenderId || '',
+          appId: config.appId || '',
+          measurementId: config.measurementId || ''
+        });
+      }
+      return initializedFirebaseApp;
+    } catch (err) {
+      console.warn('Firebase initialization notice:', err);
+      return null;
+    } finally {
+      pendingAppInit = null;
+    }
+  })();
+
+  return pendingAppInit;
+};
+
+export const initFirebaseApp = (): FirebaseApp | null => {
+  return initializedFirebaseApp;
+};
+
+export const getFirebaseAppAsync = async (): Promise<FirebaseApp | null> => {
+  return initFirebaseAppAsync();
 };
 
 export const getFirebaseApp = (): FirebaseApp | null => {
-  return initFirebaseApp();
+  return initializedFirebaseApp;
 };
 
-export const initFirestoreIfConfigured = (): Firestore | null => {
+export const initFirestoreAsync = async (): Promise<Firestore | null> => {
   if (initializedDb) {
     return initializedDb;
   }
-  const appInstance = initFirebaseApp();
-  if (!appInstance) return null;
-
-  try {
-    setLogLevel('silent');
-  } catch {
-    // ignore
+  if (pendingDbInit) {
+    return pendingDbInit;
   }
 
-  const config = getFirebaseConfig();
-  try {
-    initializedDb = getFirestore(appInstance, config.firestoreDatabaseId || '(default)');
-    return initializedDb;
-  } catch (err) {
-    console.warn('Firestore initialization notice:', err);
-    return null;
-  }
+  pendingDbInit = (async () => {
+    const appInstance = await initFirebaseAppAsync();
+    if (!appInstance) return null;
+
+    try {
+      const { getFirestore, setLogLevel } = await import('firebase/firestore');
+      try {
+        setLogLevel('silent');
+      } catch {
+        // ignore
+      }
+      const config = getFirebaseConfig();
+      initializedDb = getFirestore(appInstance, config.firestoreDatabaseId || '(default)');
+      return initializedDb;
+    } catch (err) {
+      console.warn('Firestore initialization notice:', err);
+      return null;
+    } finally {
+      pendingDbInit = null;
+    }
+  })();
+
+  return pendingDbInit;
 };
 
-export const getFirebaseAuth = (): Auth | null => {
+export const initFirestoreIfConfigured = (): Firestore | null => {
+  return initializedDb;
+};
+
+export const getFirebaseAuthAsync = async (): Promise<Auth | null> => {
   if (initializedAuth) {
     return initializedAuth;
   }
-  const appInstance = initFirebaseApp();
-  if (!appInstance) return null;
-
-  try {
-    initializedAuth = getAuth(appInstance);
-    return initializedAuth;
-  } catch (err) {
-    console.warn('Firebase Auth initialization notice:', err);
-    return null;
+  if (pendingAuthInit) {
+    return pendingAuthInit;
   }
+
+  pendingAuthInit = (async () => {
+    const appInstance = await initFirebaseAppAsync();
+    if (!appInstance) return null;
+
+    try {
+      const { getAuth } = await import('firebase/auth');
+      initializedAuth = getAuth(appInstance);
+      return initializedAuth;
+    } catch (err) {
+      console.warn('Firebase Auth initialization notice:', err);
+      return null;
+    } finally {
+      pendingAuthInit = null;
+    }
+  })();
+
+  return pendingAuthInit;
 };
 
-export const app = initFirebaseApp();
-export const db = initFirestoreIfConfigured() as Firestore;
+export const getFirebaseAuth = (): Auth | null => {
+  return initializedAuth;
+};
+
+export const app: FirebaseApp | null = null;
+export const db: Firestore | null = null;
 
 export const FEATURE_FLAGS = {
   ENABLE_ADMIN_UI: true

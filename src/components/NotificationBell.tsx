@@ -12,16 +12,58 @@ import {
   ShieldCheck
 } from 'lucide-react';
 import { PushAnnouncement } from '../types/platform';
-import {
-  subscribeToAnnouncements,
-  getReadNoticeIds,
-  markNoticeAsRead,
-  getNotificationPermission,
-  requestPushPermissionAndGetToken,
-  showLocalTestNotification,
-  getSavedDeviceToken
-} from '../services/fcmService';
 import { useAuth } from '../context/AuthContext';
+
+const FCM_TOKEN_KEY = 'isezerano_fcm_device_token';
+const FCM_READ_KEY = 'isezerano_read_notices_cache';
+const FCM_ANNOUNCEMENTS_KEY = 'isezerano_announcements_cache';
+
+const getReadNoticeIdsSync = (): string[] => {
+  if (typeof localStorage === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(FCM_READ_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+};
+
+const markNoticeAsReadSync = (noticeId: string): void => {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    const existing = getReadNoticeIdsSync();
+    if (!existing.includes(noticeId)) {
+      localStorage.setItem(FCM_READ_KEY, JSON.stringify([...existing, noticeId].slice(-100)));
+    }
+  } catch {
+    // ignore storage errors
+  }
+};
+
+const getNotificationPermissionSync = (): NotificationPermission | 'unsupported' => {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return 'unsupported';
+  if (!('Notification' in window) || !('serviceWorker' in navigator)) return 'unsupported';
+  return Notification.permission;
+};
+
+const getSavedDeviceTokenSync = (): string | null => {
+  if (typeof localStorage === 'undefined') return null;
+  try {
+    return localStorage.getItem(FCM_TOKEN_KEY);
+  } catch {
+    return null;
+  }
+};
+
+const getCachedAnnouncementsSync = (): PushAnnouncement[] => {
+  if (typeof localStorage === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(FCM_ANNOUNCEMENTS_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+};
 
 interface NotificationBellProps {
   onSelectAnnouncement?: (announcement: PushAnnouncement) => void;
@@ -31,25 +73,53 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
   onSelectAnnouncement
 }) => {
   const { user } = useAuth();
-  const [announcements, setAnnouncements] = useState<PushAnnouncement[]>([]);
-  const [readIds, setReadIds] = useState<string[]>(() => getReadNoticeIds());
+  const [announcements, setAnnouncements] = useState<PushAnnouncement[]>(() =>
+    getCachedAnnouncementsSync()
+  );
+  const [readIds, setReadIds] = useState<string[]>(() => getReadNoticeIdsSync());
   const [isOpen, setIsOpen] = useState(false);
-  const [permission, setPermission] = useState<string>(() => getNotificationPermission());
+  const [permission, setPermission] = useState<string>(() => getNotificationPermissionSync());
   const [isEnabling, setIsEnabling] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
-  // Subscribe to real-time announcements
+  // Lazy-subscribe to announcements after idle (or immediately when bell is opened)
   useEffect(() => {
-    const unsubscribe = subscribeToAnnouncements((items) => {
-      setAnnouncements(items);
-    });
-    return () => unsubscribe();
-  }, []);
+    let active = true;
+    let unsubscribe: (() => void) | null = null;
+    let timerId: number | undefined;
+
+    const attachSubscription = () => {
+      import('../services/fcmService')
+        .then(({ subscribeToAnnouncements }) => {
+          if (!active) return;
+          unsubscribe = subscribeToAnnouncements((items) => {
+            if (active) setAnnouncements(items);
+          });
+        })
+        .catch(() => {
+          // ignore network load errors
+        });
+    };
+
+    if (isOpen) {
+      attachSubscription();
+    } else if (typeof window !== 'undefined') {
+      timerId = window.setTimeout(attachSubscription, 2500);
+    }
+
+    return () => {
+      active = false;
+      if (timerId !== undefined && typeof window !== 'undefined') {
+        window.clearTimeout(timerId);
+      }
+      if (unsubscribe) unsubscribe();
+    };
+  }, [isOpen]);
 
   // Update permission status
   useEffect(() => {
-    setPermission(getNotificationPermission());
+    setPermission(getNotificationPermissionSync());
   }, [isOpen]);
 
   // Close dropdown on outside click
@@ -73,8 +143,8 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
   const unreadCount = announcements.filter((a) => !readIds.includes(a.id)).length;
 
   const handleOpenNotice = (announcement: PushAnnouncement) => {
-    markNoticeAsRead(announcement.id);
-    setReadIds(getReadNoticeIds());
+    markNoticeAsReadSync(announcement.id);
+    setReadIds(getReadNoticeIdsSync());
     setIsOpen(false);
     if (onSelectAnnouncement) {
       onSelectAnnouncement(announcement);
@@ -82,33 +152,65 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
   };
 
   const handleMarkAllRead = () => {
-    announcements.forEach((a) => markNoticeAsRead(a.id));
-    setReadIds(getReadNoticeIds());
+    announcements.forEach((a) => markNoticeAsReadSync(a.id));
+    setReadIds(getReadNoticeIdsSync());
   };
 
-  // Auto-sync device token if notification permission is already granted
+  // Auto-sync device token after idle if notification permission is already granted
   useEffect(() => {
-    if (permission === 'granted') {
-      const savedToken = getSavedDeviceToken();
-      if (!savedToken) {
-        requestPushPermissionAndGetToken(user).catch(() => {});
+    if (permission !== 'granted') return;
+    const savedToken = getSavedDeviceTokenSync();
+    if (savedToken) return;
+
+    const timer = typeof window !== 'undefined'
+      ? window.setTimeout(() => {
+          import('../services/fcmService')
+            .then(({ requestPushPermissionAndGetToken }) =>
+              requestPushPermissionAndGetToken(user)
+            )
+            .catch(() => {});
+        }, 3000)
+      : undefined;
+
+    return () => {
+      if (timer !== undefined && typeof window !== 'undefined') {
+        window.clearTimeout(timer);
       }
-    }
+    };
   }, [user, permission]);
 
   const handleEnablePush = async () => {
     setIsEnabling(true);
     setFeedback(null);
-    const res = await requestPushPermissionAndGetToken(user);
-    setIsEnabling(false);
-    setPermission(getNotificationPermission());
+    try {
+      const { requestPushPermissionAndGetToken } = await import('../services/fcmService');
+      const res = await requestPushPermissionAndGetToken(user);
+      setIsEnabling(false);
+      setPermission(getNotificationPermissionSync());
 
-    if (res.success) {
-      setFeedback('Breaking news alerts are enabled on this device!');
-      setTimeout(() => setFeedback(null), 4000);
-    } else {
-      setFeedback(res.error || 'Could not enable push notifications on this browser.');
+      if (res.success) {
+        setFeedback('Breaking news alerts are enabled on this device!');
+        setTimeout(() => setFeedback(null), 4000);
+      } else {
+        setFeedback(res.error || 'Could not enable push notifications on this browser.');
+        setTimeout(() => setFeedback(null), 5000);
+      }
+    } catch {
+      setIsEnabling(false);
+      setFeedback('Could not enable push notifications on this browser.');
       setTimeout(() => setFeedback(null), 5000);
+    }
+  };
+
+  const handleShowTestAlert = async () => {
+    try {
+      const { showLocalTestNotification } = await import('../services/fcmService');
+      await showLocalTestNotification(
+        'ISEZERANO ONLINE',
+        'News alerts are active and working on this device.'
+      );
+    } catch {
+      // ignore
     }
   };
 
@@ -126,7 +228,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
     }
   };
 
-  const hasDeviceToken = Boolean(getSavedDeviceToken());
+  const hasDeviceToken = Boolean(getSavedDeviceTokenSync());
 
   return (
     <div className="relative" ref={dropdownRef}>
@@ -255,12 +357,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
             ) : (
               <button
                 type="button"
-                onClick={() => {
-                  showLocalTestNotification(
-                    'ISEZERANO ONLINE',
-                    'News alerts are active and working on this device.'
-                  );
-                }}
+                onClick={handleShowTestAlert}
                 className="w-full py-1.5 px-3 border text-[10px] font-bold transition-all flex items-center justify-center space-x-1.5 cursor-pointer hover:opacity-90"
                 style={{
                   backgroundColor: 'var(--app-card-bg)',

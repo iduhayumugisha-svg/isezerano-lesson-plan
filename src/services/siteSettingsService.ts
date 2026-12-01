@@ -1,11 +1,4 @@
-import {
-  doc,
-  getDoc,
-  setDoc,
-  onSnapshot,
-  deleteField
-} from 'firebase/firestore';
-import { db, getFirebaseAuth } from '../config/firebase';
+import { initFirestoreAsync, getFirebaseAuthAsync } from '../config/firebase';
 import {
   AdsSettings,
   DEFAULT_ADS_SETTINGS,
@@ -75,15 +68,21 @@ export const normalizeAdsSettingsPayload = (
   );
 
   let vignetteAd = normalizeVignetteAdConfig(remoteData.vignetteAd);
-  if (!remoteData.vignetteAd) {
+  if (remoteData.vignetteAd) {
+    vignetteAd = {
+      ...vignetteAd,
+      zoneId: vignetteAd.zoneId || DEFAULT_MONETAG_VIGNETTE_CONFIG.zoneId,
+      scriptUrl: vignetteAd.scriptUrl || DEFAULT_MONETAG_VIGNETTE_CONFIG.scriptUrl
+    };
+  } else {
     const fromGlobal = extractLegacyVignetteFromSnippet(globalScripts.code);
     const fromHeader = extractLegacyVignetteFromSnippet(belowHeaderAd.code);
     const extracted = fromGlobal || fromHeader;
     if (extracted) {
       vignetteAd = {
         enabled: Boolean(fromGlobal ? globalScripts.enabled : belowHeaderAd.enabled),
-        zoneId: extracted.zoneId,
-        scriptUrl: extracted.scriptUrl,
+        zoneId: extracted.zoneId || DEFAULT_MONETAG_VIGNETTE_CONFIG.zoneId,
+        scriptUrl: extracted.scriptUrl || DEFAULT_MONETAG_VIGNETTE_CONFIG.scriptUrl,
         mobileEnabled: fromGlobal ? globalScripts.mobileEnabled : true,
         desktopEnabled: fromGlobal ? globalScripts.desktopEnabled : true
       };
@@ -263,7 +262,9 @@ export const getAdsSettings = async (forceRefresh = false): Promise<AdsSettings>
         return merged;
       }
 
+      const db = await initFirestoreAsync();
       if (db) {
+        const { doc, getDoc } = await import('firebase/firestore');
         const docRef = doc(db, 'appSettings', 'ads');
         const snap = await getDoc(docRef);
         if (snap.exists()) {
@@ -292,7 +293,7 @@ export const saveAdsSettings = async (
   settings: AdsSettings,
   adminUid: string
 ): Promise<{ success: boolean; error?: string; isLocalFallback?: boolean }> => {
-  const auth = getFirebaseAuth();
+  const auth = await getFirebaseAuthAsync();
   const currentUser = auth?.currentUser;
   if (!currentUser || !isAuthorizedAdminEmail(currentUser.email)) {
     return {
@@ -342,8 +343,10 @@ export const saveAdsSettings = async (
   }
   notifyAdsSubscribers(payload);
 
+  const db = await initFirestoreAsync();
   if (db) {
     try {
+      const { doc, setDoc, deleteField } = await import('firebase/firestore');
       const docRef = doc(db, 'appSettings', 'ads');
       await setDoc(
         docRef,
@@ -369,6 +372,8 @@ export const saveAdsSettings = async (
   return { success: true, isLocalFallback: true };
 };
 
+let pendingAdsSnapshotTimer: ReturnType<typeof setTimeout> | null = null;
+
 export const subscribeToAdsSettings = (
   onUpdate: (settings: AdsSettings) => void
 ): (() => void) => {
@@ -377,36 +382,53 @@ export const subscribeToAdsSettings = (
     onUpdate(sharedAdsSettings);
   }
 
-  if (db && !sharedAdsUnsubscribe && !suppressAdsSnapshotForTests) {
-    try {
-      const docRef = doc(db, 'appSettings', 'ads');
-      sharedAdsUnsubscribe = onSnapshot(
-        docRef,
-        (snap) => {
-          if (snap.exists()) {
-            const merged = normalizeAdsSettingsPayload(snap.data() as Partial<AdsSettings>);
-            try {
-              localStorage.setItem(ADS_STORAGE_KEY, JSON.stringify(merged));
-            } catch {
-              // ignore
-            }
-            notifyAdsSubscribers(merged);
+  if (!sharedAdsUnsubscribe && !suppressAdsSnapshotForTests && !pendingAdsSnapshotTimer) {
+    pendingAdsSnapshotTimer = setTimeout(() => {
+      pendingAdsSnapshotTimer = null;
+      if (sharedAdsSubscribers.size === 0 || sharedAdsUnsubscribe || suppressAdsSnapshotForTests) {
+        return;
+      }
+      Promise.all([initFirestoreAsync(), import('firebase/firestore')])
+        .then(([db, { doc, onSnapshot }]) => {
+          if (!db || sharedAdsSubscribers.size === 0 || sharedAdsUnsubscribe || suppressAdsSnapshotForTests) {
+            return;
           }
-        },
-        (error) => {
-          console.warn('Ads snapshot listener error:', error);
-        }
-      );
-    } catch (err) {
-      console.warn('Failed to subscribe to ads settings:', err);
-    }
+          const docRef = doc(db, 'appSettings', 'ads');
+          sharedAdsUnsubscribe = onSnapshot(
+            docRef,
+            (snap) => {
+              if (snap.exists()) {
+                const merged = normalizeAdsSettingsPayload(snap.data() as Partial<AdsSettings>);
+                try {
+                  localStorage.setItem(ADS_STORAGE_KEY, JSON.stringify(merged));
+                } catch {
+                  // ignore
+                }
+                notifyAdsSubscribers(merged);
+              }
+            },
+            (error) => {
+              console.warn('Ads snapshot listener error:', error);
+            }
+          );
+        })
+        .catch((err) => {
+          console.warn('Failed to subscribe to ads settings:', err);
+        });
+    }, 350);
   }
 
   return () => {
     sharedAdsSubscribers.delete(onUpdate);
-    if (sharedAdsSubscribers.size === 0 && sharedAdsUnsubscribe) {
-      sharedAdsUnsubscribe();
-      sharedAdsUnsubscribe = null;
+    if (sharedAdsSubscribers.size === 0) {
+      if (pendingAdsSnapshotTimer) {
+        clearTimeout(pendingAdsSnapshotTimer);
+        pendingAdsSnapshotTimer = null;
+      }
+      if (sharedAdsUnsubscribe) {
+        sharedAdsUnsubscribe();
+        sharedAdsUnsubscribe = null;
+      }
     }
   };
 };

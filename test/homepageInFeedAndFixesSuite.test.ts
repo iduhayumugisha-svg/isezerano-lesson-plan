@@ -303,7 +303,7 @@ async function testRuntimeMonetagExecutionAndContainerPopunderBlocking(): Promis
 
     // Vignette, In-Page Push & <meta name="monetag"> mount cleanly; unauthorized quge5 does NOT
     assert.ok(
-      dom.window.document.head.querySelector(`script[src="${VERIFIED_MONETAG_PRESETS.vignette.scriptUrl}"]`),
+      dom.window.document.querySelector(`script[src="${VERIFIED_MONETAG_PRESETS.vignette.scriptUrl}"]`),
       'Monetag Vignette script must execute when enabled'
     );
     assert.ok(

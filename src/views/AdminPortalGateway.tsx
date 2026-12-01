@@ -30,7 +30,7 @@ interface AdminPortalGatewayProps {
 export const AdminPortalGateway: React.FC<AdminPortalGatewayProps> = ({ 
   onNavigate 
 }) => {
-  const { user, isAdmin, signInWithGoogle, signOutUser } = useAuth();
+  const { user, isAdmin, signInWithGoogle, signOutUser, ensureAuthSession } = useAuth();
   const { logoUrl, logoSettings, branding, typography } = useWebsiteDesign();
   
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -46,7 +46,8 @@ export const AdminPortalGateway: React.FC<AdminPortalGatewayProps> = ({
 
   useEffect(() => {
     setFirebaseReady(isFirebaseConfigured());
-  }, []);
+    ensureAuthSession();
+  }, [ensureAuthSession]);
 
   // If an unauthorized account signs in, deny access and return to the public news site.
   useEffect(() => {

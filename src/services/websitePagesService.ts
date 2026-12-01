@@ -1,6 +1,5 @@
-import { doc, getDoc, setDoc, onSnapshot } from 'firebase/firestore';
 import { EditablePageId, WebsitePageContent } from '../types/platform';
-import { initFirestoreIfConfigured } from '../config/firebase';
+import { initFirestoreAsync } from '../config/firebase';
 
 const PAGE_STORAGE_PREFIX = 'isezerano_page_v2_';
 const LEGACY_PAGE_STORAGE_PREFIX = 'isezerano_page_v1_';
@@ -215,9 +214,10 @@ export const getPageContent = async (pageId: EditablePageId): Promise<WebsitePag
     // ignore
   }
 
-  const db = initFirestoreIfConfigured();
+  const db = await initFirestoreAsync();
   if (db) {
     try {
+      const { doc, getDoc } = await import('firebase/firestore');
       const docRef = doc(db, 'website_pages', pageId);
       const snap = await getDoc(docRef);
       if (snap.exists()) {
@@ -273,33 +273,40 @@ export const subscribeToPageContent = (
   pageId: EditablePageId,
   onUpdate: (page: WebsitePageContent) => void
 ): (() => void) => {
-  const db = initFirestoreIfConfigured();
-  if (!db) return () => {};
+  let cancelled = false;
+  let unsubscribe = () => {};
 
-  try {
-    const docRef = doc(db, 'website_pages', pageId);
-    return onSnapshot(
-      docRef,
-      (snap) => {
-        if (snap.exists()) {
-          const remote = snap.data() as WebsitePageContent;
-          const normalized = normalizeLoadedPage(pageId, remote);
-          try {
-            localStorage.setItem(`${PAGE_STORAGE_PREFIX}${pageId}`, JSON.stringify(normalized));
-          } catch {
-            // ignore
+  Promise.all([initFirestoreAsync(), import('firebase/firestore')])
+    .then(([db, { doc, onSnapshot }]) => {
+      if (cancelled || !db) return;
+      const docRef = doc(db, 'website_pages', pageId);
+      unsubscribe = onSnapshot(
+        docRef,
+        (snap) => {
+          if (snap.exists()) {
+            const remote = snap.data() as WebsitePageContent;
+            const normalized = normalizeLoadedPage(pageId, remote);
+            try {
+              localStorage.setItem(`${PAGE_STORAGE_PREFIX}${pageId}`, JSON.stringify(normalized));
+            } catch {
+              // ignore
+            }
+            onUpdate(normalized);
           }
-          onUpdate(normalized);
+        },
+        (error) => {
+          console.warn(`Real-time subscription error for page ${pageId}:`, error);
         }
-      },
-      (error) => {
-        console.warn(`Real-time subscription error for page ${pageId}:`, error);
-      }
-    );
-  } catch (err) {
-    console.warn(`Failed to attach snapshot listener for page ${pageId}:`, err);
-    return () => {};
-  }
+      );
+    })
+    .catch((err) => {
+      console.warn(`Failed to attach snapshot listener for page ${pageId}:`, err);
+    });
+
+  return () => {
+    cancelled = true;
+    unsubscribe();
+  };
 };
 
 /**
@@ -336,9 +343,10 @@ export const savePageContent = async (
     );
   }
 
-  const db = initFirestoreIfConfigured();
+  const db = await initFirestoreAsync();
   if (db) {
     try {
+      const { doc, setDoc } = await import('firebase/firestore');
       const docRef = doc(db, 'website_pages', page.id);
       await setDoc(docRef, updatedPage);
       return { success: true };

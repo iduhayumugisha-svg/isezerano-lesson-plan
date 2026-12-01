@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AdsSettings } from '../types/platform';
+import { AdsSettings, VERIFIED_MONETAG_PRESETS } from '../types/platform';
 import {
   getAdsSettings,
   getCachedAdsSettingsSync,
@@ -25,9 +25,13 @@ export const __resetMonetagVignetteCacheForTests = (): void => {
 
 /**
  * Dedicated Monetag Vignette Banner controller (overlay/interstitial format).
- * Executes cleanly at most once per session/config across React SPA navigation,
- * never creates an inline box below the website header, suppresses execution inside
- * cross-origin/local preview iframes, respects mobile/desktop toggles, and never runs on /admin.
+ * Connected to Admin `vignetteAd` settings with official Zone ID (12322670) and
+ * Script URL (https://n6wxm.com/vignette.min.js).
+ * - Loads at most once per session/config across React SPA navigation
+ * - Excluded from /admin and administrative routes
+ * - Cleans up if disabled in Admin or Master Ads is turned off
+ * - Supports both desktop and mobile viewports per Admin device toggles
+ * - Suppresses execution inside cross-origin/local preview iframes
  */
 export const MonetagVignetteBanner: React.FC<MonetagVignetteBannerProps> = ({ currentPage }) => {
   const [adsSettings, setAdsSettings] = useState<AdsSettings>(() => getCachedAdsSettingsSync());
@@ -53,37 +57,51 @@ export const MonetagVignetteBanner: React.FC<MonetagVignetteBannerProps> = ({ cu
   }, []);
 
   const vignette = normalizeVignetteAdConfig(adsSettings.vignetteAd);
+  const resolvedZoneId = vignette.zoneId || VERIFIED_MONETAG_PRESETS.vignette.zoneId;
+  const resolvedScriptUrl = vignette.scriptUrl || VERIFIED_MONETAG_PRESETS.vignette.scriptUrl;
 
   useEffect(() => {
     if (typeof document === 'undefined' || typeof window === 'undefined') return;
     const isAdminRoute =
       currentPage === 'admin' || window.location.pathname.toLowerCase().startsWith('/admin');
-    if (isAdminRoute) return;
+
+    const cleanupInjectedVignette = () => {
+      document
+        .querySelectorAll('script[data-isezerano-vignette="true"]')
+        .forEach((node) => node.remove());
+      executedVignetteKeys.clear();
+    };
+
+    if (isAdminRoute) {
+      cleanupInjectedVignette();
+      return;
+    }
 
     installIntrusivePopunderDomGuard();
 
     if (!shouldExecuteThirdPartyAdScripts()) return;
-    if (!adsSettings.masterEnabled || !vignette.enabled) return;
-    if (!vignette.scriptUrl || !isSafeAdScriptUrl(vignette.scriptUrl)) return;
+    if (!adsSettings.masterEnabled || !vignette.enabled) {
+      cleanupInjectedVignette();
+      return;
+    }
+    if (!resolvedScriptUrl || !isSafeAdScriptUrl(resolvedScriptUrl)) return;
 
     const isMobileViewport = window.innerWidth < 768;
     if (isMobileViewport && !vignette.mobileEnabled) return;
     if (!isMobileViewport && !vignette.desktopEnabled) return;
 
-    const execKey = `${vignette.scriptUrl}::zone:${vignette.zoneId || 'default'}`;
+    const execKey = `${resolvedScriptUrl}::zone:${resolvedZoneId}`;
     if (executedVignetteKeys.has(execKey)) {
       return;
     }
 
     const script = document.createElement('script');
-    script.src = vignette.scriptUrl;
+    script.dataset.zone = resolvedZoneId;
+    script.setAttribute('data-zone', resolvedZoneId);
+    script.src = resolvedScriptUrl;
     script.async = true;
     script.referrerPolicy = 'no-referrer-when-downgrade';
     script.setAttribute('data-isezerano-vignette', 'true');
-    if (vignette.zoneId) {
-      script.dataset.zone = vignette.zoneId;
-      script.setAttribute('data-zone', vignette.zoneId);
-    }
 
     if (shouldSkipDuplicateOverlayScript(script)) {
       executedVignetteKeys.add(execKey);
@@ -95,14 +113,15 @@ export const MonetagVignetteBanner: React.FC<MonetagVignetteBannerProps> = ({ cu
     };
 
     executedVignetteKeys.add(execKey);
-    const targetParent = document.head || document.documentElement || document.body;
+    const targetParent =
+      [document.documentElement, document.body].filter(Boolean).pop() || document.head;
     targetParent?.appendChild(script);
   }, [
     currentPage,
     adsSettings.masterEnabled,
     vignette.enabled,
-    vignette.zoneId,
-    vignette.scriptUrl,
+    resolvedZoneId,
+    resolvedScriptUrl,
     vignette.mobileEnabled,
     vignette.desktopEnabled
   ]);

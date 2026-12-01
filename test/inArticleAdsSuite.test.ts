@@ -198,10 +198,14 @@ function testConfigNormalizationValidationAndSecurity(): void {
   const unsafeAnalysis = analyzeAdCodeSnippet(`<script src="javascript:alert(1)"></script><a href="javascript:void(0)">click</a>`);
   assert.equal(unsafeAnalysis.hasUnsafeUrls, true);
 
-  // Vignette, In-Page Push & Opt-In Onclick normalizers (all disabled by default)
+  // Vignette, In-Page Push & Opt-In Onclick normalizers (all disabled by default; Vignette defaults pre-filled)
   const defaultVignette = normalizeVignetteAdConfig(undefined);
   assert.deepEqual(defaultVignette, DEFAULT_MONETAG_VIGNETTE_CONFIG);
   assert.equal(defaultVignette.enabled, false);
+  assert.equal(defaultVignette.zoneId, '12322670');
+  assert.equal(defaultVignette.scriptUrl, 'https://n6wxm.com/vignette.min.js');
+  assert.equal(defaultVignette.desktopEnabled, true);
+  assert.equal(defaultVignette.mobileEnabled, true);
 
   const defaultInPagePush = normalizeInPagePushAdConfig(undefined);
   assert.deepEqual(defaultInPagePush, DEFAULT_MONETAG_IN_PAGE_PUSH_CONFIG);
@@ -617,7 +621,7 @@ async function testGlobalAdScriptsVignetteAndPreviewSuppressionRuntime(): Promis
   (globalThis as any).window = dom.window;
 
   const container = dom.window.document.getElementById('root')!;
-  const root = createRoot(container);
+  let root = createRoot(container);
 
   try {
     // 1. Admin route must NEVER execute any Monetag or global ad scripts
@@ -630,11 +634,12 @@ async function testGlobalAdScriptsVignetteAndPreviewSuppressionRuntime(): Promis
       )
     );
     await new Promise((r) => setTimeout(r, 100));
-    assert.equal(dom.window.document.head.querySelectorAll('script[data-isezerano-vignette]').length, 0);
+    assert.equal(dom.window.document.querySelectorAll('script[data-isezerano-vignette]').length, 0);
     assert.equal(dom.window.document.head.querySelectorAll('script[data-isezerano-global-ad]').length, 0);
     assert.equal(dom.window.document.head.querySelectorAll('meta[name="monetag"]').length, 0);
 
-    // 2. Public route injects <meta name="monetag">, Vignette, In-Page Push & global helper once cleanly; Onclick remains OFF
+    // 2. Public route injects <meta name="monetag">, Vignette (desktop & mobile), In-Page Push & global helper once cleanly; Onclick remains OFF
+    (dom.window as any).innerWidth = 1280;
     root.render(
       React.createElement(
         React.Fragment,
@@ -648,7 +653,10 @@ async function testGlobalAdScriptsVignetteAndPreviewSuppressionRuntime(): Promis
       dom.window.document.head.querySelector('meta[name="monetag"]')?.getAttribute('content'),
       'verify-monetag-999'
     );
-    assert.equal(dom.window.document.head.querySelectorAll('script[data-isezerano-vignette="true"]').length, 1);
+    const vignetteScripts = dom.window.document.querySelectorAll('script[data-isezerano-vignette="true"]');
+    assert.equal(vignetteScripts.length, 1);
+    assert.equal(vignetteScripts[0].getAttribute('data-zone'), '12322670');
+    assert.equal(vignetteScripts[0].getAttribute('src'), 'https://n6wxm.com/vignette.min.js');
     assert.equal(
       dom.window.document.head.querySelectorAll('script[data-isezerano-global-ad="monetag-in-page-push"]').length,
       1
@@ -658,7 +666,8 @@ async function testGlobalAdScriptsVignetteAndPreviewSuppressionRuntime(): Promis
       0
     );
 
-    // 3. Re-navigating across public pages does NOT duplicate scripts or <meta name="monetag">
+    // 3. Re-navigating across public pages (including mobile viewport) does NOT duplicate scripts or <meta name="monetag">
+    (dom.window as any).innerWidth = 375;
     root.render(
       React.createElement(
         React.Fragment,
@@ -669,11 +678,65 @@ async function testGlobalAdScriptsVignetteAndPreviewSuppressionRuntime(): Promis
     );
     await new Promise((r) => setTimeout(r, 100));
     assert.equal(dom.window.document.head.querySelectorAll('meta[name="monetag"]').length, 1);
-    assert.equal(dom.window.document.head.querySelectorAll('script[data-isezerano-vignette="true"]').length, 1);
+    assert.equal(dom.window.document.querySelectorAll('script[data-isezerano-vignette="true"]').length, 1);
     assert.equal(
       dom.window.document.head.querySelectorAll('script[data-isezerano-global-ad="monetag-in-page-push"]').length,
       1
     );
+
+    // 4. Navigating to /admin cleans up injected Vignette script and prevents execution
+    root.render(
+      React.createElement(MonetagVignetteBanner, { currentPage: 'admin' })
+    );
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(dom.window.document.querySelectorAll('script[data-isezerano-vignette="true"]').length, 0);
+
+    // 5. Fresh mobile mount when Vignette is disabled in Admin never injects script
+    root.unmount();
+    await new Promise((r) => setTimeout(r, 20));
+    __resetMonetagVignetteCacheForTests();
+    __resetAdsSettingsCacheForTests();
+    __resetPopunderGuardAndOverlayCacheForTests();
+    const disabledVignetteSettings: AdsSettings = {
+      ...seededSettings,
+      vignetteAd: { ...seededSettings.vignetteAd!, enabled: false }
+    };
+    (globalThis as any).localStorage = {
+      getItem: (key: string) =>
+        key === 'isezerano_ads_settings' ? JSON.stringify(disabledVignetteSettings) : null,
+      setItem: () => undefined,
+      removeItem: () => undefined
+    };
+    (globalThis as any).fetch = async () => ({
+      ok: true,
+      json: async () => ({ fields: toFirestoreRestFields(disabledVignetteSettings).mapValue.fields })
+    });
+    root = createRoot(container);
+    root.render(React.createElement(MonetagVignetteBanner, { currentPage: 'home' }));
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(dom.window.document.querySelectorAll('script[data-isezerano-vignette="true"]').length, 0);
+
+    // 6. Fresh mobile mount (375px) when Vignette is enabled injects script cleanly
+    root.unmount();
+    await new Promise((r) => setTimeout(r, 20));
+    __resetMonetagVignetteCacheForTests();
+    __resetAdsSettingsCacheForTests();
+    __resetPopunderGuardAndOverlayCacheForTests();
+    (globalThis as any).localStorage = {
+      getItem: (key: string) =>
+        key === 'isezerano_ads_settings' ? JSON.stringify(seededSettings) : null,
+      setItem: () => undefined,
+      removeItem: () => undefined
+    };
+    (globalThis as any).fetch = async () => ({
+      ok: true,
+      json: async () => ({ fields: toFirestoreRestFields(seededSettings).mapValue.fields })
+    });
+    (dom.window as any).innerWidth = 375;
+    root = createRoot(container);
+    root.render(React.createElement(MonetagVignetteBanner, { currentPage: 'about' }));
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(dom.window.document.querySelectorAll('script[data-isezerano-vignette="true"]').length, 1);
   } finally {
     root.unmount();
     await new Promise((r) => setTimeout(r, 20));

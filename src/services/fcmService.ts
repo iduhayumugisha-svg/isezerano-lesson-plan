@@ -6,19 +6,7 @@
  * even when visitors are away from the website.
  */
 
-import { 
-  collection, 
-  doc, 
-  getDocs, 
-  getDoc, 
-  setDoc, 
-  deleteDoc, 
-  onSnapshot, 
-  query, 
-  orderBy,
-  limit
-} from 'firebase/firestore';
-import { getFirebaseApp, initFirestoreIfConfigured, getFirebaseAuth } from '../config/firebase';
+import { getFirebaseAppAsync, initFirestoreAsync, getFirebaseAuth, getFirebaseAuthAsync } from '../config/firebase';
 import { PushAnnouncement, DeviceTokenInfo, FcmConfigSettings } from '../types/platform';
 
 const LOCAL_STORAGE_FCM_TOKEN_KEY = 'isezerano_fcm_device_token';
@@ -201,7 +189,7 @@ export const getActiveVapidKey = async (): Promise<string> => {
     const envVapid = (import.meta as any).env?.VITE_FIREBASE_VAPID_KEY;
     if (envVapid && envVapid.trim()) return envVapid.trim();
 
-    const auth = getFirebaseAuth();
+    const auth = getFirebaseAuth() || (await getFirebaseAuthAsync());
     const currentUser = auth?.currentUser;
     const isVerifiedAdmin =
       Boolean(currentUser) &&
@@ -209,11 +197,16 @@ export const getActiveVapidKey = async (): Promise<string> => {
       currentUser?.emailVerified === true &&
       (currentUser?.email || '').trim().toLowerCase() === 'twizerefelix90@gmail.com';
 
-    const db = initFirestoreIfConfigured();
-    if (db && isVerifiedAdmin) {
-      const snap = await getDoc(doc(db, COLLECTIONS.APP_SETTINGS, FCM_CONFIG_DOC));
-      if (snap.exists() && snap.data().vapidKey) {
-        return snap.data().vapidKey.trim();
+    if (isVerifiedAdmin) {
+      const [db, { doc, getDoc }] = await Promise.all([
+        initFirestoreAsync(),
+        import('firebase/firestore')
+      ]);
+      if (db) {
+        const snap = await getDoc(doc(db, COLLECTIONS.APP_SETTINGS, FCM_CONFIG_DOC));
+        if (snap.exists() && snap.data().vapidKey) {
+          return snap.data().vapidKey.trim();
+        }
       }
     }
   } catch (err) {
@@ -257,7 +250,7 @@ export const requestPushPermissionAndGetToken = async (
     }
 
     // 3. Initialize Firebase Messaging
-    const app = getFirebaseApp();
+    const app = await getFirebaseAppAsync();
     if (!app) {
       return {
         success: false,
@@ -322,9 +315,10 @@ export const requestPushPermissionAndGetToken = async (
 
     saveLocalDeviceToken(deviceData);
 
-    const db = initFirestoreIfConfigured();
+    const db = await initFirestoreAsync();
     if (db) {
       try {
+        const { doc, setDoc } = await import('firebase/firestore');
         await setDoc(doc(db, COLLECTIONS.FCM_TOKENS, docId), deviceData, { merge: true });
         console.log('[FCM] Device token registered in Firestore:', docId);
       } catch (fsErr: any) {
@@ -398,17 +392,18 @@ export const showLocalTestNotification = async (title: string, body: string, not
 export const getRegisteredDeviceTokens = async (): Promise<DeviceTokenInfo[]> => {
   const localDevices = getLocalRegisteredDevices();
 
-  const auth = getFirebaseAuth();
+  const auth = getFirebaseAuth() || (await getFirebaseAuthAsync());
   const currentUser = auth?.currentUser;
   const email = (currentUser?.email || '').toLowerCase().trim();
   if (email !== 'twizerefelix90@gmail.com') {
     return [];
   }
 
-  const db = initFirestoreIfConfigured();
+  const db = await initFirestoreAsync();
   if (!db) return localDevices;
 
   try {
+    const { collection, getDocs } = await import('firebase/firestore');
     const snap = await getDocs(collection(db, COLLECTIONS.FCM_TOKENS));
     const remoteDevices: DeviceTokenInfo[] = [];
     snap.forEach((docSnap) => {
@@ -437,10 +432,11 @@ export const removeDeviceToken = async (token: string): Promise<boolean> => {
   removeLocalDeviceToken(token);
   localStorage.removeItem(LOCAL_STORAGE_FCM_TOKEN_KEY);
 
-  const db = initFirestoreIfConfigured();
+  const db = await initFirestoreAsync();
   if (!db) return true;
 
   try {
+    const { doc, deleteDoc } = await import('firebase/firestore');
     const docId = getTokenDocId(token);
     await deleteDoc(doc(db, COLLECTIONS.FCM_TOKENS, docId));
     return true;
@@ -511,9 +507,10 @@ export const sendPushAnnouncement = async (
     saveLocalAnnouncement(announcementDoc);
 
     // 4. Sync announcement to Firestore `announcements` collection (graceful catch)
-    const db = initFirestoreIfConfigured();
+    const db = await initFirestoreAsync();
     if (db) {
       try {
+        const { doc, setDoc } = await import('firebase/firestore');
         await setDoc(doc(db, COLLECTIONS.ANNOUNCEMENTS, noticeId), announcementDoc);
       } catch (fsErr: any) {
         console.warn('[FCM] Note: Announcement saved locally, Firestore sync pending:', fsErr?.message || fsErr);
@@ -589,36 +586,43 @@ export const subscribeToAnnouncements = (
   const localList = getLocalAnnouncements();
   callback(localList);
 
-  const db = initFirestoreIfConfigured();
-  if (!db) {
-    return () => {};
-  }
+  let cancelled = false;
+  let unsubscribe = () => {};
 
-  try {
-    const q = query(collection(db, COLLECTIONS.ANNOUNCEMENTS), orderBy('createdAt', 'desc'), limit(30));
-    const unsubscribe = onSnapshot(q, (snapshot) => {
-      const items: PushAnnouncement[] = [];
-      snapshot.forEach((docSnap) => {
-        items.push(docSnap.data() as PushAnnouncement);
-      });
-      // Merge with local list so nothing is lost
-      const map = new Map<string, PushAnnouncement>();
-      localList.forEach(a => map.set(a.id, a));
-      items.forEach(a => map.set(a.id, a));
-      const merged = Array.from(map.values()).sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-      try {
-        localStorage.setItem(LOCAL_STORAGE_ANNOUNCEMENTS_KEY, JSON.stringify(merged.slice(0, 50)));
-      } catch {}
-      callback(merged);
-    }, (err) => {
-      console.warn('[FCM] Announcements subscription note:', err?.message || err);
+  Promise.all([initFirestoreAsync(), import('firebase/firestore')])
+    .then(([db, { collection, onSnapshot, query, orderBy, limit }]) => {
+      if (cancelled || !db) return;
+      const q = query(collection(db, COLLECTIONS.ANNOUNCEMENTS), orderBy('createdAt', 'desc'), limit(30));
+      unsubscribe = onSnapshot(
+        q,
+        (snapshot) => {
+          const items: PushAnnouncement[] = [];
+          snapshot.forEach((docSnap) => {
+            items.push(docSnap.data() as PushAnnouncement);
+          });
+          // Merge with local list so nothing is lost
+          const map = new Map<string, PushAnnouncement>();
+          localList.forEach(a => map.set(a.id, a));
+          items.forEach(a => map.set(a.id, a));
+          const merged = Array.from(map.values()).sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+          try {
+            localStorage.setItem(LOCAL_STORAGE_ANNOUNCEMENTS_KEY, JSON.stringify(merged.slice(0, 50)));
+          } catch {}
+          callback(merged);
+        },
+        (err) => {
+          console.warn('[FCM] Announcements subscription note:', err?.message || err);
+        }
+      );
+    })
+    .catch((err: any) => {
+      console.warn('[FCM] Could not setup announcements listener:', err?.message || err);
     });
 
-    return unsubscribe;
-  } catch (err: any) {
-    console.warn('[FCM] Could not setup announcements listener:', err?.message || err);
-    return () => {};
-  }
+  return () => {
+    cancelled = true;
+    unsubscribe();
+  };
 };
 
 /**
@@ -626,10 +630,11 @@ export const subscribeToAnnouncements = (
  */
 export const deleteAnnouncement = async (announcementId: string): Promise<boolean> => {
   removeLocalAnnouncement(announcementId);
-  const db = initFirestoreIfConfigured();
+  const db = await initFirestoreAsync();
   if (!db) return true;
 
   try {
+    const { doc, deleteDoc } = await import('firebase/firestore');
     await deleteDoc(doc(db, COLLECTIONS.ANNOUNCEMENTS, announcementId));
     return true;
   } catch (err: any) {
@@ -665,9 +670,10 @@ export const markNoticeAsRead = (noticeId: string): void => {
  */
 export const saveCustomVapidKey = async (vapidKey: string): Promise<void> => {
   localStorage.setItem(LOCAL_STORAGE_VAPID_KEY, vapidKey.trim());
-  const db = initFirestoreIfConfigured();
+  const db = await initFirestoreAsync();
   if (db) {
     try {
+      const { doc, setDoc } = await import('firebase/firestore');
       await setDoc(doc(db, COLLECTIONS.APP_SETTINGS, FCM_CONFIG_DOC), {
         vapidKey: vapidKey.trim(),
         updatedAt: new Date().toISOString()
@@ -685,9 +691,10 @@ export const getAnnouncementById = async (announcementId: string): Promise<PushA
   const localMatch = localList.find(a => a.id === announcementId);
   if (localMatch) return localMatch;
 
-  const db = initFirestoreIfConfigured();
+  const db = await initFirestoreAsync();
   if (!db) return null;
   try {
+    const { doc, getDoc } = await import('firebase/firestore');
     const snap = await getDoc(doc(db, COLLECTIONS.ANNOUNCEMENTS, announcementId));
     if (snap.exists()) {
       const docData = snap.data() as PushAnnouncement;

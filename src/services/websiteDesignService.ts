@@ -1,5 +1,4 @@
-import { doc, getDoc, setDoc, onSnapshot } from 'firebase/firestore';
-import { getAuth } from 'firebase/auth';
+
 import { 
   WebsiteDesignSettings, 
   DEFAULT_WEBSITE_DESIGN,
@@ -24,7 +23,12 @@ import {
   normalizeColorSettings,
   resolveEffectiveColors
 } from '../utils/appearanceUtils';
-import { initFirestoreIfConfigured, getFirebaseApp, CANONICAL_FIREBASE_CONFIG } from '../config/firebase';
+import {
+  initFirestoreAsync,
+  getFirebaseAuthAsync,
+  getFirebaseAppAsync,
+  CANONICAL_FIREBASE_CONFIG
+} from '../config/firebase';
 import { isAuthorizedAdminEmail } from '../context/AuthContext';
 
 const DESIGN_STORAGE_KEY = 'isezerano_website_design';
@@ -312,9 +316,10 @@ export const getWebsiteDesignSettings = async (): Promise<WebsiteDesignSettings>
     // fallback
   }
 
-  const db = initFirestoreIfConfigured();
+  const db = await initFirestoreAsync();
   if (db) {
     try {
+      const { doc, getDoc } = await import('firebase/firestore');
       const docRef = doc(db, 'appSettings', 'website_design');
       const snap = await getDoc(docRef);
       if (snap.exists()) {
@@ -344,32 +349,41 @@ export const getWebsiteDesignSettings = async (): Promise<WebsiteDesignSettings>
 export const subscribeToWebsiteDesign = (
   onUpdate: (settings: WebsiteDesignSettings) => void
 ): (() => void) => {
-  const db = initFirestoreIfConfigured();
-  if (!db) return () => {};
+  let active = true;
+  let unsubscribe: (() => void) | null = null;
 
-  try {
-    const docRef = doc(db, 'appSettings', 'website_design');
-    const unsubscribe = onSnapshot(docRef, (snap) => {
-      if (snap.exists()) {
-        const data = snap.data() as Partial<WebsiteDesignSettings>;
-        const merged = normalizeWebsiteDesignPayload(data, data.versionHistory || []);
+  Promise.all([initFirestoreAsync(), import('firebase/firestore')])
+    .then(([db, { doc, onSnapshot }]) => {
+      if (!active || !db) return;
+      const docRef = doc(db, 'appSettings', 'website_design');
+      unsubscribe = onSnapshot(
+        docRef,
+        (snap) => {
+          if (snap.exists()) {
+            const data = snap.data() as Partial<WebsiteDesignSettings>;
+            const merged = normalizeWebsiteDesignPayload(data, data.versionHistory || []);
 
-        try {
-          localStorage.setItem(DESIGN_STORAGE_KEY, JSON.stringify(merged));
-        } catch {
-          // ignore
+            try {
+              localStorage.setItem(DESIGN_STORAGE_KEY, JSON.stringify(merged));
+            } catch {
+              // ignore
+            }
+            onUpdate(merged);
+          }
+        },
+        (error) => {
+          console.warn('website_design real-time subscription error:', error);
         }
-        onUpdate(merged);
-      }
-    }, (error) => {
-      console.warn('website_design real-time subscription error:', error);
+      );
+    })
+    .catch((err) => {
+      console.warn('Failed to attach website_design snapshot listener:', err);
     });
 
-    return unsubscribe;
-  } catch (err) {
-    console.warn('Failed to attach website_design snapshot listener:', err);
-    return () => {};
-  }
+  return () => {
+    active = false;
+    unsubscribe?.();
+  };
 };
 
 /**
@@ -464,10 +478,13 @@ export const saveWebsiteDesignSettings = async (
   // Apply CSS variables to active document immediately
   applyDesignCssVariables(payload);
 
-  const db = initFirestoreIfConfigured();
+  const db = await initFirestoreAsync();
   if (db) {
     try {
-      const auth = getAuth();
+      const [auth, { doc, setDoc }] = await Promise.all([
+        getFirebaseAuthAsync(),
+        import('firebase/firestore')
+      ]);
       const currentEmail = auth?.currentUser?.email;
       if (!auth?.currentUser || !isAuthorizedAdminEmail(currentEmail)) {
         return {
@@ -514,7 +531,7 @@ export const saveWebsiteDesignSettings = async (
       let message = err?.message || 'Failed to publish design settings to Firestore';
 
       if (code === 'permission-denied') {
-        const auth = getAuth();
+        const auth = await getFirebaseAuthAsync();
         const currentEmail = auth?.currentUser?.email;
         message = `Missing or insufficient permissions for 'appSettings/website_design'. ` +
           `Active account: ${currentEmail || 'Not signed in'}. ` +
@@ -674,15 +691,15 @@ export const uploadAndSaveWebsiteLogo = async (
   }
 
   // 2. Strictly verify twizerefelix90@gmail.com authentication
-  const auth = getAuth();
-  const currentUser = auth.currentUser;
+  const auth = await getFirebaseAuthAsync();
+  const currentUser = auth?.currentUser;
   if (!currentUser || !isAuthorizedAdminEmail(currentUser.email)) {
     const errorMsg = 'Authentication required: Sign in with twizerefelix90@gmail.com to upload or replace the website logo.';
     onProgress?.({ percent: 0, stage: 'error', message: errorMsg });
     return { success: false, error: errorMsg, code: 'auth/unauthenticated' };
   }
 
-  const app = getFirebaseApp();
+  const app = await getFirebaseAppAsync();
   const bucketName = CANONICAL_FIREBASE_CONFIG.storageBucket || 'isezerano-news.firebasestorage.app';
 
   const rawExt = file.name.split('.').pop()?.toLowerCase() || 'png';
@@ -784,7 +801,7 @@ export const uploadAndSaveWebsiteLogo = async (
     message: 'Publishing logo settings to Cloud Firestore database...'
   });
 
-  const db = initFirestoreIfConfigured();
+  const db = await initFirestoreAsync();
   if (!db) {
     const msg = 'Cloud Firestore is not connected. Cannot save persistent website logo.';
     onProgress?.({ percent: 0, stage: 'error', message: msg });
@@ -792,7 +809,10 @@ export const uploadAndSaveWebsiteLogo = async (
   }
 
   try {
-    const currentSettings = await getWebsiteDesignSettings();
+    const [{ doc, setDoc }, currentSettings] = await Promise.all([
+      import('firebase/firestore'),
+      getWebsiteDesignSettings()
+    ]);
     const updatedSettings: WebsiteDesignSettings = stripUndefinedDeep({
       ...currentSettings,
       logo: {
@@ -882,8 +902,8 @@ export const uploadAndSaveWebsiteLogo = async (
 export const removeAndSaveWebsiteLogo = async (
   adminUid: string
 ): Promise<{ success: boolean; error?: string }> => {
-  const auth = getAuth();
-  const currentUser = auth.currentUser;
+  const auth = await getFirebaseAuthAsync();
+  const currentUser = auth?.currentUser;
   if (!currentUser || !isAuthorizedAdminEmail(currentUser.email)) {
     return {
       success: false,
@@ -891,13 +911,16 @@ export const removeAndSaveWebsiteLogo = async (
     };
   }
 
-  const db = initFirestoreIfConfigured();
+  const db = await initFirestoreAsync();
   if (!db) {
     return { success: false, error: 'Cloud Firestore is not connected.' };
   }
 
   try {
-    const currentSettings = await getWebsiteDesignSettings();
+    const [{ doc, setDoc }, currentSettings] = await Promise.all([
+      import('firebase/firestore'),
+      getWebsiteDesignSettings()
+    ]);
     const updatedSettings: WebsiteDesignSettings = stripUndefinedDeep({
       ...currentSettings,
       logo: {
@@ -1142,4 +1165,55 @@ export const applyDesignCssVariables = (settings: WebsiteDesignSettings): void =
   if (logo.updateFavicon && logo.logoUrl) {
     updateBrowserFavicon(logo.logoUrl);
   }
+
+  syncSelectedGoogleFonts([
+    typography.fontFamily,
+    typography.headingFontFamily,
+    typography.websiteNameFontFamily
+  ]);
 };
+
+const GOOGLE_FONT_SPEC_MAP: Array<[RegExp, string]> = [
+  [/EB Garamond/i, 'EB+Garamond:ital,wght@0,400..800;1,400..800'],
+  [/Inter/i, 'Inter:wght@300;400;500;600;700;800'],
+  [/Lato/i, 'Lato:ital,wght@0,400;0,700;1,400'],
+  [/Lora/i, 'Lora:ital,wght@0,400..700;1,400..700'],
+  [/Merriweather/i, 'Merriweather:ital,wght@0,400;0,700;1,400'],
+  [/Montserrat/i, 'Montserrat:wght@400;500;600;700;800'],
+  [/Open Sans/i, 'Open+Sans:wght@400;600;700'],
+  [/Playfair Display/i, 'Playfair+Display:ital,wght@0,400..900;1,400..900'],
+  [/Poppins/i, 'Poppins:wght@400;500;600;700'],
+  [/Roboto/i, 'Roboto:wght@400;500;700'],
+  [/Fira Code/i, 'Fira+Code:wght@400;500;600']
+];
+
+let lastLoadedGoogleFontHref = '';
+
+function syncSelectedGoogleFonts(fontStacks: Array<string | undefined>): void {
+  if (typeof document === 'undefined') return;
+  const combined = fontStacks.filter(Boolean).join(',');
+  if (!combined) return;
+
+  const families: string[] = [];
+  for (const [pattern, spec] of GOOGLE_FONT_SPEC_MAP) {
+    if (pattern.test(combined)) {
+      families.push(`family=${spec}`);
+    }
+  }
+  if (families.length === 0) return;
+
+  const href = `https://fonts.googleapis.com/css2?${families.join('&')}&display=swap`;
+  if (href === lastLoadedGoogleFontHref) return;
+  lastLoadedGoogleFontHref = href;
+
+  let link = document.getElementById('isezerano-dynamic-google-fonts') as HTMLLinkElement | null;
+  if (!link) {
+    link = document.createElement('link');
+    link.id = 'isezerano-dynamic-google-fonts';
+    link.rel = 'stylesheet';
+    document.head.appendChild(link);
+  }
+  if (link.href !== href) {
+    link.href = href;
+  }
+}

@@ -4,8 +4,7 @@
  * Measurement ID: G-XVJBQX90HX
  */
 
-import { doc, setDoc, increment, onSnapshot } from 'firebase/firestore';
-import { getFirebaseConfig, initFirestoreIfConfigured } from '../config/firebase';
+import { getFirebaseConfig, initFirestoreAsync } from '../config/firebase';
 import { DEFAULT_WHATSAPP_NUMBER, formatWhatsAppDisplayNumber, toWaMeDigits } from '../utils/whatsappUtils';
 
 declare global {
@@ -156,22 +155,26 @@ export const trackPageView = (pageName: string, title?: string): void => {
     }
   }
 
-  const db = initFirestoreIfConfigured();
-  if (db) {
-    try {
-      const statsRef = doc(db, 'site_stats', 'counters');
-      setDoc(
-        statsRef,
-        {
-          totalPageViews: increment(1),
-          [`pageViewsByPage.${pageName}`]: increment(1),
-          lastActiveDate: new Date().toISOString()
-        },
-        { merge: true }
-      ).catch(() => {});
-    } catch {
-      // ignore
-    }
+  const scheduleFirestorePageView = () => {
+    Promise.all([initFirestoreAsync(), import('firebase/firestore')])
+      .then(([db, { doc, setDoc, increment }]) => {
+        if (!db) return;
+        const statsRef = doc(db, 'site_stats', 'counters');
+        return setDoc(
+          statsRef,
+          {
+            totalPageViews: increment(1),
+            [`pageViewsByPage.${pageName}`]: increment(1),
+            lastActiveDate: new Date().toISOString()
+          },
+          { merge: true }
+        ).catch(() => {});
+      })
+      .catch(() => {});
+  };
+
+  if (typeof window !== 'undefined') {
+    window.setTimeout(scheduleFirestorePageView, 1500);
   }
 
   try {
@@ -211,23 +214,19 @@ export const trackEvent = (eventName: string, params: Record<string, any> = {}):
     }
   }
 
-  const db = initFirestoreIfConfigured();
-  if (db) {
-    try {
+  Promise.all([initFirestoreAsync(), import('firebase/firestore')])
+    .then(([db, { doc, setDoc, increment }]) => {
+      if (!db) return;
       const statsRef = doc(db, 'site_stats', 'counters');
       const updates: Record<string, any> = {
         lastActiveDate: new Date().toISOString()
       };
-
       if (eventName === 'whatsapp_click') {
         updates.totalWhatsAppClicks = increment(1);
       }
-
-      setDoc(statsRef, updates, { merge: true }).catch(() => {});
-    } catch {
-      // ignore
-    }
-  }
+      return setDoc(statsRef, updates, { merge: true }).catch(() => {});
+    })
+    .catch(() => {});
 
   try {
     const telemetry = loadLocalTelemetry();
@@ -296,39 +295,46 @@ export const getAnalyticsSummary = (): AnalyticsSummary => {
 export const subscribeToSharedAnalytics = (
   onUpdate: (summary: AnalyticsSummary) => void
 ): (() => void) => {
-  const db = initFirestoreIfConfigured();
-  if (!db) return () => {};
+  let active = true;
+  let unsubSnapshot: (() => void) | null = null;
 
-  try {
-    const statsRef = doc(db, 'site_stats', 'counters');
-    return onSnapshot(
-      statsRef,
-      (snap) => {
-        const local = loadLocalTelemetry();
-        if (snap.exists()) {
-          const remote = snap.data();
-          const merged: AnalyticsSummary = {
-            ...local,
-            totalPageViews: Math.max(local.totalPageViews, remote.totalPageViews || 0),
-            totalWhatsAppClicks: Math.max(local.totalWhatsAppClicks, remote.totalWhatsAppClicks || 0),
-            pageViewsByPage: {
-              ...local.pageViewsByPage,
-              ...(remote.pageViewsByPage || {})
-            },
-            lastActiveDate: remote.lastActiveDate || local.lastActiveDate,
-            isGaLoaded: Boolean(typeof window !== 'undefined' && window.__ga4_initialized),
-            measurementId: getFirebaseConfig().measurementId || GA_MEASUREMENT_ID
-          };
-          saveLocalTelemetry(merged);
-          onUpdate(merged);
+  Promise.all([initFirestoreAsync(), import('firebase/firestore')])
+    .then(([db, { doc, onSnapshot }]) => {
+      if (!active || !db) return;
+      const statsRef = doc(db, 'site_stats', 'counters');
+      unsubSnapshot = onSnapshot(
+        statsRef,
+        (snap) => {
+          const local = loadLocalTelemetry();
+          if (snap.exists()) {
+            const remote = snap.data();
+            const merged: AnalyticsSummary = {
+              ...local,
+              totalPageViews: Math.max(local.totalPageViews, remote.totalPageViews || 0),
+              totalWhatsAppClicks: Math.max(local.totalWhatsAppClicks, remote.totalWhatsAppClicks || 0),
+              pageViewsByPage: {
+                ...local.pageViewsByPage,
+                ...(remote.pageViewsByPage || {})
+              },
+              lastActiveDate: remote.lastActiveDate || local.lastActiveDate,
+              isGaLoaded: Boolean(typeof window !== 'undefined' && window.__ga4_initialized),
+              measurementId: getFirebaseConfig().measurementId || GA_MEASUREMENT_ID
+            };
+            saveLocalTelemetry(merged);
+            onUpdate(merged);
+          }
+        },
+        (err) => {
+          console.warn('site_stats subscription notice:', err);
         }
-      },
-      (err) => {
-        console.warn('site_stats subscription notice:', err);
-      }
-    );
-  } catch (err) {
-    console.warn('Failed to attach site_stats subscription:', err);
-    return () => {};
-  }
+      );
+    })
+    .catch((err) => {
+      console.warn('Failed to attach site_stats subscription:', err);
+    });
+
+  return () => {
+    active = false;
+    unsubSnapshot?.();
+  };
 };
