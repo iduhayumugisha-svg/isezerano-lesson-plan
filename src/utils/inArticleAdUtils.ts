@@ -3,6 +3,7 @@ import {
   AdProviderId,
   AdSlotConfig,
   DEFAULT_BELOW_ARTICLE_AD,
+  DEFAULT_BELOW_HEADER_AD,
   DEFAULT_GLOBAL_AD_SCRIPT_CONFIG,
   DEFAULT_HOMEPAGE_IN_FEED_SLOT_POSITIONS,
   DEFAULT_IN_ARTICLE_SLOT_PARAGRAPHS,
@@ -638,6 +639,131 @@ export const normalizeStandardAdSlotConfig = (
     ...raw,
     code: trimCode ? sanitizeAdCodePayload(raw.code, true) : sanitizeAdCodeInput(raw.code)
   };
+};
+
+export const normalizeBelowHeaderAdConfig = (
+  raw?: Partial<AdSlotConfig> | null,
+  trimCode: boolean = true
+): AdSlotConfig => {
+  const base: AdSlotConfig = {
+    ...DEFAULT_BELOW_HEADER_AD,
+    directLinkCard: createDefaultInArticleDirectLinkCardConfig()
+  };
+  if (!raw || typeof raw !== 'object') {
+    return base;
+  }
+
+  const sanitizedContainer = trimCode
+    ? stripIncompatibleContainerAdScripts(raw.code, true)
+    : {
+        cleanedCode: sanitizeAdCodePayload(raw.code, true),
+        removedCount: 0,
+        hadIncompatibleOverlayScript: false
+      };
+  const rawCodeNormalized = sanitizedContainer.cleanedCode;
+  const bareLegacyDirectUrl = extractBareSafeDirectLinkUrl(rawCodeNormalized);
+  const normalizedLabel = sanitizeAdConfigText(raw.label, 'Advertisement', 40);
+
+  let resolvedFormat: AdBannerFormat = 'code';
+  if (raw.adFormat === 'banner' || raw.adFormat === 'code' || raw.adFormat === 'direct_link') {
+    resolvedFormat = raw.adFormat;
+  } else if (bareLegacyDirectUrl) {
+    resolvedFormat = 'direct_link';
+  } else if (raw.type === 'banner' && !rawCodeNormalized && !raw.scriptUrl) {
+    resolvedFormat = 'banner';
+  } else if (raw.type === 'banner') {
+    resolvedFormat = 'banner';
+  }
+
+  const resolvedType = resolvedFormat === 'banner' ? 'banner' : 'code';
+  const rawCleanZone =
+    typeof raw.zoneId === 'string' ? raw.zoneId.replace(/\D/g, '').slice(0, 20) : '';
+  const candidateScriptUrl = typeof raw.scriptUrl === 'string' ? raw.scriptUrl.trim() : '';
+  const isBlockedOverlayScriptUrl =
+    Boolean(candidateScriptUrl) && INCOMPATIBLE_CONTAINER_SCRIPT_PATTERN.test(candidateScriptUrl);
+  const safeScriptUrl =
+    !(trimCode && isBlockedOverlayScriptUrl) && isSafeAdScriptUrl(candidateScriptUrl)
+      ? candidateScriptUrl
+      : '';
+  const cleanZone =
+    trimCode &&
+    (isBlockedOverlayScriptUrl ||
+      /^(?:12322670|123226706|12322744|12321969|313598)$/.test(rawCleanZone))
+      ? ''
+      : rawCleanZone;
+  const safeImageUrl =
+    typeof raw.imageUrl === 'string' && isSafeAdAssetOrClickUrl(raw.imageUrl)
+      ? raw.imageUrl.trim().slice(0, 500)
+      : '';
+  const safeLinkUrl =
+    typeof raw.linkUrl === 'string' && isSafeAdAssetOrClickUrl(raw.linkUrl)
+      ? raw.linkUrl.trim().slice(0, 500)
+      : '';
+
+  const disclosureFallback = normalizeDisclosureLabel(normalizedLabel, 'Sponsored');
+  const directLinkCard = normalizeInArticleDirectLinkCardConfig(
+    raw.directLinkCard,
+    bareLegacyDirectUrl || '',
+    disclosureFallback
+  );
+
+  return {
+    enabled: Boolean(raw.enabled),
+    type: resolvedType,
+    provider: normalizeAdProvider(raw.provider),
+    providerLabel: sanitizeAdConfigText(raw.providerLabel, '', 40),
+    adFormat: resolvedFormat,
+    zoneId: cleanZone,
+    scriptUrl: safeScriptUrl,
+    code: rawCodeNormalized,
+    imageUrl: safeImageUrl,
+    linkUrl: safeLinkUrl,
+    altText: sanitizeAdConfigText(raw.altText, 'Advertisement', 80),
+    directLinkCard,
+    mobileEnabled: raw.mobileEnabled !== false,
+    desktopEnabled: raw.desktopEnabled !== false,
+    label: normalizedLabel,
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : undefined
+  };
+};
+
+export const isBelowHeaderAdRenderable = (slot?: Partial<AdSlotConfig> | null): boolean => {
+  if (!slot || !slot.enabled) return false;
+  const format: AdBannerFormat =
+    slot.adFormat === 'banner' || slot.adFormat === 'code' || slot.adFormat === 'direct_link'
+      ? slot.adFormat
+      : slot.type === 'banner'
+      ? 'banner'
+      : 'code';
+
+  if (format === 'banner') {
+    return isSafeAdAssetOrClickUrl(slot.imageUrl);
+  }
+  if (format === 'direct_link') {
+    const card = slot.directLinkCard;
+    return Boolean(
+      card &&
+        isSafeDirectLinkUrl(card.directLinkUrl) &&
+        typeof card.headline === 'string' &&
+        card.headline.trim().length > 0 &&
+        typeof card.ctaText === 'string' &&
+        card.ctaText.trim().length > 0
+    );
+  }
+  if (extractBareSafeDirectLinkUrl(slot.code)) {
+    return false;
+  }
+  if (
+    INCOMPATIBLE_CONTAINER_SCRIPT_PATTERN.test(slot.code || '') ||
+    INCOMPATIBLE_CONTAINER_SCRIPT_PATTERN.test(slot.scriptUrl || '')
+  ) {
+    return false;
+  }
+  const effectiveCode = resolveBannerSlotCode(slot);
+  if (INCOMPATIBLE_CONTAINER_SCRIPT_PATTERN.test(effectiveCode)) {
+    return false;
+  }
+  return hasRenderableAdCode(effectiveCode);
 };
 
 export const normalizeBelowArticleAdConfig = (
@@ -1433,6 +1559,96 @@ export const validateInArticleSlotConfig = (
   return { isValid: errors.length === 0, errors, warnings };
 };
 
+export const validateBelowHeaderAdConfig = (
+  config: AdSlotConfig,
+  masterEnabled: boolean
+): AdFormatValidationResult => {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const normalized = normalizeBelowHeaderAdConfig(config, false);
+
+  if (!normalized.enabled) {
+    return { isValid: true, errors, warnings };
+  }
+
+  if (!masterEnabled) {
+    warnings.push(
+      'Master Ads Switch is currently OFF — the Header Banner will remain saved, but will NOT appear below the website header until Master Ads is turned ON.'
+    );
+  }
+
+  if (normalized.desktopEnabled === false && normalized.mobileEnabled === false) {
+    errors.push('Select at least one device (Desktop and/or Mobile) for the Header Banner.');
+  }
+
+  const format = normalized.adFormat || (normalized.type === 'banner' ? 'banner' : 'code');
+  if (format === 'banner') {
+    if (isPlaceholderAdImageUrl(config.imageUrl)) {
+      errors.push('Replace the placeholder image URL (e.g. example.com) with a real sponsor banner image URL.');
+    } else if (!isSafeAdAssetOrClickUrl(normalized.imageUrl)) {
+      errors.push('Enter a valid HTTPS Banner Image URL before enabling Image Banner mode.');
+    }
+  } else if (format === 'direct_link') {
+    const card = normalized.directLinkCard;
+    if (!card || !isSafeDirectLinkUrl(card.directLinkUrl)) {
+      errors.push('Enter a valid HTTPS Monetag Direct Link URL (e.g. https://uplcm.com/4/12329910).');
+    }
+    if (!card?.headline?.trim()) {
+      errors.push('Enter a Card Headline before enabling Direct Link Card mode.');
+    }
+    if (!card?.ctaText?.trim()) {
+      errors.push('Enter CTA Button Text (e.g. Learn More) before enabling Direct Link Card mode.');
+    }
+    if (isPlaceholderAdImageUrl(card?.thumbnailUrl)) {
+      warnings.push('Placeholder thumbnail URL (example.com) was ignored; leave Thumbnail URL blank or supply a real HTTPS image.');
+    }
+  } else {
+    const rawCode = config.code || '';
+    const rawScriptUrl = config.scriptUrl || '';
+    const hasSiteWideOverlayScript =
+      /(?:vignette\.min\.js|nap5k\.com\/tag\.min\.js|in-page-push|alwingulla\.com\/88\/tag\.min\.js)/i.test(
+        rawCode
+      ) ||
+      /(?:vignette\.min\.js|nap5k\.com\/tag\.min\.js|in-page-push|alwingulla\.com\/88\/tag\.min\.js)/i.test(
+        rawScriptUrl
+      ) ||
+      /^(?:12322670|123226706|12322744|12321969)$/.test((config.zoneId || '').replace(/\D/g, ''));
+
+    const bareUrl = extractBareSafeDirectLinkUrl(rawCode);
+    const analysis = analyzeAdCodeSnippet(rawCode);
+    const hasZoneScript = Boolean(
+      normalized.scriptUrl && isSafeAdScriptUrl(normalized.scriptUrl)
+    );
+
+    if (hasSiteWideOverlayScript) {
+      errors.push(
+        'Vignette (zone 12322670) and In-Page Push (zone 12322744) are site-wide scripts and cannot run inside the Header Banner container. Keep them in their dedicated Monetag sections.'
+      );
+    } else if (bareUrl) {
+      errors.push(
+        `A bare link (${bareUrl}) cannot run in HTML/JS code mode — switch Format to "Monetag Direct Link Sponsored Card".`
+      );
+    } else if (!hasZoneScript && !hasRenderableAdCode(rawCode)) {
+      errors.push(
+        'Enter an optional HTTPS Banner Script URL (with optional Zone ID), paste HTML/JS banner code, or switch Format to "Monetag Direct Link Sponsored Card" / "Clickable Sponsor Image Banner".'
+      );
+    }
+    if (analysis.hasBareJavaScript) {
+      errors.push(
+        'Raw JavaScript detected without <script>...</script> tags. Wrap the snippet inside <script>...</script> so browsers execute it instead of printing text.'
+      );
+    }
+    if (analysis.hasUnsafeUrls) {
+      errors.push('Unsafe or non-HTTPS script/link URL detected.');
+    }
+    if (analysis.hasIntrusivePopunder) {
+      errors.push('OnClick/Popunder scripts (e.g. quge5.com) are blocked inside the Header Banner.');
+    }
+  }
+
+  return { isValid: errors.length === 0, errors, warnings };
+};
+
 export const validateBelowArticleAdConfig = (
   config: AdSlotConfig,
   masterEnabled: boolean
@@ -1535,8 +1751,10 @@ export interface MisplacedMonetagDetection {
   inPagePushInHeader: ExtractedMonetagTagInfo | null;
   vignetteInHeader: ExtractedMonetagTagInfo | null;
   globalTagInHeader: boolean;
+  vignetteOrPushInBelowHeader: boolean;
   vignetteOrPushInBelowArticle: boolean;
   incompleteInArticleSlots: InArticleAdSlotKey[];
+  incompleteBelowHeaderBanner: boolean;
   incompleteBelowArticleBanner: boolean;
   duplicateInArticleCards: DuplicateInArticleCardGroup[];
 }
@@ -1554,12 +1772,20 @@ export const detectMisplacedMonetagAds = (params: {
   const inPagePushInHeader = extractLegacyInPagePushFromSnippet(params.belowHeaderAd?.code);
   const vignetteInHeader = extractLegacyVignetteFromSnippet(params.belowHeaderAd?.code);
   const headerCode = params.belowHeaderAd?.code || '';
+  const headerScriptUrl = params.belowHeaderAd?.scriptUrl || '';
+  const headerZone = (params.belowHeaderAd?.zoneId || '').replace(/\D/g, '');
   const globalTagInHeader =
     Boolean(params.belowHeaderAd?.enabled) &&
     params.belowHeaderAd?.type === 'code' &&
     /(?:5gvci\.com\/act\/files\/tag\.min\.js|nap5k\.com\/tag\.min\.js|vignette\.min\.js)/i.test(
       headerCode
     );
+  const vignetteOrPushInBelowHeader =
+    Boolean(vignetteInHeader) ||
+    Boolean(inPagePushInHeader) ||
+    INCOMPATIBLE_CONTAINER_SCRIPT_PATTERN.test(headerCode) ||
+    INCOMPATIBLE_CONTAINER_SCRIPT_PATTERN.test(headerScriptUrl) ||
+    /^(?:12322670|123226706|12322744|12321969|313598)$/.test(headerZone);
 
   const rawBelowCode = params.belowArticleAd?.code || '';
   const rawBelowScriptUrl = params.belowArticleAd?.scriptUrl || '';
@@ -1594,6 +1820,10 @@ export const detectMisplacedMonetagAds = (params: {
     cardGroups.values()
   ).filter((group) => group.slots.length > 1);
 
+  const normalizedBelowHeader = normalizeBelowHeaderAdConfig(params.belowHeaderAd, false);
+  const incompleteBelowHeaderBanner =
+    normalizedBelowHeader.enabled && !isBelowHeaderAdRenderable(normalizedBelowHeader);
+
   const normalizedBelowArticle = normalizeBelowArticleAdConfig(params.belowArticleAd, false);
   const incompleteBelowArticleBanner =
     normalizedBelowArticle.enabled && !isBelowArticleAdRenderable(normalizedBelowArticle);
@@ -1604,8 +1834,10 @@ export const detectMisplacedMonetagAds = (params: {
     inPagePushInHeader,
     vignetteInHeader,
     globalTagInHeader,
+    vignetteOrPushInBelowHeader,
     vignetteOrPushInBelowArticle,
     incompleteInArticleSlots,
+    incompleteBelowHeaderBanner,
     incompleteBelowArticleBanner,
     duplicateInArticleCards
   };
@@ -1615,6 +1847,7 @@ export const detectMisplacedMonetagAds = (params: {
 export type AdRuntimePlacementKey =
   | 'vignette'
   | 'inPagePush'
+  | 'below_header'
   | 'below_article'
   | 'inArticle_slot1'
   | 'inArticle_slot2'

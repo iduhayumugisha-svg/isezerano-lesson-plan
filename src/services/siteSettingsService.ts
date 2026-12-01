@@ -17,6 +17,7 @@ import {
   isSafeAdAssetOrClickUrl,
   isSafeAdScriptUrl,
   normalizeBelowArticleAdConfig,
+  normalizeBelowHeaderAdConfig,
   normalizeGlobalAdScriptConfig,
   normalizeHomepageInFeedAdsSettings,
   normalizeInArticleAdsSettings,
@@ -66,11 +67,7 @@ export const normalizeAdsSettingsPayload = (
   }
 
   let globalScripts = normalizeGlobalAdScriptConfig(remoteData.globalScripts, true);
-  let belowHeaderAd = normalizeStandardAdSlotConfig(
-    remoteData.belowHeaderAd,
-    DEFAULT_ADS_SETTINGS.belowHeaderAd,
-    true
-  );
+  let belowHeaderAd = normalizeBelowHeaderAdConfig(remoteData.belowHeaderAd, false);
 
   let vignetteAd = normalizeVignetteAdConfig(remoteData.vignetteAd);
   if (remoteData.vignetteAd) {
@@ -133,16 +130,22 @@ export const normalizeAdsSettingsPayload = (
   const hasDedicatedVignette = Boolean(
     remoteData.vignetteAd && vignetteAd.zoneId && isSafeAdScriptUrl(vignetteAd.scriptUrl)
   );
+  let strippedHeaderOverlay = false;
   if (hasDedicatedVignette) {
     const headerVignette = extractLegacyVignetteFromSnippet(belowHeaderAd.code);
     if (headerVignette) {
+      strippedHeaderOverlay = true;
       const hasBannerFallback =
         belowHeaderAd.type === 'banner' && isSafeAdAssetOrClickUrl(belowHeaderAd.imageUrl);
       belowHeaderAd = {
         ...belowHeaderAd,
         code: headerVignette.cleanedRemainder,
         enabled:
-          headerVignette.cleanedRemainder || hasBannerFallback ? belowHeaderAd.enabled : false
+          headerVignette.cleanedRemainder ||
+          Boolean(belowHeaderAd.scriptUrl) ||
+          hasBannerFallback
+            ? belowHeaderAd.enabled
+            : false
       };
     }
   }
@@ -153,20 +156,28 @@ export const normalizeAdsSettingsPayload = (
   if (hasDedicatedInPagePush) {
     const headerInPagePush = extractLegacyInPagePushFromSnippet(belowHeaderAd.code);
     if (headerInPagePush) {
+      strippedHeaderOverlay = true;
       const hasBannerFallback =
         belowHeaderAd.type === 'banner' && isSafeAdAssetOrClickUrl(belowHeaderAd.imageUrl);
       belowHeaderAd = {
         ...belowHeaderAd,
         code: headerInPagePush.cleanedRemainder,
         enabled:
-          headerInPagePush.cleanedRemainder || hasBannerFallback ? belowHeaderAd.enabled : false
+          headerInPagePush.cleanedRemainder ||
+          Boolean(belowHeaderAd.scriptUrl) ||
+          hasBannerFallback
+            ? belowHeaderAd.enabled
+            : false
       };
     }
   }
 
   return {
     masterEnabled: remoteData.masterEnabled ?? DEFAULT_ADS_SETTINGS.masterEnabled,
-    belowHeaderAd,
+    belowHeaderAd: normalizeBelowHeaderAdConfig(
+      belowHeaderAd,
+      hasDedicatedVignette || hasDedicatedInPagePush || strippedHeaderOverlay
+    ),
     belowArticleAd: normalizeBelowArticleAdConfig(remoteData.belowArticleAd, true),
     aboveFooterAd,
     vignetteAd,
@@ -210,9 +221,11 @@ let pendingAdsFetch: Promise<AdsSettings> | null = null;
 let suppressAdsSnapshotForTests = false;
 let lastAdsSyncSource: 'firestore' | 'local_fallback' | 'default' = 'default';
 let lastBelowArticleVignetteStripped = false;
+let lastBelowHeaderOverlayStripped = false;
 
 export const getAdsSyncSource = (): 'firestore' | 'local_fallback' | 'default' => lastAdsSyncSource;
 export const wasBelowArticleOverlayStripped = (): boolean => lastBelowArticleVignetteStripped;
+export const wasBelowHeaderOverlayStripped = (): boolean => lastBelowHeaderOverlayStripped;
 
 export const __resetAdsSettingsCacheForTests = (suppressSnapshot = false): void => {
   sharedAdsSettings = null;
@@ -220,6 +233,7 @@ export const __resetAdsSettingsCacheForTests = (suppressSnapshot = false): void 
   suppressAdsSnapshotForTests = suppressSnapshot;
   lastAdsSyncSource = 'default';
   lastBelowArticleVignetteStripped = false;
+  lastBelowHeaderOverlayStripped = false;
   sharedAdsSubscribers.clear();
   if (sharedAdsUnsubscribe) {
     sharedAdsUnsubscribe();
@@ -318,6 +332,16 @@ export const getAdsSettings = async (forceRefresh = false): Promise<AdsSettings>
                 restData.belowArticleAd.scriptUrl || ''
               ))
         );
+        lastBelowHeaderOverlayStripped = Boolean(
+          restData.belowHeaderAd &&
+            (restData.vignetteAd || restData.inPagePushAd) &&
+            (/(?:vignette\.min\.js|nap5k\.com\/tag\.min\.js|in-page-push|alwingulla\.com\/88\/tag\.min\.js|quge5\.com)/i.test(
+              restData.belowHeaderAd.code || ''
+            ) ||
+              /(?:vignette\.min\.js|nap5k\.com\/tag\.min\.js|in-page-push|quge5\.com)/i.test(
+                restData.belowHeaderAd.scriptUrl || ''
+              ))
+        );
         const merged = normalizeAdsSettingsPayload(restData);
         lastAdsSyncSource = 'firestore';
         try {
@@ -343,6 +367,16 @@ export const getAdsSettings = async (forceRefresh = false): Promise<AdsSettings>
               ) ||
                 /(?:vignette\.min\.js|nap5k\.com\/tag\.min\.js|in-page-push|quge5\.com)/i.test(
                   snapData.belowArticleAd.scriptUrl || ''
+                ))
+          );
+          lastBelowHeaderOverlayStripped = Boolean(
+            snapData.belowHeaderAd &&
+              (snapData.vignetteAd || snapData.inPagePushAd) &&
+              (/(?:vignette\.min\.js|nap5k\.com\/tag\.min\.js|in-page-push|alwingulla\.com\/88\/tag\.min\.js|quge5\.com)/i.test(
+                snapData.belowHeaderAd.code || ''
+              ) ||
+                /(?:vignette\.min\.js|nap5k\.com\/tag\.min\.js|in-page-push|quge5\.com)/i.test(
+                  snapData.belowHeaderAd.scriptUrl || ''
                 ))
           );
           const merged = normalizeAdsSettingsPayload(snapData);
@@ -394,11 +428,7 @@ export const saveAdsSettings = async (
 
   const payload: AdsSettings = stripUndefinedDeep({
     ...cleanSettingsInput,
-    belowHeaderAd: normalizeStandardAdSlotConfig(
-      settings.belowHeaderAd,
-      DEFAULT_ADS_SETTINGS.belowHeaderAd,
-      true
-    ),
+    belowHeaderAd: normalizeBelowHeaderAdConfig(settings.belowHeaderAd, true),
     belowArticleAd: normalizeBelowArticleAdConfig(settings.belowArticleAd, true),
     aboveFooterAd: normalizeStandardAdSlotConfig(
       settings.aboveFooterAd,
@@ -440,6 +470,7 @@ export const saveAdsSettings = async (
       );
       lastAdsSyncSource = 'firestore';
       lastBelowArticleVignetteStripped = false;
+      lastBelowHeaderOverlayStripped = false;
       return { success: true };
     } catch (err: any) {
       console.warn('Could not save ads settings to Firestore:', err);

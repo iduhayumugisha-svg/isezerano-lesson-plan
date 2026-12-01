@@ -9,6 +9,7 @@ import {
   AdsSettings,
   DEFAULT_ADS_SETTINGS,
   DEFAULT_BELOW_ARTICLE_AD,
+  DEFAULT_BELOW_HEADER_AD,
   DEFAULT_IN_ARTICLE_ADS_SETTINGS,
   DEFAULT_MONETAG_IN_PAGE_PUSH_CONFIG,
   DEFAULT_MONETAG_ONCLICK_CONFIG,
@@ -35,6 +36,7 @@ import {
   getAdRuntimeSnapshot,
   hasRenderableAdCode,
   isBelowArticleAdRenderable,
+  isBelowHeaderAdRenderable,
   isInArticleSlotRenderable,
   isPlaceholderAdImageUrl,
   isSafeAdAssetOrClickUrl,
@@ -42,6 +44,7 @@ import {
   isSafeDirectLinkUrl,
   normalizeAdProvider,
   normalizeBelowArticleAdConfig,
+  normalizeBelowHeaderAdConfig,
   normalizeGlobalAdScriptConfig,
   normalizeInArticleAdSlotConfig,
   normalizeInArticleAdsSettings,
@@ -56,6 +59,7 @@ import {
   sanitizeStaticAdElement,
   shouldExecuteThirdPartyAdScripts,
   validateBelowArticleAdConfig,
+  validateBelowHeaderAdConfig,
   validateInArticleSlotConfig,
   validateInPagePushConfig,
   validateVignetteConfig
@@ -71,7 +75,8 @@ import {
   getAdsSettings,
   getAdsSyncSource,
   normalizeAdsSettingsPayload,
-  wasBelowArticleOverlayStripped
+  wasBelowArticleOverlayStripped,
+  wasBelowHeaderOverlayStripped
 } from '../src/services/siteSettingsService';
 import { AdSlot } from '../src/components/AdSlot';
 import { updateBlogPostSeo } from '../src/services/seoService';
@@ -2031,6 +2036,323 @@ async function testFinalAdsConfigurationAuditAndTelemetryRepairs(): Promise<void
   console.log('✓ 11. Final Ads audit (Vignette stripping from Below-Article, placeholder thumbnail rejection, duplicate detection, Slot 3 guard & truthful DOM telemetry) verified');
 }
 
+async function testHeaderBannerRestorationIsolationAndRuntime(): Promise<void> {
+  __resetAdsSettingsCacheForTests();
+  __resetAdRuntimeStatusForTests();
+  __resetPopunderGuardAndOverlayCacheForTests();
+  __resetGlobalAdScriptsCacheForTests();
+  __resetMonetagVignetteCacheForTests();
+
+  // 1. Verify Admin UI restored dedicated Header Banner section OUTSIDE collapsed drawer
+  const adsManagerSource = fs.readFileSync(path.resolve('src/components/AdsManager.tsx'), 'utf8');
+  const appSource = fs.readFileSync(path.resolve('src/App.tsx'), 'utf8');
+  assert.match(appSource, /<AdSlot\s+placement="below_header"/);
+
+  const headerManagerIdx = adsManagerSource.indexOf('data-testid="ads-below-header-manager"');
+  const additionalDrawerIdx = adsManagerSource.indexOf('{showAdditionalPlacements && (');
+  assert.ok(headerManagerIdx > 0, 'AdsManager must render dedicated Header Banner section');
+  assert.ok(additionalDrawerIdx > headerManagerIdx, 'Header Banner section must sit OUTSIDE showAdditionalPlacements drawer');
+  assert.match(adsManagerSource, /1\. Header Advertising Area/);
+  assert.match(adsManagerSource, /ads-below-header-enable-toggle/);
+  assert.match(adsManagerSource, /ads-below-header-provider/);
+  assert.match(adsManagerSource, /ads-below-header-format/);
+  assert.match(adsManagerSource, /ads-below-header-zone-input/);
+  assert.match(adsManagerSource, /ads-below-header-script-url-input/);
+  assert.match(adsManagerSource, /ads-below-header-code-input/);
+  assert.match(adsManagerSource, /ads-below-header-desktop-toggle/);
+  assert.match(adsManagerSource, /ads-below-header-mobile-toggle/);
+  assert.match(adsManagerSource, /ads-below-header-save/);
+  assert.match(adsManagerSource, /ads-below-header-diagnostics/);
+
+  // 2. Validate overlay / popunder isolation in Header Banner config
+  const vignetteInHeader = `<script>(function(s){s.dataset.zone='12322670',s.src='https://n6wxm.com/vignette.min.js'})([document.documentElement, document.body].filter(Boolean).pop().appendChild(document.createElement('script')))</script>`;
+  const pushInHeader = `<script>(function(s){s.dataset.zone='12322744',s.src='https://nap5k.com/tag.min.js'})([document.documentElement, document.body].filter(Boolean).pop().appendChild(document.createElement('script')))</script>`;
+  const popunderInHeader = `<script src="https://quge5.com/88/tag.min.js" data-zone="313598"></script>`;
+
+  const vignetteVal = validateBelowHeaderAdConfig(
+    { ...DEFAULT_BELOW_HEADER_AD, enabled: true, adFormat: 'code', code: vignetteInHeader },
+    true
+  );
+  assert.equal(vignetteVal.isValid, false);
+  assert.match(vignetteVal.errors.join(' '), /Vignette/i);
+
+  const pushVal = validateBelowHeaderAdConfig(
+    { ...DEFAULT_BELOW_HEADER_AD, enabled: true, adFormat: 'code', code: pushInHeader },
+    true
+  );
+  assert.equal(pushVal.isValid, false);
+  assert.match(pushVal.errors.join(' '), /In-Page Push/i);
+
+  const popunderVal = validateBelowHeaderAdConfig(
+    { ...DEFAULT_BELOW_HEADER_AD, enabled: true, adFormat: 'code', code: popunderInHeader },
+    true
+  );
+  assert.equal(popunderVal.isValid, false);
+  assert.match(popunderVal.errors.join(' '), /Popunder|OnClick/i);
+
+  const validVal = validateBelowHeaderAdConfig(
+    {
+      ...DEFAULT_BELOW_HEADER_AD,
+      enabled: true,
+      adFormat: 'code',
+      zoneId: '7771234',
+      scriptUrl: 'https://cdn.example-ads.test/header-banner.js',
+      code: '<script async src="https://cdn.example-ads.test/header-banner.js" data-zone="7771234"></script>',
+      desktopEnabled: true,
+      mobileEnabled: true
+    },
+    true
+  );
+  assert.equal(validVal.isValid, true);
+  assert.equal(validVal.errors.length, 0);
+
+  // Normalization strips site-wide scripts while preserving Vignette (12322670) & In-Page Push (12322744) in dedicated sections
+  const normalizedHeader = normalizeBelowHeaderAdConfig(
+    {
+      ...DEFAULT_BELOW_HEADER_AD,
+      enabled: true,
+      adFormat: 'code',
+      zoneId: '12322670',
+      scriptUrl: 'https://n6wxm.com/vignette.min.js',
+      code: vignetteInHeader
+    },
+    true
+  );
+  assert.equal(normalizedHeader.code, '');
+  assert.equal(normalizedHeader.zoneId, '');
+  assert.equal(normalizedHeader.scriptUrl, '');
+  assert.equal(isBelowHeaderAdRenderable(normalizedHeader), false);
+
+  const normalizedPayload = normalizeAdsSettingsPayload({
+    ...DEFAULT_ADS_SETTINGS,
+    masterEnabled: true,
+    vignetteAd: {
+      ...DEFAULT_MONETAG_VIGNETTE_CONFIG,
+      enabled: true,
+      zoneId: VERIFIED_MONETAG_PRESETS.vignette.zoneId,
+      scriptUrl: VERIFIED_MONETAG_PRESETS.vignette.scriptUrl
+    },
+    inPagePushAd: {
+      ...DEFAULT_MONETAG_IN_PAGE_PUSH_CONFIG,
+      enabled: true,
+      zoneId: VERIFIED_MONETAG_PRESETS.inPagePush.zoneId,
+      scriptUrl: VERIFIED_MONETAG_PRESETS.inPagePush.scriptUrl
+    },
+    belowHeaderAd: {
+      ...DEFAULT_BELOW_HEADER_AD,
+      enabled: true,
+      adFormat: 'code',
+      zoneId: '12322670',
+      scriptUrl: 'https://n6wxm.com/vignette.min.js',
+      code: vignetteInHeader
+    }
+  });
+  assert.equal(normalizedPayload.vignetteAd?.zoneId, '12322670');
+  assert.equal(normalizedPayload.inPagePushAd?.zoneId, '12322744');
+  assert.equal(normalizedPayload.belowHeaderAd?.code, '');
+
+  const misplacementDiag = detectMisplacedMonetagAds({
+    belowHeaderAd: {
+      ...DEFAULT_BELOW_HEADER_AD,
+      enabled: true,
+      adFormat: 'code',
+      code: pushInHeader
+    }
+  });
+  assert.equal(misplacementDiag.vignetteOrPushInBelowHeader, true);
+
+  // 3. JSDOM runtime verification: isolation, empty collapse, deduplication, desktop/mobile visibility, and coexistence
+  const dom = new JSDOM('<!doctype html><html><head></head><body><div id="root"></div></body></html>', {
+    url: 'https://isezerano.online/blog/sample-article',
+    runScripts: 'outside-only'
+  });
+
+  const prevWindow = (globalThis as any).window;
+  const prevDocument = (globalThis as any).document;
+  const prevMutationObserver = (globalThis as any).MutationObserver;
+  const prevResizeObserver = (globalThis as any).ResizeObserver;
+  const prevLocalStorage = (globalThis as any).localStorage;
+  const prevSessionStorage = (globalThis as any).sessionStorage;
+  const prevFetch = (globalThis as any).fetch;
+  const prevCSS = (globalThis as any).CSS;
+
+  let activeTestSettings: AdsSettings = {
+    ...DEFAULT_ADS_SETTINGS,
+    masterEnabled: true,
+    belowHeaderAd: {
+      ...DEFAULT_BELOW_HEADER_AD,
+      enabled: true,
+      adFormat: 'code',
+      zoneId: '12322670',
+      scriptUrl: 'https://n6wxm.com/vignette.min.js',
+      code: vignetteInHeader,
+      desktopEnabled: true,
+      mobileEnabled: true
+    }
+  };
+
+  const toFirestoreRestFields = (val: any): any => {
+    if (val === null || val === undefined) return { nullValue: null };
+    if (typeof val === 'boolean') return { booleanValue: val };
+    if (typeof val === 'number') return Number.isInteger(val) ? { integerValue: String(val) } : { doubleValue: val };
+    if (typeof val === 'string') return { stringValue: val };
+    if (Array.isArray(val)) return { arrayValue: { values: val.map(toFirestoreRestFields) } };
+    if (typeof val === 'object') {
+      const fields: Record<string, any> = {};
+      for (const [k, v] of Object.entries(val)) {
+        if (v !== undefined) fields[k] = toFirestoreRestFields(v);
+      }
+      return { mapValue: { fields } };
+    }
+    return { stringValue: String(val) };
+  };
+
+  const memSession = new Map<string, string>();
+  (globalThis as any).window = dom.window;
+  (globalThis as any).document = dom.window.document;
+  (globalThis as any).MutationObserver = dom.window.MutationObserver;
+  (globalThis as any).ResizeObserver = undefined;
+  (globalThis as any).CSS = { escape: (v: string) => v };
+  (globalThis as any).localStorage = {
+    getItem: (key: string) =>
+      key === 'isezerano_ads_settings' ? JSON.stringify(activeTestSettings) : null,
+    setItem: () => undefined,
+    removeItem: () => undefined
+  };
+  (globalThis as any).sessionStorage = {
+    getItem: (k: string) => memSession.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      memSession.set(k, v);
+    },
+    removeItem: (k: string) => {
+      memSession.delete(k);
+    }
+  };
+  (globalThis as any).fetch = async () => ({
+    ok: true,
+    json: async () => ({ fields: toFirestoreRestFields(activeTestSettings).mapValue.fields })
+  });
+
+  const container = dom.window.document.getElementById('root')!;
+  const root = createRoot(container);
+
+  try {
+    (dom.window as any).innerWidth = 1280;
+    const syncedLegacy = await getAdsSettings(true);
+    assert.equal(wasBelowHeaderOverlayStripped(), true);
+    assert.equal(syncedLegacy.belowHeaderAd?.code, '');
+
+    // Render valid header banner script + below_article Direct Link Card side by side
+    activeTestSettings = {
+      ...DEFAULT_ADS_SETTINGS,
+      masterEnabled: true,
+      belowHeaderAd: {
+        ...DEFAULT_BELOW_HEADER_AD,
+        enabled: true,
+        adFormat: 'code',
+        zoneId: '7778889',
+        scriptUrl: 'https://cdn.example-ads.test/header-zone.js',
+        code: '<script async src="https://cdn.example-ads.test/header-zone.js" data-zone="7778889"></script>',
+        desktopEnabled: true,
+        mobileEnabled: true,
+        label: 'Sponsored'
+      },
+      belowArticleAd: {
+        ...DEFAULT_BELOW_ARTICLE_AD,
+        enabled: true,
+        adFormat: 'direct_link',
+        desktopEnabled: true,
+        mobileEnabled: true,
+        directLinkCard: {
+          directLinkUrl: 'https://uplcm.com/4/12329910',
+          headline: 'Below Article Partner',
+          description: 'Independent from Header Banner.',
+          thumbnailUrl: '',
+          ctaText: 'Learn More',
+          disclosureLabel: 'Sponsored'
+        }
+      }
+    };
+    await getAdsSettings(true);
+    assert.equal(wasBelowHeaderOverlayStripped(), false);
+
+    root.render(
+      React.createElement(
+        React.Fragment,
+        null,
+        React.createElement(AdSlot, { placement: 'below_header' }),
+        React.createElement(AdSlot, { placement: 'below_article', articleKey: 'header-coexist-post' })
+      )
+    );
+    await new Promise((r) => setTimeout(r, 120));
+
+    // Must never inject vignette.min.js into header slot, and header script executes once (deduplicated)
+    const headerWrapper = container.querySelector('[data-ad-placement="below_header"]')!;
+    assert.ok(headerWrapper);
+    const headerScripts = dom.window.document.querySelectorAll('script[src="https://cdn.example-ads.test/header-zone.js"]');
+    assert.equal(headerScripts.length, 1, 'Header script must execute at most once');
+    assert.equal(dom.window.document.querySelectorAll('script[src*="vignette.min.js"]').length, 0);
+
+    // Dispatch error event on external banner script -> collapses cleanly with zero blank space & reports error telemetry
+    const headerScriptEl = headerScripts[0] as HTMLScriptElement;
+    headerScriptEl.dispatchEvent(new dom.window.Event('error'));
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(headerWrapper.getAttribute('data-ad-fill'), 'empty');
+    assert.equal(
+      headerWrapper.classList.contains('hidden'),
+      true,
+      'Empty/errored Header Banner must collapse cleanly with zero blank space'
+    );
+    assert.equal(getAdRuntimeSnapshot().below_header?.scriptStatus, 'error');
+    assert.equal(getAdRuntimeSnapshot().below_header?.domFilled, false);
+    assert.equal(getAdRuntimeSnapshot().below_article?.domFilled, true, 'Below-Article Direct Link must stay intact');
+
+    // Switch Header Banner to Direct Link Card with desktopEnabled=true, mobileEnabled=false and verify viewport switch
+    activeTestSettings = {
+      ...activeTestSettings,
+      belowHeaderAd: {
+        ...DEFAULT_BELOW_HEADER_AD,
+        enabled: true,
+        adFormat: 'direct_link',
+        desktopEnabled: true,
+        mobileEnabled: false,
+        directLinkCard: {
+          directLinkUrl: 'https://uplcm.com/4/9876543',
+          headline: 'Header Sponsor Feature',
+          description: 'Responsive bounded header sponsored card.',
+          thumbnailUrl: '',
+          ctaText: 'Visit Sponsor',
+          disclosureLabel: 'Sponsored'
+        }
+      }
+    };
+    await getAdsSettings(true);
+    await new Promise((r) => setTimeout(r, 80));
+    assert.ok(container.querySelector('[data-testid="ad-slot-card-below_header"]'));
+    assert.equal(getAdRuntimeSnapshot().below_header?.domFilled, true);
+
+    // Resize to mobile (375px): mobileEnabled=false must hide Header Banner while keeping Below-Article visible
+    (dom.window as any).innerWidth = 375;
+    dom.window.dispatchEvent(new dom.window.Event('resize'));
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(container.querySelector('[data-testid="ad-slot-card-below_header"]'), null);
+    assert.ok(container.querySelector('[data-testid="ad-slot-card-below_article"]'));
+  } finally {
+    root.unmount();
+    await new Promise((r) => setTimeout(r, 20));
+    (globalThis as any).window = prevWindow;
+    (globalThis as any).document = prevDocument;
+    (globalThis as any).MutationObserver = prevMutationObserver;
+    (globalThis as any).ResizeObserver = prevResizeObserver;
+    (globalThis as any).localStorage = prevLocalStorage;
+    (globalThis as any).sessionStorage = prevSessionStorage;
+    (globalThis as any).fetch = prevFetch;
+    (globalThis as any).CSS = prevCSS;
+  }
+
+  console.log('✓ 12. Header Banner Admin restoration, overlay/popunder isolation, empty collapse, device targeting & telemetry verified');
+}
+
 async function runSuite(): Promise<void> {
   testHilltopAdsCompletelyRemovedAndMonetagAssetsRestored();
   testConfigNormalizationValidationAndSecurity();
@@ -2043,6 +2365,7 @@ async function runSuite(): Promise<void> {
   await testAuditRepairsValidationMisplacementAndRuntimeReloads();
   await testBelowArticleBannerAndTruthfulTelemetryRuntime();
   await testFinalAdsConfigurationAuditAndTelemetryRepairs();
+  await testHeaderBannerRestorationIsolationAndRuntime();
   console.log('\nALL MONETAG & IN-ARTICLE ADVERTISING TESTS PASSED!');
 }
 

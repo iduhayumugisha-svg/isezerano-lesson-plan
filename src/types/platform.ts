@@ -326,6 +326,24 @@ export const DEFAULT_MONETAG_ONCLICK_CONFIG: MonetagOnclickConfig = {
   desktopEnabled: true
 };
 
+export const DEFAULT_BELOW_HEADER_AD: AdSlotConfig = {
+  enabled: false,
+  type: 'code',
+  provider: 'monetag',
+  providerLabel: '',
+  adFormat: 'code',
+  zoneId: '',
+  scriptUrl: '',
+  code: '',
+  imageUrl: '',
+  linkUrl: '',
+  altText: 'Advertisement',
+  directLinkCard: createDefaultInArticleDirectLinkCardConfig(),
+  mobileEnabled: true,
+  desktopEnabled: true,
+  label: 'Advertisement'
+};
+
 export const DEFAULT_BELOW_ARTICLE_AD: AdSlotConfig = {
   enabled: false,
   type: 'code',
@@ -362,15 +380,7 @@ export interface AdsSettings {
 
 export const DEFAULT_ADS_SETTINGS: AdsSettings = {
   masterEnabled: false,
-  belowHeaderAd: {
-    enabled: false,
-    type: 'banner',
-    code: '',
-    imageUrl: '',
-    linkUrl: '',
-    altText: 'Advertisement',
-    label: 'Advertisement'
-  },
+  belowHeaderAd: DEFAULT_BELOW_HEADER_AD,
   belowArticleAd: DEFAULT_BELOW_ARTICLE_AD,
   aboveFooterAd: {
     enabled: false,

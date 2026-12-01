@@ -18,11 +18,13 @@ import {
   hasRenderableAdCode,
   installIntrusivePopunderDomGuard,
   isBelowArticleAdRenderable,
+  isBelowHeaderAdRenderable,
   isIntrusivePopunderElement,
   isPlaceholderAdImageUrl,
   isSafeAdAssetOrClickUrl,
   isSafeAdScriptUrl,
   normalizeBelowArticleAdConfig,
+  normalizeBelowHeaderAdConfig,
   releaseOverlayScriptKey,
   reportAdRuntimeState,
   resolveBannerSlotCode,
@@ -393,7 +395,7 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, articleKey = '', clas
   const isSupportedPlacement = isBelowHeader || isBelowArticle || isAboveFooter;
 
   const slotConfig = isBelowHeader
-    ? adsSettings.belowHeaderAd
+    ? normalizeBelowHeaderAdConfig(adsSettings.belowHeaderAd, true)
     : isBelowArticle
     ? normalizeBelowArticleAdConfig(adsSettings.belowArticleAd, true)
     : isAboveFooter
@@ -534,7 +536,9 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, articleKey = '', clas
         slotConfig &&
         slotConfig.enabled &&
         resolvedFormat === 'direct_link' &&
-        isBelowArticleAdRenderable(slotConfig)
+        (isBelowHeader
+          ? isBelowHeaderAdRenderable(slotConfig)
+          : isBelowArticleAdRenderable(slotConfig))
     );
     const isCodeReady = Boolean(
       adsSettings.masterEnabled &&
@@ -542,18 +546,24 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, articleKey = '', clas
         slotConfig.enabled &&
         resolvedFormat === 'code' &&
         !extractBareSafeDirectLinkUrl(rawCode) &&
-        (!isBelowArticle || !INCOMPATIBLE_CONTAINER_SCRIPT_PATTERN.test(rawCode)) &&
+        ((!isBelowArticle && !isBelowHeader) ||
+          !INCOMPATIBLE_CONTAINER_SCRIPT_PATTERN.test(rawCode)) &&
         hasRenderableAdCode(rawCode)
     );
 
-    const reportBelowArticle = (
+    const reportSlotTelemetry = (
       update: Omit<
         Parameters<typeof reportAdRuntimeState>[1],
         'zoneId' | 'scriptUrl' | 'deviceScope' | 'format'
       > & { scriptCount?: number }
     ) => {
-      if (!isBelowArticle) return;
-      reportAdRuntimeState('below_article', {
+      const targetPlacement = isBelowArticle
+        ? 'below_article'
+        : isBelowHeader
+        ? 'below_header'
+        : null;
+      if (!targetPlacement) return;
+      reportAdRuntimeState(targetPlacement, {
         ...update,
         zoneId: slotConfig?.zoneId || undefined,
         scriptUrl: slotConfig?.scriptUrl || undefined,
@@ -562,11 +572,18 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, articleKey = '', clas
       });
     };
 
+    const placementDisplayLabel = isBelowHeader
+      ? 'Header Banner'
+      : 'Below-Article Banner';
+    const placementAreaPhrase = isBelowHeader
+      ? 'below website header'
+      : 'below article content';
+
     if (isAdminRoute) {
       appliedCodeSignatureRef.current = '';
       if (codeContainerRef.current) codeContainerRef.current.innerHTML = '';
       if (outerWrapperRef.current) outerWrapperRef.current.style.height = '';
-      reportBelowArticle({
+      reportSlotTelemetry({
         scriptStatus: 'suppressed_admin',
         adRequestMade: false,
         domFilled: false,
@@ -584,7 +601,7 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, articleKey = '', clas
       appliedCodeSignatureRef.current = '';
       if (codeContainerRef.current) codeContainerRef.current.innerHTML = '';
       if (outerWrapperRef.current) outerWrapperRef.current.style.height = '';
-      reportBelowArticle({
+      reportSlotTelemetry({
         scriptStatus: 'master_off',
         adRequestMade: false,
         domFilled: false,
@@ -598,12 +615,12 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, articleKey = '', clas
       appliedCodeSignatureRef.current = '';
       if (codeContainerRef.current) codeContainerRef.current.innerHTML = '';
       if (outerWrapperRef.current) outerWrapperRef.current.style.height = '';
-      reportBelowArticle({
+      reportSlotTelemetry({
         scriptStatus: 'disabled',
         adRequestMade: false,
         domFilled: false,
         scriptCount: 0,
-        detail: 'Below-Article Banner is disabled in Ads Manager.'
+        detail: `${placementDisplayLabel} is disabled in Ads Manager.`
       });
       return;
     }
@@ -612,7 +629,7 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, articleKey = '', clas
       appliedCodeSignatureRef.current = '';
       if (codeContainerRef.current) codeContainerRef.current.innerHTML = '';
       if (outerWrapperRef.current) outerWrapperRef.current.style.height = '';
-      reportBelowArticle({
+      reportSlotTelemetry({
         scriptStatus: 'suppressed_device',
         adRequestMade: false,
         domFilled: false,
@@ -635,12 +652,12 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, articleKey = '', clas
           !isPlaceholderAdImageUrl(directCard.thumbnailUrl) &&
           isSafeAdAssetOrClickUrl(directCard.thumbnailUrl)
       );
-      reportBelowArticle({
+      reportSlotTelemetry({
         scriptStatus: 'card_rendered',
         adRequestMade: hasCardThumbnailRequest,
         domFilled: true,
         scriptCount: 0,
-        detail: 'Direct Link Sponsored Card rendered below article content.'
+        detail: `Direct Link Sponsored Card rendered ${placementAreaPhrase}.`
       });
       return;
     }
@@ -650,12 +667,12 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, articleKey = '', clas
       if (codeContainerRef.current) codeContainerRef.current.innerHTML = '';
       if (outerWrapperRef.current) outerWrapperRef.current.style.height = '';
       setAdFillState('filled');
-      reportBelowArticle({
+      reportSlotTelemetry({
         scriptStatus: 'card_rendered',
         adRequestMade: true,
         domFilled: true,
         scriptCount: 0,
-        detail: 'Sponsor Image Banner rendered below article content.'
+        detail: `Sponsor Image Banner rendered ${placementAreaPhrase}.`
       });
       return;
     }
@@ -664,7 +681,7 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, articleKey = '', clas
       appliedCodeSignatureRef.current = '';
       if (codeContainerRef.current) codeContainerRef.current.innerHTML = '';
       if (outerWrapperRef.current) outerWrapperRef.current.style.height = '';
-      reportBelowArticle({
+      reportSlotTelemetry({
         scriptStatus: 'suppressed_preview',
         adRequestMade: false,
         domFilled: false,
@@ -680,12 +697,12 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, articleKey = '', clas
       appliedCodeSignatureRef.current = '';
       if (codeContainerRef.current) codeContainerRef.current.innerHTML = '';
       if (outerWrapperRef.current) outerWrapperRef.current.style.height = '';
-      reportBelowArticle({
+      reportSlotTelemetry({
         scriptStatus: 'idle',
         adRequestMade: false,
         domFilled: false,
         scriptCount: 0,
-        detail: 'Below-Article Banner is enabled, but missing valid ad code, script URL, or image.'
+        detail: `${placementDisplayLabel} is enabled, but missing valid ad code, script URL, or image.`
       });
       return;
     }
@@ -701,20 +718,20 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, articleKey = '', clas
     let latestAdRequestMade = false;
 
     const pushCodeTelemetry = (forceFill?: boolean) => {
-      if (!isBelowArticle || cancelled) return;
+      if ((!isBelowArticle && !isBelowHeader) || cancelled) return;
       const domHasCreative = forceFill ?? hasVisibleAdContent(container);
       const scriptCount = container.querySelectorAll('script').length;
       const detail =
         latestScriptStatus === 'error'
           ? 'Banner script failed to load (blocked by browser/adblocker or network error).'
           : domHasCreative
-          ? 'Banner script loaded and creative markup rendered in article bottom container.'
+          ? `Banner script loaded and creative markup rendered ${placementAreaPhrase}.`
           : latestScriptStatus === 'loaded'
           ? 'Ad script loaded and request attempted; awaiting visible creative from ad network.'
           : latestAdRequestMade
           ? 'Loading banner ad script and requesting creative...'
           : 'HTML banner markup injected.';
-      reportBelowArticle({
+      reportSlotTelemetry({
         scriptStatus: latestScriptStatus,
         adRequestMade: latestAdRequestMade,
         domFilled: domHasCreative,
@@ -1022,12 +1039,17 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, articleKey = '', clas
     isSafeAdAssetOrClickUrl(slotConfig.imageUrl) &&
     (!isBelowArticle || !isPlaceholderAdImageUrl(slotConfig.imageUrl));
   const hasDirectLinkCard =
-    resolvedFormat === 'direct_link' && isBelowArticleAdRenderable(slotConfig) && Boolean(directCard);
+    resolvedFormat === 'direct_link' &&
+    (isBelowHeader
+      ? isBelowHeaderAdRenderable(slotConfig)
+      : isBelowArticleAdRenderable(slotConfig)) &&
+    Boolean(directCard);
   const hasCustomCode =
     shouldExecuteThirdPartyAdScripts() &&
     resolvedFormat === 'code' &&
     !extractBareSafeDirectLinkUrl(rawCode) &&
-    (!isBelowArticle || !INCOMPATIBLE_CONTAINER_SCRIPT_PATTERN.test(rawCode)) &&
+    ((!isBelowArticle && !isBelowHeader) ||
+      !INCOMPATIBLE_CONTAINER_SCRIPT_PATTERN.test(rawCode)) &&
     hasRenderableAdCode(rawCode);
 
   // Never render an empty bordered ad container if neither custom banner nor valid card/code is populated
@@ -1050,6 +1072,7 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, articleKey = '', clas
   const hasExplicitDisplay = Boolean(adsSettings.displaySettings);
   const hasCustomHeight =
     !isBelowArticle &&
+    (!isBelowHeader || resolvedFormat !== 'code' || adFillState === 'filled') &&
     (hasExplicitDisplay ||
       display.containerHeightPx !== DEFAULT_ADS_DISPLAY_SETTINGS.containerHeightPx);
   const contentMaxHeightPx = Math.max(
@@ -1180,16 +1203,20 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, articleKey = '', clas
     );
   }
 
-  const collapseEmptyBelowArticle = isBelowArticle && !hasCustomBanner && adFillState === 'empty';
+  const collapseEmptySlot =
+    (isBelowArticle || isBelowHeader || isAboveFooter) &&
+    adFillState === 'empty';
 
   return (
     <div
       className={
         isBelowArticle
           ? `w-full max-w-full min-w-0 transition-all relative z-0 ${deviceVisibilityClass} ${
-              collapseEmptyBelowArticle ? 'hidden' : ''
+              collapseEmptySlot ? 'hidden' : ''
             } ${className}`
-          : `w-full max-w-full min-w-0 px-0 min-[360px]:px-2 sm:px-6 lg:px-8 transition-all relative z-0 ${deviceVisibilityClass} ${className}`
+          : `w-full max-w-full min-w-0 px-0 min-[360px]:px-2 sm:px-6 lg:px-8 transition-all relative z-0 ${deviceVisibilityClass} ${
+              collapseEmptySlot ? 'hidden' : ''
+            } ${className}`
       }
       data-ad-placement={placement}
       data-ad-format={resolvedFormat}
@@ -1289,23 +1316,25 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, articleKey = '', clas
                     style={{ maxHeight: isBelowArticle ? '280px' : `${contentMaxHeightPx}px` }}
                     loading="lazy"
                     onLoad={() => {
-                      if (isBelowArticle) {
+                      if (isBelowArticle || isBelowHeader) {
                         setAdFillState('filled');
-                        reportAdRuntimeState('below_article', {
+                        reportAdRuntimeState(isBelowHeader ? 'below_header' : 'below_article', {
                           scriptStatus: 'card_rendered',
                           adRequestMade: true,
                           domFilled: true,
                           scriptCount: 0,
                           deviceScope: isMobileViewport ? 'mobile' : 'desktop',
                           format: 'banner',
-                          detail: 'Sponsor Banner image loaded and displayed below article content.'
+                          detail: `Sponsor Banner image loaded and displayed ${
+                            isBelowHeader ? 'below website header' : 'below article content'
+                          }.`
                         });
                       }
                     }}
                     onError={() => {
-                      if (isBelowArticle) {
+                      if (isBelowArticle || isBelowHeader) {
                         setAdFillState('empty');
-                        reportAdRuntimeState('below_article', {
+                        reportAdRuntimeState(isBelowHeader ? 'below_header' : 'below_article', {
                           scriptStatus: 'error',
                           adRequestMade: true,
                           domFilled: false,
@@ -1330,23 +1359,25 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, articleKey = '', clas
                   style={{ maxHeight: isBelowArticle ? '280px' : `${contentMaxHeightPx}px` }}
                   loading="lazy"
                   onLoad={() => {
-                    if (isBelowArticle) {
+                    if (isBelowArticle || isBelowHeader) {
                       setAdFillState('filled');
-                      reportAdRuntimeState('below_article', {
+                      reportAdRuntimeState(isBelowHeader ? 'below_header' : 'below_article', {
                         scriptStatus: 'card_rendered',
                         adRequestMade: true,
                         domFilled: true,
                         scriptCount: 0,
                         deviceScope: isMobileViewport ? 'mobile' : 'desktop',
                         format: 'banner',
-                        detail: 'Sponsor Banner image loaded and displayed below article content.'
+                        detail: `Sponsor Banner image loaded and displayed ${
+                          isBelowHeader ? 'below website header' : 'below article content'
+                        }.`
                       });
                     }
                   }}
                   onError={() => {
-                    if (isBelowArticle) {
+                    if (isBelowArticle || isBelowHeader) {
                       setAdFillState('empty');
-                      reportAdRuntimeState('below_article', {
+                      reportAdRuntimeState(isBelowHeader ? 'below_header' : 'below_article', {
                         scriptStatus: 'error',
                         adRequestMade: true,
                         domFilled: false,
@@ -1365,10 +1396,17 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, articleKey = '', clas
           {/* Ad Format 2: Custom Script / Embed Code */}
           {resolvedFormat === 'code' && (
             <div className="flex-1 flex items-center justify-center w-full min-w-0">
-              <div ref={outerWrapperRef} className="ad-slot-wrapper w-full min-w-0 min-h-[50px] overflow-hidden">
+              <div
+                ref={outerWrapperRef}
+                className={`ad-slot-wrapper w-full min-w-0 overflow-hidden ${
+                  isBelowHeader && adFillState !== 'filled' ? 'min-h-0' : 'min-h-[50px]'
+                }`}
+              >
                 <div
                   ref={codeContainerRef}
-                  className="ad-slot-content block w-full min-w-0 min-h-[50px] text-xs text-slate-700 text-center"
+                  className={`ad-slot-content block w-full min-w-0 text-xs text-slate-700 text-center ${
+                    isBelowHeader && adFillState !== 'filled' ? 'min-h-0' : 'min-h-[50px]'
+                  }`}
                 />
               </div>
             </div>
