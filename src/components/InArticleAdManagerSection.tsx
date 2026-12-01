@@ -37,6 +37,8 @@ import {
 import {
   AD_DISCLOSURE_LABEL_OPTIONS,
   AD_PROVIDER_OPTIONS,
+  AdRuntimeEntry,
+  AdRuntimePlacementKey,
   analyzeAdCodeSnippet,
   clampInArticleParagraph,
   extractBareSafeDirectLinkUrl,
@@ -48,10 +50,22 @@ import {
   isSafeAdScriptUrl,
   isSafeDirectLinkUrl,
   normalizeDisclosureLabel,
-  normalizeInArticleAdSlotConfig
+  normalizeInArticleAdSlotConfig,
+  parseMonetagScriptSnippet,
+  validateInArticleSlotConfig,
+  validateInPagePushConfig
 } from '../utils/inArticleAdUtils';
 
+export type InArticleSectionFilter = 'all' | 'in_article' | 'in_page_push' | 'advanced_global';
+
 interface InArticleAdManagerSectionProps {
+  sectionFilter?: InArticleSectionFilter;
+  masterEnabled?: boolean;
+  runtimeTelemetry?: Partial<Record<AdRuntimePlacementKey, AdRuntimeEntry>>;
+  inPagePushStatus?: { type: 'success' | 'error'; text: string } | null;
+  slotSaveStatuses?: Partial<
+    Record<InArticleAdSlotKey, { type: 'success' | 'error'; text: string } | null>
+  >;
   inArticleAds: InArticleAdsSettings;
   globalScripts: GlobalAdScriptConfig;
   inPagePushAd?: MonetagInPagePushConfig;
@@ -96,7 +110,79 @@ const SLOT_METADATA: ReadonlyArray<{
   }
 ];
 
+function describeRuntimeTelemetry(
+  entry?: AdRuntimeEntry,
+  masterEnabled = true
+): { label: string; toneClass: string } {
+  if (!masterEnabled) {
+    return {
+      label: 'Runtime: Paused (Master Ads Switch OFF)',
+      toneClass: 'bg-amber-50 text-amber-800 border-amber-200'
+    };
+  }
+  if (!entry || entry.scriptStatus === 'idle') {
+    return {
+      label: 'Runtime: Not yet observed on public page in this browser',
+      toneClass: 'bg-slate-100 text-slate-600 border-slate-200'
+    };
+  }
+  switch (entry.scriptStatus) {
+    case 'card_rendered':
+      return {
+        label: 'Runtime: Direct Link Card rendered on article page',
+        toneClass: 'bg-emerald-50 text-emerald-800 border-emerald-200'
+      };
+    case 'loaded':
+      return {
+        label: entry.domFilled
+          ? 'Runtime: Script loaded & creative rendered in DOM'
+          : 'Runtime: Script loaded & ad requested (delivery controlled by Monetag)',
+        toneClass: 'bg-sky-50 text-sky-800 border-sky-200'
+      };
+    case 'loading':
+      return {
+        label: 'Runtime: Loading Monetag script...',
+        toneClass: 'bg-sky-50 text-sky-800 border-sky-200'
+      };
+    case 'error':
+      return {
+        label: 'Runtime: Script failed/blocked (adblocker or network)',
+        toneClass: 'bg-rose-50 text-rose-800 border-rose-200'
+      };
+    case 'suppressed_preview':
+      return {
+        label: 'Runtime: External scripts paused on preview/localhost (active on live site)',
+        toneClass: 'bg-amber-50 text-amber-800 border-amber-200'
+      };
+    case 'suppressed_device':
+      return {
+        label: 'Runtime: Hidden on current viewport width per device setting',
+        toneClass: 'bg-slate-100 text-slate-700 border-slate-200'
+      };
+    case 'master_off':
+      return {
+        label: 'Runtime: Paused (Master Switch OFF)',
+        toneClass: 'bg-amber-50 text-amber-800 border-amber-200'
+      };
+    case 'suppressed_admin':
+      return {
+        label: 'Runtime: Paused inside /admin (visit an article/public page to test)',
+        toneClass: 'bg-slate-100 text-slate-600 border-slate-200'
+      };
+    case 'disabled':
+      return {
+        label: 'Runtime: Inactive',
+        toneClass: 'bg-slate-100 text-slate-600 border-slate-200'
+      };
+  }
+}
+
 export const InArticleAdManagerSection: React.FC<InArticleAdManagerSectionProps> = ({
+  sectionFilter = 'all',
+  masterEnabled = true,
+  runtimeTelemetry,
+  inPagePushStatus,
+  slotSaveStatuses,
   inArticleAds,
   globalScripts,
   inPagePushAd = DEFAULT_MONETAG_IN_PAGE_PUSH_CONFIG,
@@ -112,6 +198,9 @@ export const InArticleAdManagerSection: React.FC<InArticleAdManagerSectionProps>
   onSaveGlobalScripts
 }) => {
   const [swStatus, setSwStatus] = useState<'checking' | 'present' | 'missing'>('checking');
+  const [showInPageSnippetParser, setShowInPageSnippetParser] = useState(false);
+  const [inPageSnippetDraft, setInPageSnippetDraft] = useState('');
+  const [inPageValidationError, setInPageValidationError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -137,13 +226,21 @@ export const InArticleAdManagerSection: React.FC<InArticleAdManagerSectionProps>
     [globalScripts.code]
   );
 
+  const inPagePushValidation = useMemo(
+    () => validateInPagePushConfig(inPagePushAd, masterEnabled),
+    [inPagePushAd, masterEnabled]
+  );
   const inPagePushReady = Boolean(
     inPagePushAd.enabled &&
       inPagePushAd.scriptUrl &&
       isSafeAdScriptUrl(inPagePushAd.scriptUrl) &&
       (inPagePushAd.desktopEnabled || inPagePushAd.mobileEnabled)
   );
-  const inPagePushNeedsConfig = inPagePushAd.enabled && !inPagePushReady;
+  const inPagePushNeedsConfig = inPagePushAd.enabled && !inPagePushValidation.isValid;
+  const inPagePushRuntimeBadge = describeRuntimeTelemetry(
+    runtimeTelemetry?.inPagePush,
+    masterEnabled
+  );
 
   const onclickReady = Boolean(
     onclickAd.enabled &&
@@ -153,64 +250,109 @@ export const InArticleAdManagerSection: React.FC<InArticleAdManagerSectionProps>
   );
   const onclickNeedsConfig = onclickAd.enabled && !onclickReady;
 
+  const showInArticle = sectionFilter === 'all' || sectionFilter === 'in_article';
+  const showInPagePush = sectionFilter === 'all' || sectionFilter === 'in_page_push';
+  const showAdvancedGlobal = sectionFilter === 'all' || sectionFilter === 'advanced_global';
+
+  const handleApplyInPageSnippet = () => {
+    if (!onUpdateInPagePush) return;
+    const parsed = parseMonetagScriptSnippet(inPageSnippetDraft);
+    if (!parsed.isValid) {
+      setInPageValidationError(parsed.error || 'Could not extract Zone ID and Script URL.');
+      return;
+    }
+    setInPageValidationError(null);
+    onUpdateInPagePush({
+      zoneId: parsed.zoneId,
+      scriptUrl: parsed.scriptUrl
+    });
+    setInPageSnippetDraft('');
+    setShowInPageSnippetParser(false);
+  };
+
+  const handleValidatedInPageSave = () => {
+    if (inPagePushAd.enabled && !inPagePushValidation.isValid) {
+      setInPageValidationError(inPagePushValidation.errors[0]);
+      return;
+    }
+    setInPageValidationError(null);
+    onSaveInPagePush?.();
+  };
+
   return (
     <div className="space-y-6" data-testid="ads-multi-provider-section">
       {/* Three Independent In-Article Positions (Slots 1, 2, 3) */}
-      {SLOT_METADATA.map((meta) => {
-        const slot = inArticleAds[meta.key];
-        return (
-          <InArticleSlotCard
-            key={meta.key}
-            slotKey={meta.key}
-            slot={slot}
-            title={meta.title}
-            description={meta.description}
-            defaultParagraph={DEFAULT_IN_ARTICLE_SLOT_PARAGRAPHS[meta.key]}
-            isSaving={isSaving}
-            onChange={(patch) => onUpdateSlot(meta.key, patch)}
-            onSave={() => onSaveSlot(meta.key)}
-          />
-        );
-      })}
+      {showInArticle &&
+        SLOT_METADATA.map((meta) => {
+          const slot = inArticleAds[meta.key];
+          return (
+            <InArticleSlotCard
+              key={meta.key}
+              slotKey={meta.key}
+              slot={slot}
+              title={meta.title}
+              description={meta.description}
+              defaultParagraph={DEFAULT_IN_ARTICLE_SLOT_PARAGRAPHS[meta.key]}
+              masterEnabled={masterEnabled}
+              runtimeEntry={runtimeTelemetry?.[`inArticle_${meta.key}` as AdRuntimePlacementKey]}
+              saveStatus={slotSaveStatuses?.[meta.key]}
+              isSaving={isSaving}
+              onChange={(patch) => onUpdateSlot(meta.key, patch)}
+              onSave={() => onSaveSlot(meta.key)}
+            />
+          );
+        })}
 
       {/* Dedicated Monetag In-Page Push Control Card */}
-      {onUpdateInPagePush && (
+      {showInPagePush && onUpdateInPagePush && (
         <div
           data-testid="ads-in-page-push-manager"
-          className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-5"
+          className="bg-white p-6 rounded-2xl border-2 border-teal-200/80 shadow-sm space-y-5"
         >
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
             <div>
               <div className="inline-flex items-center gap-1.5 text-[11px] font-bold text-teal-700 uppercase tracking-wider">
                 <BellRing className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Monetag Floating Push Integration</span>
+                <span>Monetag Floating Native In-Page Push</span>
               </div>
               <h4 className="text-base font-extrabold text-slate-900 mt-0.5 flex items-center gap-2 flex-wrap">
                 <span>Monetag In-Page Push Banner</span>
                 <span
                   className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
-                    inPagePushReady
+                    inPagePushReady && masterEnabled
                       ? 'bg-emerald-100 text-emerald-800'
+                      : inPagePushReady && !masterEnabled
+                      ? 'bg-amber-100 text-amber-900'
                       : inPagePushNeedsConfig
                       ? 'bg-amber-100 text-amber-900'
                       : 'bg-slate-100 text-slate-600'
                   }`}
                 >
-                  {inPagePushReady
-                    ? 'ACTIVE SITE-WIDE'
+                  {inPagePushReady && masterEnabled
+                    ? 'CONFIG SAVED · READY'
+                    : inPagePushReady && !masterEnabled
+                    ? 'PAUSED · MASTER SWITCH OFF'
                     : inPagePushNeedsConfig
-                    ? 'ENABLED · NEEDS SCRIPT URL'
+                    ? 'ENABLED · CHECK ZONE / SCRIPT URL'
                     : 'DISABLED'}
+                </span>
+                <span
+                  className={`text-[10px] px-2 py-0.5 rounded-full font-semibold border ${inPagePushRuntimeBadge.toneClass}`}
+                >
+                  {inPagePushRuntimeBadge.label}
                 </span>
               </h4>
               <p className="text-xs text-slate-500 mt-0.5 max-w-3xl">
-                Runs non-intrusive Monetag In-Page Push banners once globally on public pages instead of crowding the header area. Never runs inside <code className="font-mono text-slate-700">/admin</code>.
+                Displays a native Monetag notification-style overlay directly inside public pages (no browser FCM Web Push permission prompt needed). Never runs inside <code className="font-mono text-slate-700">/admin</code>, and actual banner display timing is controlled by Monetag.
               </p>
             </div>
 
             <button
               type="button"
-              onClick={() => onUpdateInPagePush({ enabled: !inPagePushAd.enabled })}
+              onClick={() => {
+                setInPageValidationError(null);
+                onUpdateInPagePush({ enabled: !inPagePushAd.enabled });
+              }}
               data-testid="ads-in-page-push-enable-toggle"
               className={`px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center space-x-1.5 transition-all cursor-pointer self-start sm:self-center shrink-0 ${
                 inPagePushAd.enabled
@@ -232,14 +374,61 @@ export const InArticleAdManagerSection: React.FC<InArticleAdManagerSectionProps>
             </button>
           </div>
 
-          {inPagePushNeedsConfig && (
-            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2">
+          {inPagePushValidation.warnings.map((warn, idx) => (
+            <div
+              key={idx}
+              className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2"
+            >
               <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
-              <span>
-                In-Page Push is enabled, but requires a valid HTTPS Monetag script URL (e.g. <code className="font-mono">{VERIFIED_MONETAG_PRESETS.inPagePush.scriptUrl}</code>) before activating on public pages.
-              </span>
+              <span>{warn}</span>
+            </div>
+          ))}
+
+          {(inPageValidationError || inPagePushValidation.errors.length > 0) && (
+            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-900 flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>{inPageValidationError || inPagePushValidation.errors[0]}</span>
             </div>
           )}
+
+          {/* Optional Paste-Full-Script Extractor */}
+          <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-3 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-bold text-slate-700">
+                Have a full Monetag &lt;script&gt; snippet instead of separate fields?
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setInPageValidationError(null);
+                  setShowInPageSnippetParser((prev) => !prev);
+                }}
+                className="text-[11px] font-bold text-teal-700 hover:text-teal-600 underline cursor-pointer"
+              >
+                {showInPageSnippetParser ? 'Hide Snippet Paste Box' : 'Paste <script> Snippet to Auto-Fill'}
+              </button>
+            </div>
+            {showInPageSnippetParser && (
+              <div className="space-y-2 pt-1">
+                <textarea
+                  rows={3}
+                  value={inPageSnippetDraft}
+                  onChange={(e) => setInPageSnippetDraft(e.target.value)}
+                  data-testid="ads-in-page-push-snippet-paste"
+                  placeholder={`<script>(function(s){s.dataset.zone='12322744',s.src='https://nap5k.com/tag.min.js'})(...)</script>`}
+                  className="w-full p-2.5 font-mono text-xs border border-slate-300 rounded-lg bg-slate-900 text-teal-300 focus:ring-2 focus:ring-teal-500"
+                />
+                <button
+                  type="button"
+                  onClick={handleApplyInPageSnippet}
+                  data-testid="ads-in-page-push-snippet-apply"
+                  className="px-3 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-600 text-white text-xs font-bold cursor-pointer"
+                >
+                  Extract Zone ID &amp; Script URL
+                </button>
+              </div>
+            )}
+          </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 p-4 bg-slate-50 rounded-xl border border-slate-200">
             <div className="space-y-1.5">
@@ -252,9 +441,10 @@ export const InArticleAdManagerSection: React.FC<InArticleAdManagerSectionProps>
                 type="text"
                 inputMode="numeric"
                 value={inPagePushAd.zoneId}
-                onChange={(e) =>
-                  onUpdateInPagePush({ zoneId: e.target.value.replace(/\D/g, '').slice(0, 20) })
-                }
+                onChange={(e) => {
+                  setInPageValidationError(null);
+                  onUpdateInPagePush({ zoneId: e.target.value.replace(/\D/g, '').slice(0, 20) });
+                }}
                 placeholder={`e.g. ${VERIFIED_MONETAG_PRESETS.inPagePush.zoneId}`}
                 className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-teal-500"
               />
@@ -265,25 +455,31 @@ export const InArticleAdManagerSection: React.FC<InArticleAdManagerSectionProps>
                 <label htmlFor="ads-inpagepush-url" className="block text-xs font-bold text-slate-700">
                   Monetag In-Page Push Script URL (HTTPS)
                 </label>
-                <button
-                  type="button"
-                  onClick={() =>
-                    onUpdateInPagePush({
-                      zoneId: VERIFIED_MONETAG_PRESETS.inPagePush.zoneId,
-                      scriptUrl: VERIFIED_MONETAG_PRESETS.inPagePush.scriptUrl
-                    })
-                  }
-                  className="text-[11px] font-semibold text-teal-700 hover:text-teal-600 underline cursor-pointer"
-                >
-                  Fill Verified Preset ({VERIFIED_MONETAG_PRESETS.inPagePush.zoneId})
-                </button>
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInPageValidationError(null);
+                      onUpdateInPagePush({
+                        zoneId: VERIFIED_MONETAG_PRESETS.inPagePush.zoneId,
+                        scriptUrl: VERIFIED_MONETAG_PRESETS.inPagePush.scriptUrl
+                      });
+                    }}
+                    className="text-[11px] font-semibold text-teal-700 hover:text-teal-600 underline cursor-pointer"
+                  >
+                    Fill Official Preset ({VERIFIED_MONETAG_PRESETS.inPagePush.zoneId})
+                  </button>
+                </div>
               </div>
               <input
                 id="ads-inpagepush-url"
                 data-testid="ads-in-page-push-script-input"
                 type="url"
                 value={inPagePushAd.scriptUrl}
-                onChange={(e) => onUpdateInPagePush({ scriptUrl: e.target.value })}
+                onChange={(e) => {
+                  setInPageValidationError(null);
+                  onUpdateInPagePush({ scriptUrl: e.target.value });
+                }}
                 placeholder={VERIFIED_MONETAG_PRESETS.inPagePush.scriptUrl}
                 className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-teal-500"
               />
@@ -319,22 +515,42 @@ export const InArticleAdManagerSection: React.FC<InArticleAdManagerSectionProps>
               {onSaveInPagePush && (
                 <button
                   type="button"
-                  onClick={onSaveInPagePush}
+                  onClick={handleValidatedInPageSave}
                   disabled={isSaving}
                   data-testid="ads-in-page-push-save"
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold bg-teal-700 hover:bg-teal-600 text-white shadow-xs cursor-pointer transition-colors disabled:opacity-50"
                 >
                   <Save className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Save In-Page Push</span>
+                  <span>{isSaving ? 'Saving...' : 'Save In-Page Push'}</span>
                 </button>
               )}
             </div>
           </div>
+
+          {inPagePushStatus && (
+            <div
+              data-testid="ads-in-page-push-status"
+              role="status"
+              className={`p-3 rounded-xl border text-xs flex items-center gap-2 font-semibold ${
+                inPagePushStatus.type === 'success'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                  : 'bg-rose-50 border-rose-200 text-rose-900'
+              }`}
+            >
+              <CheckCircle2
+                className={`w-4 h-4 shrink-0 ${
+                  inPagePushStatus.type === 'success' ? 'text-emerald-600' : 'text-rose-600'
+                }`}
+                aria-hidden="true"
+              />
+              <span>{inPagePushStatus.text}</span>
+            </div>
+          )}
         </div>
       )}
 
       {/* Dedicated Monetag Onclick / Popunder Opt-In Controller */}
-      {onUpdateOnclick && (
+      {showAdvancedGlobal && onUpdateOnclick && (
         <div
           data-testid="ads-onclick-manager"
           className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-5"
@@ -485,6 +701,7 @@ export const InArticleAdManagerSection: React.FC<InArticleAdManagerSectionProps>
       )}
 
       {/* Site-Wide Global Head & Monetag Verification Scripts */}
+      {showAdvancedGlobal && (
       <div
         data-testid="ads-global-scripts-manager"
         className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-5"
@@ -709,6 +926,7 @@ export const InArticleAdManagerSection: React.FC<InArticleAdManagerSectionProps>
           </div>
         </div>
       </div>
+      )}
     </div>
   );
 };
@@ -719,6 +937,9 @@ interface InArticleSlotCardProps {
   title: string;
   description: string;
   defaultParagraph: number;
+  masterEnabled: boolean;
+  runtimeEntry?: AdRuntimeEntry;
+  saveStatus?: { type: 'success' | 'error'; text: string } | null;
   isSaving: boolean;
   onChange: (patch: Partial<InArticleAdSlotConfig>) => void;
   onSave: () => Promise<void> | void;
@@ -730,11 +951,15 @@ const InArticleSlotCard: React.FC<InArticleSlotCardProps> = ({
   title,
   description,
   defaultParagraph,
+  masterEnabled,
+  runtimeEntry,
+  saveStatus,
   isSaving,
   onChange,
   onSave
 }) => {
   const [showPreview, setShowPreview] = useState(true);
+  const [slotValidationError, setSlotValidationError] = useState<string | null>(null);
   const normalizedSlot = normalizeInArticleAdSlotConfig(slotKey, slot, false);
   const formatMode: InArticleAdFormat = normalizedSlot.adFormat || 'code';
   const directCard: InArticleDirectLinkCardConfig = normalizedSlot.directLinkCard!;
@@ -742,10 +967,16 @@ const InArticleSlotCard: React.FC<InArticleSlotCardProps> = ({
   const analysis = useMemo(() => analyzeAdCodeSnippet(slot.code), [slot.code]);
   const bareUrlInCodeBox = useMemo(() => extractBareSafeDirectLinkUrl(slot.code), [slot.code]);
   const providerDisplay = getProviderDisplayName(slot.provider, slot.providerLabel);
+  const validation = useMemo(
+    () => validateInArticleSlotConfig(slotKey, slot, masterEnabled),
+    [slotKey, slot, masterEnabled]
+  );
   const isSlotReadyOnArticles = isInArticleSlotRenderable(normalizedSlot);
   const needsConfiguration = slot.enabled && !isSlotReadyOnArticles;
+  const runtimeBadge = describeRuntimeTelemetry(runtimeEntry, masterEnabled);
 
   const updateDirectCard = (patch: Partial<InArticleDirectLinkCardConfig>) => {
+    setSlotValidationError(null);
     onChange({
       adFormat: 'direct_link',
       directLinkCard: {
@@ -753,6 +984,15 @@ const InArticleSlotCard: React.FC<InArticleSlotCardProps> = ({
         ...patch
       }
     });
+  };
+
+  const handleValidatedSave = () => {
+    if (slot.enabled && !validation.isValid) {
+      setSlotValidationError(validation.errors[0] || 'Complete required fields before saving an enabled slot.');
+      return;
+    }
+    setSlotValidationError(null);
+    onSave();
   };
 
   const hasValidDirectUrl = isSafeDirectLinkUrl(directCard.directLinkUrl);
@@ -778,22 +1018,31 @@ const InArticleSlotCard: React.FC<InArticleSlotCardProps> = ({
             <span>{title}</span>
             <span
               className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
-                isSlotReadyOnArticles
+                isSlotReadyOnArticles && masterEnabled
                   ? 'bg-emerald-100 text-emerald-800'
+                  : isSlotReadyOnArticles && !masterEnabled
+                  ? 'bg-amber-100 text-amber-900'
                   : needsConfiguration
                   ? 'bg-amber-100 text-amber-900'
                   : 'bg-slate-100 text-slate-600'
               }`}
             >
-              {isSlotReadyOnArticles
+              {isSlotReadyOnArticles && masterEnabled
                 ? formatMode === 'direct_link'
-                  ? 'ACTIVE · DIRECT LINK CARD'
-                  : 'ACTIVE ON ARTICLES'
+                  ? 'CONFIG SAVED · DIRECT LINK CARD'
+                  : 'CONFIG SAVED · HTML/JS CODE'
+                : isSlotReadyOnArticles && !masterEnabled
+                ? 'PAUSED · MASTER SWITCH OFF'
                 : needsConfiguration
                 ? formatMode === 'direct_link'
                   ? 'ENABLED · COMPLETE CARD FIELDS'
                   : 'ENABLED · NEEDS AD CODE'
                 : 'DISABLED'}
+            </span>
+            <span
+              className={`text-[10px] px-2 py-0.5 rounded-full font-semibold border ${runtimeBadge.toneClass}`}
+            >
+              {runtimeBadge.label}
             </span>
           </h4>
           <p className="text-xs text-slate-500 mt-0.5">{description}</p>
@@ -801,7 +1050,10 @@ const InArticleSlotCard: React.FC<InArticleSlotCardProps> = ({
 
         <button
           type="button"
-          onClick={() => onChange({ enabled: !slot.enabled })}
+          onClick={() => {
+            setSlotValidationError(null);
+            onChange({ enabled: !slot.enabled });
+          }}
           data-testid={`ads-in-article-${slotKey}-enable-toggle`}
           className={`px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center space-x-1.5 transition-all cursor-pointer self-start sm:self-center shrink-0 ${
             slot.enabled
@@ -1169,6 +1421,13 @@ const InArticleSlotCard: React.FC<InArticleSlotCardProps> = ({
             </div>
           )}
 
+          {slotValidationError && (
+            <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-[11px] text-rose-900 font-semibold flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>{slotValidationError}</span>
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
             <button
               type="button"
@@ -1181,13 +1440,13 @@ const InArticleSlotCard: React.FC<InArticleSlotCardProps> = ({
 
             <button
               type="button"
-              onClick={onSave}
+              onClick={handleValidatedSave}
               disabled={isSaving}
               data-testid={`ads-in-article-${slotKey}-save`}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold bg-teal-700 hover:bg-teal-600 text-white shadow-xs cursor-pointer transition-colors disabled:opacity-50"
             >
               <Save className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Save {slotKey === 'slot1' ? 'Slot 1' : slotKey === 'slot2' ? 'Slot 2' : 'Slot 3'}</span>
+              <span>{isSaving ? 'Saving...' : `Save ${slotKey === 'slot1' ? 'Slot 1' : slotKey === 'slot2' ? 'Slot 2' : 'Slot 3'}`}</span>
             </button>
           </div>
         </div>
@@ -1211,7 +1470,10 @@ const InArticleSlotCard: React.FC<InArticleSlotCardProps> = ({
             data-testid={`ads-in-article-${slotKey}-code`}
             rows={4}
             value={slot.code}
-            onChange={(e) => onChange({ code: e.target.value })}
+            onChange={(e) => {
+              setSlotValidationError(null);
+              onChange({ code: e.target.value });
+            }}
             placeholder={`<!-- Paste ${providerDisplay} in-article ad unit, native banner HTML, or script snippet here -->`}
             className="w-full p-3 font-mono text-xs border border-slate-300 rounded-lg bg-slate-900 text-teal-300 focus:ring-2 focus:ring-teal-500"
           />
@@ -1229,7 +1491,7 @@ const InArticleSlotCard: React.FC<InArticleSlotCardProps> = ({
             <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-900 flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
               <span>
-                This snippet looks like a global site-wide/head tag. Use the dedicated Global Site-Wide Scripts controls instead of embedding page overlays inside article text.
+                This snippet looks like a global site-wide/head tag. Use the dedicated Vignette Banner or In-Page Push section instead of embedding page overlays inside article text.
               </span>
             </div>
           )}
@@ -1237,9 +1499,30 @@ const InArticleSlotCard: React.FC<InArticleSlotCardProps> = ({
           {(analysis.hasIntrusivePopunder ||
             analysis.hasUnsafeUrls ||
             analysis.hasBareJavaScript) && (
-            <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-[11px] text-rose-800 flex items-start gap-2">
+            <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-[11px] text-rose-800 flex flex-wrap items-center justify-between gap-2">
+              <span className="flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" aria-hidden="true" />
+                <span>{analysis.warnings[0]}</span>
+              </span>
+              {analysis.hasBareJavaScript && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSlotValidationError(null);
+                    onChange({ code: `<script>\n${slot.code.trim()}\n</script>` });
+                  }}
+                  className="px-2.5 py-1 rounded bg-rose-700 hover:bg-rose-600 text-white font-bold text-[11px] cursor-pointer shrink-0"
+                >
+                  Wrap inside &lt;script&gt;...&lt;/script&gt;
+                </button>
+              )}
+            </div>
+          )}
+
+          {slotValidationError && (
+            <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-[11px] text-rose-900 font-semibold flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" aria-hidden="true" />
-              <span>{analysis.warnings[0]}</span>
+              <span>{slotValidationError}</span>
             </div>
           )}
 
@@ -1255,15 +1538,35 @@ const InArticleSlotCard: React.FC<InArticleSlotCardProps> = ({
 
             <button
               type="button"
-              onClick={onSave}
+              onClick={handleValidatedSave}
               disabled={isSaving}
               data-testid={`ads-in-article-${slotKey}-save`}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold bg-teal-700 hover:bg-teal-600 text-white shadow-xs cursor-pointer transition-colors disabled:opacity-50"
             >
               <Save className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Save {slotKey === 'slot1' ? 'Slot 1' : slotKey === 'slot2' ? 'Slot 2' : 'Slot 3'}</span>
+              <span>{isSaving ? 'Saving...' : `Save ${slotKey === 'slot1' ? 'Slot 1' : slotKey === 'slot2' ? 'Slot 2' : 'Slot 3'}`}</span>
             </button>
           </div>
+        </div>
+      )}
+
+      {saveStatus && (
+        <div
+          data-testid={`ads-in-article-${slotKey}-status`}
+          role="status"
+          className={`p-3 rounded-xl border text-xs flex items-center gap-2 font-semibold ${
+            saveStatus.type === 'success'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+              : 'bg-rose-50 border-rose-200 text-rose-900'
+          }`}
+        >
+          <CheckCircle2
+            className={`w-4 h-4 shrink-0 ${
+              saveStatus.type === 'success' ? 'text-emerald-600' : 'text-rose-600'
+            }`}
+            aria-hidden="true"
+          />
+          <span>{saveStatus.text}</span>
         </div>
       )}
 

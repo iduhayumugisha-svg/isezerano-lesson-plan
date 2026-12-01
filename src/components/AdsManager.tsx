@@ -1,26 +1,30 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { 
-  Megaphone, 
-  Save, 
-  RefreshCw, 
-  CheckCircle2, 
-  AlertCircle, 
-  Code, 
-  Image as ImageIcon, 
-  Eye, 
-  ShieldCheck, 
+import {
+  Activity,
+  AlertCircle,
+  AlertTriangle,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Code,
+  Eye,
+  Image as ImageIcon,
+  Layers,
+  Megaphone,
+  Minus,
+  Monitor,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  ShieldCheck,
+  SlidersHorizontal,
+  Smartphone,
   Sparkles,
+  Tablet,
   ToggleLeft,
   ToggleRight,
-  Monitor,
-  Tablet,
-  Smartphone,
-  RotateCcw,
-  SlidersHorizontal,
-  Layers,
-  Minus,
-  Plus,
-  AlertTriangle
+  Wrench
 } from 'lucide-react';
 import {
   ADS_DISPLAY_LIMITS,
@@ -45,10 +49,14 @@ import { useAuth } from '../context/AuthContext';
 import { InArticleAdManagerSection } from './InArticleAdManagerSection';
 import { HomepageInFeedAdManagerSection } from './HomepageInFeedAdManagerSection';
 import {
+  AdRuntimeEntry,
+  AdRuntimePlacementKey,
   analyzeAdCodeSnippet,
+  detectMisplacedMonetagAds,
   extractBareSafeDirectLinkUrl,
   formatDeviceVisibilitySummary,
   hasRenderableAdCode,
+  isInArticleSlotRenderable,
   isSafeAdAssetOrClickUrl,
   isSafeAdScriptUrl,
   normalizeGlobalAdScriptConfig,
@@ -59,7 +67,11 @@ import {
   normalizeInPagePushAdConfig,
   normalizeOnclickAdConfig,
   normalizeStandardAdSlotConfig,
-  normalizeVignetteAdConfig
+  normalizeVignetteAdConfig,
+  parseMonetagScriptSnippet,
+  shouldExecuteThirdPartyAdScripts,
+  subscribeToAdRuntimeStatus,
+  validateVignetteConfig
 } from '../utils/inArticleAdUtils';
 
 export const AdsManager: React.FC = () => {
@@ -67,12 +79,28 @@ export const AdsManager: React.FC = () => {
   const [settings, setSettings] = useState<AdsSettings>(DEFAULT_ADS_SETTINGS);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [previewViewport, setPreviewViewport] = useState<'desktop' | 'tablet' | 'mobile'>('desktop');
   const [statusMessage, setStatusMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [vignetteStatus, setVignetteStatus] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [inPagePushStatus, setInPagePushStatus] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [slotSaveStatuses, setSlotSaveStatuses] = useState<
+    Partial<Record<InArticleAdSlotKey, { type: 'success' | 'error'; text: string } | null>>
+  >({});
+  const [runtimeTelemetry, setRuntimeTelemetry] = useState<
+    Partial<Record<AdRuntimePlacementKey, AdRuntimeEntry>>
+  >({});
+  const [showVignetteSnippetParser, setShowVignetteSnippetParser] = useState(false);
+  const [vignetteSnippetDraft, setVignetteSnippetDraft] = useState('');
+  const [vignetteValidationError, setVignetteValidationError] = useState<string | null>(null);
+  const [showAdditionalPlacements, setShowAdditionalPlacements] = useState(false);
 
   useEffect(() => {
     loadSettings();
+    const unsubTelemetry = subscribeToAdRuntimeStatus((snapshot) => {
+      setRuntimeTelemetry(snapshot);
+    });
+    return () => unsubTelemetry();
   }, []);
 
   const loadSettings = async () => {
@@ -99,6 +127,7 @@ export const AdsManager: React.FC = () => {
         globalScripts: normalizeGlobalAdScriptConfig(data.globalScripts),
         displaySettings: normalizeAdsDisplaySettings(data.displaySettings)
       });
+      setHasUnsavedChanges(false);
     } catch (err) {
       console.error('Error loading ads settings:', err);
     } finally {
@@ -106,41 +135,39 @@ export const AdsManager: React.FC = () => {
     }
   };
 
+  const buildPayloadToSave = (sourceSettings: AdsSettings): AdsSettings => ({
+    ...sourceSettings,
+    belowHeaderAd: normalizeStandardAdSlotConfig(
+      sourceSettings.belowHeaderAd,
+      DEFAULT_ADS_SETTINGS.belowHeaderAd,
+      true
+    ),
+    aboveFooterAd: normalizeStandardAdConfigForSave(sourceSettings.aboveFooterAd),
+    vignetteAd: normalizeVignetteAdConfig(sourceSettings.vignetteAd),
+    inPagePushAd: normalizeInPagePushAdConfig(sourceSettings.inPagePushAd),
+    onclickAd: normalizeOnclickAdConfig(sourceSettings.onclickAd),
+    inArticleAds: normalizeInArticleAdsSettings(sourceSettings.inArticleAds),
+    homepageInFeedAds: normalizeHomepageInFeedAdsSettings(sourceSettings.homepageInFeedAds),
+    globalScripts: normalizeGlobalAdScriptConfig(sourceSettings.globalScripts),
+    displaySettings: normalizeAdsDisplaySettings(sourceSettings.displaySettings)
+  });
+
   const handleSave = async () => {
     if (!user) return;
     setIsSaving(true);
     setStatusMessage(null);
     try {
-      const payloadToSave: AdsSettings = {
-        ...settings,
-        belowHeaderAd: normalizeStandardAdSlotConfig(
-          settings.belowHeaderAd,
-          DEFAULT_ADS_SETTINGS.belowHeaderAd,
-          true
-        ),
-        aboveFooterAd: normalizeStandardAdConfigForSave(settings.aboveFooterAd),
-        vignetteAd: normalizeVignetteAdConfig(settings.vignetteAd),
-        inPagePushAd: normalizeInPagePushAdConfig(settings.inPagePushAd),
-        onclickAd: normalizeOnclickAdConfig(settings.onclickAd),
-        inArticleAds: normalizeInArticleAdsSettings(settings.inArticleAds),
-        homepageInFeedAds: normalizeHomepageInFeedAdsSettings(settings.homepageInFeedAds),
-        globalScripts: normalizeGlobalAdScriptConfig(settings.globalScripts),
-        displaySettings: normalizeAdsDisplaySettings(settings.displaySettings)
-      };
+      const payloadToSave = buildPayloadToSave(settings);
       const result = await saveAdsSettings(payloadToSave, user.uid);
       if (result.success) {
         setSettings(payloadToSave);
-        if (result.isLocalFallback) {
-          setStatusMessage({
-            type: 'success',
-            text: 'Ad settings saved and applied locally! (Will sync to all devices once Firestore rules are published).'
-          });
-        } else {
-          setStatusMessage({
-            type: 'success',
-            text: 'Monetag settings, header/footer placements, in-article slots & display sizes saved across all devices!'
-          });
-        }
+        setHasUnsavedChanges(false);
+        setStatusMessage({
+          type: 'success',
+          text: result.isLocalFallback
+            ? 'Ad settings saved and applied locally! (Will sync once Firestore permissions are active).'
+            : 'All Monetag ad settings saved across all devices!'
+        });
       } else {
         setStatusMessage({
           type: 'error',
@@ -174,7 +201,8 @@ export const AdsManager: React.FC = () => {
   const currentGlobalScripts = normalizeGlobalAdScriptConfig(settings.globalScripts, false);
 
   const updateBelowHeader = (patch: Partial<AdSlotConfig>) => {
-    setSettings(prev => ({
+    setHasUnsavedChanges(true);
+    setSettings((prev) => ({
       ...prev,
       belowHeaderAd: {
         ...(prev.belowHeaderAd || DEFAULT_ADS_SETTINGS.belowHeaderAd!),
@@ -184,14 +212,17 @@ export const AdsManager: React.FC = () => {
   };
 
   const updateAboveFooter = (patch: Partial<AdSlotConfig>) => {
-    setSettings(prev => ({
+    setHasUnsavedChanges(true);
+    setSettings((prev) => ({
       ...prev,
       aboveFooterAd: { ...prev.aboveFooterAd, ...patch }
     }));
   };
 
   const updateVignetteAd = (patch: Partial<MonetagVignetteConfig>) => {
-    setSettings(prev => ({
+    setHasUnsavedChanges(true);
+    setVignetteValidationError(null);
+    setSettings((prev) => ({
       ...prev,
       vignetteAd: {
         ...normalizeVignetteAdConfig(prev.vignetteAd),
@@ -201,7 +232,8 @@ export const AdsManager: React.FC = () => {
   };
 
   const updateInPagePushAd = (patch: Partial<MonetagInPagePushConfig>) => {
-    setSettings(prev => ({
+    setHasUnsavedChanges(true);
+    setSettings((prev) => ({
       ...prev,
       inPagePushAd: {
         ...normalizeInPagePushAdConfig(prev.inPagePushAd),
@@ -211,7 +243,8 @@ export const AdsManager: React.FC = () => {
   };
 
   const updateOnclickAd = (patch: Partial<MonetagOnclickConfig>) => {
-    setSettings(prev => ({
+    setHasUnsavedChanges(true);
+    setSettings((prev) => ({
       ...prev,
       onclickAd: {
         ...normalizeOnclickAdConfig(prev.onclickAd),
@@ -224,7 +257,8 @@ export const AdsManager: React.FC = () => {
     slotKey: InArticleAdSlotKey,
     patch: Partial<InArticleAdSlotConfig>
   ) => {
-    setSettings(prev => {
+    setHasUnsavedChanges(true);
+    setSettings((prev) => {
       const normalized = normalizeInArticleAdsSettings(prev.inArticleAds, false);
       const updatedSlot = normalizeInArticleAdSlotConfig(
         slotKey,
@@ -248,7 +282,8 @@ export const AdsManager: React.FC = () => {
     slotKey: HomepageInFeedAdSlotKey,
     patch: Partial<HomepageInFeedAdSlotConfig>
   ) => {
-    setSettings(prev => {
+    setHasUnsavedChanges(true);
+    setSettings((prev) => {
       const normalized = normalizeHomepageInFeedAdsSettings(prev.homepageInFeedAds, false);
       const updatedSlot = normalizeHomepageInFeedAdSlotConfig(
         slotKey,
@@ -269,7 +304,8 @@ export const AdsManager: React.FC = () => {
   };
 
   const updateGlobalScripts = (patch: Partial<GlobalAdScriptConfig>) => {
-    setSettings(prev => {
+    setHasUnsavedChanges(true);
+    setSettings((prev) => {
       const normalized = normalizeGlobalAdScriptConfig(prev.globalScripts, false);
       return {
         ...prev,
@@ -284,30 +320,40 @@ export const AdsManager: React.FC = () => {
     });
   };
 
-  const persistCurrentSettingsSection = async (successLabel: string) => {
+  const persistCurrentSettingsSection = async (
+    successLabel: string,
+    overrideSettings?: AdsSettings
+  ) => {
     if (!user) return;
     setIsSaving(true);
     setStatusMessage(null);
+
+    const setSectionFeedback = (feedback: { type: 'success' | 'error'; text: string }) => {
+      if (successLabel === 'Monetag Vignette Banner') {
+        setVignetteStatus(feedback);
+        setTimeout(() => setVignetteStatus(null), 5000);
+      } else if (successLabel === 'Monetag In-Page Push') {
+        setInPagePushStatus(feedback);
+        setTimeout(() => setInPagePushStatus(null), 5000);
+      } else if (successLabel.startsWith('In-Article Ad Slot ')) {
+        const slotKey: InArticleAdSlotKey = successLabel.endsWith('1')
+          ? 'slot1'
+          : successLabel.endsWith('2')
+          ? 'slot2'
+          : 'slot3';
+        setSlotSaveStatuses((prev) => ({ ...prev, [slotKey]: feedback }));
+        setTimeout(() => {
+          setSlotSaveStatuses((prev) => ({ ...prev, [slotKey]: null }));
+        }, 5000);
+      }
+    };
+
     try {
-      const payloadToSave: AdsSettings = {
-        ...settings,
-        belowHeaderAd: normalizeStandardAdSlotConfig(
-          settings.belowHeaderAd,
-          DEFAULT_ADS_SETTINGS.belowHeaderAd,
-          true
-        ),
-        aboveFooterAd: normalizeStandardAdConfigForSave(settings.aboveFooterAd),
-        vignetteAd: normalizeVignetteAdConfig(settings.vignetteAd),
-        inPagePushAd: normalizeInPagePushAdConfig(settings.inPagePushAd),
-        onclickAd: normalizeOnclickAdConfig(settings.onclickAd),
-        inArticleAds: normalizeInArticleAdsSettings(settings.inArticleAds),
-        homepageInFeedAds: normalizeHomepageInFeedAdsSettings(settings.homepageInFeedAds),
-        globalScripts: normalizeGlobalAdScriptConfig(settings.globalScripts),
-        displaySettings: normalizeAdsDisplaySettings(settings.displaySettings)
-      };
+      const payloadToSave = buildPayloadToSave(overrideSettings ?? settings);
       const result = await saveAdsSettings(payloadToSave, user.uid);
       if (result.success) {
         setSettings(payloadToSave);
+        setHasUnsavedChanges(false);
         const msg = {
           type: 'success' as const,
           text: result.isLocalFallback
@@ -315,19 +361,14 @@ export const AdsManager: React.FC = () => {
             : `${successLabel} saved successfully across all devices!`
         };
         setStatusMessage(msg);
-        if (successLabel === 'Monetag Vignette Banner') {
-          setVignetteStatus(msg);
-          setTimeout(() => setVignetteStatus(null), 5000);
-        }
+        setSectionFeedback(msg);
       } else {
         const errMsg = {
           type: 'error' as const,
           text: result.error || `Failed to save ${successLabel}.`
         };
         setStatusMessage(errMsg);
-        if (successLabel === 'Monetag Vignette Banner') {
-          setVignetteStatus(errMsg);
-        }
+        setSectionFeedback(errMsg);
       }
     } catch (err: any) {
       const errMsg = {
@@ -335,9 +376,7 @@ export const AdsManager: React.FC = () => {
         text: err?.message || `Unexpected error saving ${successLabel}.`
       };
       setStatusMessage(errMsg);
-      if (successLabel === 'Monetag Vignette Banner') {
-        setVignetteStatus(errMsg);
-      }
+      setSectionFeedback(errMsg);
     } finally {
       setIsSaving(false);
       setTimeout(() => setStatusMessage(null), 5000);
@@ -350,7 +389,8 @@ export const AdsManager: React.FC = () => {
     key: K,
     value: AdsDisplaySettings[K]
   ) => {
-    setSettings(prev => ({
+    setHasUnsavedChanges(true);
+    setSettings((prev) => ({
       ...prev,
       displaySettings: normalizeAdsDisplaySettings({
         ...normalizeAdsDisplaySettings(prev.displaySettings),
@@ -360,10 +400,118 @@ export const AdsManager: React.FC = () => {
   };
 
   const handleResetDisplayDefaults = () => {
-    setSettings(prev => ({
+    setHasUnsavedChanges(true);
+    setSettings((prev) => ({
       ...prev,
       displaySettings: { ...DEFAULT_ADS_DISPLAY_SETTINGS }
     }));
+  };
+
+  const vignetteValidation = useMemo(
+    () => validateVignetteConfig(currentVignetteAd, settings.masterEnabled),
+    [currentVignetteAd, settings.masterEnabled]
+  );
+
+  const misplacedAds = useMemo(
+    () =>
+      detectMisplacedMonetagAds({
+        vignetteAd: currentVignetteAd,
+        inPagePushAd: currentInPagePushAd,
+        belowHeaderAd: currentBelowHeader,
+        aboveFooterAd: settings.aboveFooterAd,
+        inArticleAds: currentInArticleAds
+      }),
+    [
+      currentVignetteAd,
+      currentInPagePushAd,
+      currentBelowHeader,
+      settings.aboveFooterAd,
+      currentInArticleAds
+    ]
+  );
+
+  const hasAnyMisconfiguration =
+    misplacedAds.hasVignetteTypo123226706 ||
+    Boolean(misplacedAds.inPagePushInFooter) ||
+    Boolean(misplacedAds.inPagePushInHeader) ||
+    misplacedAds.globalTagInHeader ||
+    misplacedAds.incompleteInArticleSlots.length > 0;
+
+  const canRunExternalScriptsHere = shouldExecuteThirdPartyAdScripts();
+  const activeHostname =
+    typeof window !== 'undefined' ? window.location?.hostname || 'isezerano.online' : 'isezerano.online';
+
+  const handleFixVignetteTypoAndSave = () => {
+    const updated: AdsSettings = {
+      ...settings,
+      vignetteAd: {
+        ...currentVignetteAd,
+        zoneId: VERIFIED_MONETAG_PRESETS.vignette.zoneId,
+        scriptUrl: currentVignetteAd.scriptUrl || VERIFIED_MONETAG_PRESETS.vignette.scriptUrl
+      }
+    };
+    setSettings(updated);
+    persistCurrentSettingsSection('Monetag Vignette Banner', updated);
+  };
+
+  const handleMoveInPagePushToProperSection = () => {
+    const extracted = misplacedAds.inPagePushInFooter || misplacedAds.inPagePushInHeader;
+    if (!extracted) return;
+
+    const updated: AdsSettings = {
+      ...settings,
+      inPagePushAd: {
+        ...currentInPagePushAd,
+        enabled: true,
+        zoneId: extracted.zoneId || VERIFIED_MONETAG_PRESETS.inPagePush.zoneId,
+        scriptUrl: extracted.scriptUrl || VERIFIED_MONETAG_PRESETS.inPagePush.scriptUrl,
+        mobileEnabled: true,
+        desktopEnabled: true
+      },
+      aboveFooterAd: misplacedAds.inPagePushInFooter
+        ? {
+            ...settings.aboveFooterAd,
+            enabled: false,
+            code: ''
+          }
+        : settings.aboveFooterAd,
+      belowHeaderAd: misplacedAds.inPagePushInHeader
+        ? {
+            ...currentBelowHeader,
+            enabled: false,
+            code: ''
+          }
+        : settings.belowHeaderAd
+    };
+
+    setSettings(updated);
+    persistCurrentSettingsSection('Monetag In-Page Push', updated);
+  };
+
+  const handleApplyVignetteSnippet = () => {
+    const parsed = parseMonetagScriptSnippet(vignetteSnippetDraft);
+    if (!parsed.isValid) {
+      setVignetteValidationError(parsed.error || 'Could not extract Vignette Zone ID and Script URL.');
+      return;
+    }
+    setVignetteValidationError(null);
+    updateVignetteAd({
+      zoneId: parsed.zoneId,
+      scriptUrl: parsed.scriptUrl
+    });
+    setVignetteSnippetDraft('');
+    setShowVignetteSnippetParser(false);
+  };
+
+  const handleValidatedVignetteSave = () => {
+    if (currentVignetteAd.enabled && !vignetteValidation.isValid) {
+      setVignetteValidationError(
+        vignetteValidation.errors[0] || 'Check Vignette Zone ID and Script URL before saving.'
+      );
+      return;
+    }
+    setVignetteValidationError(null);
+    persistCurrentSettingsSection('Monetag Vignette Banner');
   };
 
   if (isLoading) {
@@ -383,6 +531,28 @@ export const AdsManager: React.FC = () => {
   const previewFrameWidth =
     previewViewport === 'mobile' ? 340 : previewViewport === 'tablet' ? 680 : 960;
 
+  const vignetteConfigReady = Boolean(
+    currentVignetteAd.enabled &&
+      currentVignetteAd.zoneId &&
+      currentVignetteAd.scriptUrl &&
+      isSafeAdScriptUrl(currentVignetteAd.scriptUrl)
+  );
+  const inPagePushConfigReady = Boolean(
+    currentInPagePushAd.enabled &&
+      currentInPagePushAd.zoneId &&
+      currentInPagePushAd.scriptUrl &&
+      isSafeAdScriptUrl(currentInPagePushAd.scriptUrl)
+  );
+  const renderableInArticleCount = (['slot1', 'slot2', 'slot3'] as const).filter((k) =>
+    isInArticleSlotRenderable(currentInArticleAds[k])
+  ).length;
+  const enabledInArticleCount = (['slot1', 'slot2', 'slot3'] as const).filter(
+    (k) => currentInArticleAds[k].enabled
+  ).length;
+
+  const vignetteRuntime = runtimeTelemetry.vignette;
+  const inPageRuntime = runtimeTelemetry.inPagePush;
+
   return (
     <div className="space-y-6">
       {/* Header Banner */}
@@ -391,13 +561,13 @@ export const AdsManager: React.FC = () => {
           <div className="space-y-1.5">
             <div className="inline-flex items-center space-x-2 px-2.5 py-1 rounded-md bg-indigo-500/20 text-indigo-300 text-xs font-semibold border border-indigo-500/30">
               <Megaphone className="w-3.5 h-3.5 text-indigo-400" />
-              <span>Monetag Monetization &amp; Sponsor Placements</span>
+              <span>Monetag Ad Management (3 Supported Formats)</span>
             </div>
             <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-white">
               Ads &amp; Sponsorship Management (Monetag)
             </h2>
             <p className="text-xs sm:text-sm text-slate-300 max-w-2xl leading-relaxed">
-              Configure Monetag placements across ISEZERANO ONLINE: Header &amp; Footer slots, In-Article Direct Link &amp; Native Banners, Homepage In-Feed slots, Vignette Banner, In-Page Push, Onclick, Classic Push (/sw.js), and site ownership verification.
+              Manage your three core Monetag formats in dedicated sections: (1) Vignette Banner, (2) In-Page Push, and (3) In-Article Ads (Slots 1–3). Every section validates configuration separately and reports honest saved vs. runtime status.
             </p>
           </div>
 
@@ -405,29 +575,32 @@ export const AdsManager: React.FC = () => {
             type="button"
             onClick={handleSave}
             disabled={isSaving}
+            data-testid="ads-save-all"
             className="inline-flex items-center space-x-2 px-5 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white font-bold text-xs sm:text-sm shadow-md transition-all cursor-pointer disabled:opacity-50 shrink-0"
           >
             {isSaving ? (
               <>
                 <RefreshCw className="w-4 h-4 animate-spin" />
-                <span>Saving Ads Settings...</span>
+                <span>Saving All...</span>
               </>
             ) : (
               <>
                 <Save className="w-4 h-4" />
-                <span>Save Ads Settings</span>
+                <span>{hasUnsavedChanges ? 'Save Unsaved Changes' : 'Save Ads Settings'}</span>
               </>
             )}
           </button>
         </div>
 
-        {/* Status Toast */}
+        {/* Global Save Status Toast */}
         {statusMessage && (
-          <div className={`mt-4 p-3 rounded-xl border text-xs flex items-center space-x-2 ${
-            statusMessage.type === 'success' 
-              ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-200' 
-              : 'bg-rose-500/20 border-rose-400/40 text-rose-200'
-          }`}>
+          <div
+            className={`mt-4 p-3 rounded-xl border text-xs flex items-center space-x-2 ${
+              statusMessage.type === 'success'
+                ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-200'
+                : 'bg-rose-500/20 border-rose-400/40 text-rose-200'
+            }`}
+          >
             {statusMessage.type === 'success' ? (
               <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
             ) : (
@@ -438,46 +611,273 @@ export const AdsManager: React.FC = () => {
         )}
       </div>
 
-      {/* Master Toggle Card */}
-      <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h3 className="text-sm font-bold text-slate-900 flex items-center space-x-2">
-            <span>Master Ads Enablement</span>
-            <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
-              settings.masterEnabled ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'
-            }`}>
-              {settings.masterEnabled ? 'ACTIVE ON SITE' : 'DISABLED'}
-            </span>
-          </h3>
-          <p className="text-xs text-slate-500 mt-1 max-w-xl">
-            When disabled, all ad slots on the website are completely hidden with zero layout impact. Enable this to start showing your configured banners or scripts.
-          </p>
+      {/* Master Ads Switch Card */}
+      <div
+        data-testid="ads-master-switch-card"
+        className={`p-6 rounded-2xl border-2 shadow-sm space-y-3 ${
+          settings.masterEnabled
+            ? 'bg-white border-emerald-200/80'
+            : 'bg-amber-50/70 border-amber-300'
+        }`}
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900 flex items-center space-x-2 flex-wrap gap-y-1">
+              <span>Master Ads Enablement</span>
+              <span
+                className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
+                  settings.masterEnabled
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : 'bg-amber-200 text-amber-950'
+                }`}
+              >
+                {settings.masterEnabled ? 'MASTER ON' : 'MASTER OFF (ALL ADS PAUSED)'}
+              </span>
+            </h3>
+            <p className="text-xs text-slate-600 mt-1 max-w-2xl">
+              Master kill-switch for the entire website. When OFF, Vignette Banner, In-Page Push, and all In-Article Ads stay paused on public pages regardless of individual switches.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              data-testid="ads-master-toggle"
+              onClick={() => {
+                setHasUnsavedChanges(true);
+                setSettings((prev) => ({ ...prev, masterEnabled: !prev.masterEnabled }));
+              }}
+              className={`px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center space-x-2 transition-all cursor-pointer ${
+                settings.masterEnabled
+                  ? 'bg-emerald-600 text-white shadow-xs hover:bg-emerald-500'
+                  : 'bg-slate-800 text-white hover:bg-slate-700'
+              }`}
+            >
+              {settings.masterEnabled ? (
+                <>
+                  <ToggleRight className="w-4 h-4" />
+                  <span>Ads are Enabled</span>
+                </>
+              ) : (
+                <>
+                  <ToggleLeft className="w-4 h-4" />
+                  <span>Ads are Disabled</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => persistCurrentSettingsSection('Master Ads Switch')}
+              disabled={isSaving}
+              data-testid="ads-master-save"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-extrabold bg-teal-700 hover:bg-teal-600 text-white shadow-xs cursor-pointer transition-colors disabled:opacity-50"
+            >
+              <Save className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Save Master Switch</span>
+            </button>
+          </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setSettings(prev => ({ ...prev, masterEnabled: !prev.masterEnabled }))}
-          className={`px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center space-x-2 transition-all cursor-pointer ${
-            settings.masterEnabled
-              ? 'bg-emerald-600 text-white shadow-xs hover:bg-emerald-500'
-              : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
-          }`}
-        >
-          {settings.masterEnabled ? (
-            <>
-              <ToggleRight className="w-4 h-4" />
-              <span>Ads are Enabled</span>
-            </>
-          ) : (
-            <>
-              <ToggleLeft className="w-4 h-4" />
-              <span>Ads are Disabled (Default)</span>
-            </>
-          )}
-        </button>
+        {!settings.masterEnabled && (
+          <div className="p-3 rounded-xl bg-amber-100/80 border border-amber-300 text-xs text-amber-950 flex items-start gap-2 font-medium">
+            <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+            <span>
+              <strong>All Ads Paused:</strong> Turning individual sections ON below will not display ads on public articles until you turn <strong>Master Ads Enablement ON</strong> and save.
+            </span>
+          </div>
+        )}
       </div>
 
-      {/* Dedicated Monetag Vignette Banner Controller */}
+      {/* Live Diagnostics & Truthful Telemetry Overview */}
+      <div
+        data-testid="ads-diagnostics-panel"
+        className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
+          <div className="flex items-center gap-2">
+            <Activity className="w-4 h-4 text-teal-700" aria-hidden="true" />
+            <h3 className="text-sm font-extrabold text-slate-900">
+              Monetag Configuration &amp; Live Script Diagnostics
+            </h3>
+          </div>
+          <span
+            className={`text-[11px] px-2.5 py-1 rounded-full font-semibold border ${
+              canRunExternalScriptsHere
+                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                : 'bg-amber-50 text-amber-900 border-amber-200'
+            }`}
+          >
+            {canRunExternalScriptsHere
+              ? `Live Domain (${activeHostname}) — External scripts active on public pages`
+              : `Preview / Local Host (${activeHostname}) — External Monetag scripts paused here; active on isezerano.online`}
+          </span>
+        </div>
+
+        <p className="text-[11px] text-slate-600 leading-relaxed">
+          Status separates <strong>Configuration Saved</strong> (stored in Firestore) from <strong>Script Loaded / Ad Requested</strong> (verified in browser DOM). Actual ad delivery for Vignette &amp; In-Page Push depends on Monetag inventory, frequency caps, and visitor adblockers.
+        </p>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+          {/* Vignette Summary */}
+          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+            <div className="font-bold text-slate-900 flex items-center justify-between gap-2">
+              <span>1. Vignette Banner</span>
+              <span
+                className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
+                  vignetteConfigReady && settings.masterEnabled
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : 'bg-slate-200 text-slate-700'
+                }`}
+              >
+                {vignetteConfigReady
+                  ? settings.masterEnabled
+                    ? 'Config Saved'
+                    : 'Paused (Master OFF)'
+                  : 'Needs Setup / OFF'}
+              </span>
+            </div>
+            <div className="text-[11px] text-slate-600 font-mono">
+              Zone: {currentVignetteAd.zoneId || '—'} ·{' '}
+              {formatDeviceVisibilitySummary(
+                currentVignetteAd.mobileEnabled,
+                currentVignetteAd.desktopEnabled
+              )}
+            </div>
+            <div className="text-[11px] text-slate-600">
+              Browser state: <strong>{vignetteRuntime?.detail || 'Visit any public article/page in this browser to record live load check.'}</strong>
+            </div>
+          </div>
+
+          {/* In-Page Push Summary */}
+          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+            <div className="font-bold text-slate-900 flex items-center justify-between gap-2">
+              <span>2. In-Page Push</span>
+              <span
+                className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
+                  inPagePushConfigReady && settings.masterEnabled
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : 'bg-slate-200 text-slate-700'
+                }`}
+              >
+                {inPagePushConfigReady
+                  ? settings.masterEnabled
+                    ? 'Config Saved'
+                    : 'Paused (Master OFF)'
+                  : 'Needs Setup / OFF'}
+              </span>
+            </div>
+            <div className="text-[11px] text-slate-600 font-mono">
+              Zone: {currentInPagePushAd.zoneId || '—'} ·{' '}
+              {formatDeviceVisibilitySummary(
+                currentInPagePushAd.mobileEnabled,
+                currentInPagePushAd.desktopEnabled
+              )}
+            </div>
+            <div className="text-[11px] text-slate-600">
+              Browser state: <strong>{inPageRuntime?.detail || 'Visit any public article/page in this browser to record live load check.'}</strong>
+            </div>
+          </div>
+
+          {/* In-Article Summary */}
+          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+            <div className="font-bold text-slate-900 flex items-center justify-between gap-2">
+              <span>3. In-Article Ads</span>
+              <span
+                className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
+                  renderableInArticleCount > 0 && settings.masterEnabled
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : 'bg-slate-200 text-slate-700'
+                }`}
+              >
+                {renderableInArticleCount}/{enabledInArticleCount || 3} Ready
+              </span>
+            </div>
+            <div className="text-[11px] text-slate-600 font-mono">
+              Slots active: {renderableInArticleCount} (After P{currentInArticleAds.slot1.afterParagraph}, P{currentInArticleAds.slot2.afterParagraph}, P{currentInArticleAds.slot3.afterParagraph})
+            </div>
+            <div className="text-[11px] text-slate-600">
+              Inserted strictly between genuine reading paragraphs; short stories skip overflow slots cleanly.
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Auto-Detected Configuration Repair Banner */}
+      {hasAnyMisconfiguration && (
+        <div
+          data-testid="ads-misconfiguration-repair-banner"
+          className="p-5 rounded-2xl bg-amber-50 border-2 border-amber-300 space-y-3"
+        >
+          <div className="flex items-start gap-2.5">
+            <Wrench className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+            <div className="space-y-1">
+              <h3 className="text-sm font-extrabold text-amber-950">
+                Detected Configuration Issues Preventing Reliable Ad Display
+              </h3>
+              <p className="text-xs text-amber-900">
+                Review the items below — fixes update your configuration into the proper Monetag section and save cleanly:
+              </p>
+            </div>
+          </div>
+
+          <ul className="space-y-2 text-xs text-amber-950 pl-1">
+            {misplacedAds.hasVignetteTypo123226706 && (
+              <li className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-white/80 border border-amber-200">
+                <span>
+                  <strong>Vignette Zone Typo:</strong> Zone ID is saved as <code className="font-mono font-bold">123226706</code> (extra trailing &quot;6&quot;) instead of official Zone <code className="font-mono font-bold">12322670</code>.
+                </span>
+                <button
+                  type="button"
+                  onClick={handleFixVignetteTypoAndSave}
+                  disabled={isSaving}
+                  data-testid="ads-fix-vignette-typo-btn"
+                  className="px-3 py-1.5 rounded-lg bg-amber-700 hover:bg-amber-600 text-white font-bold text-xs cursor-pointer shrink-0 disabled:opacity-50"
+                >
+                  Fix Zone to 12322670 &amp; Save
+                </button>
+              </li>
+            )}
+
+            {(misplacedAds.inPagePushInFooter || misplacedAds.inPagePushInHeader) && (
+              <li className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-white/80 border border-amber-200">
+                <span>
+                  <strong>In-Page Push Pasted in Banner Slot:</strong> Monetag In-Page Push (<code className="font-mono font-bold">{(misplacedAds.inPagePushInFooter || misplacedAds.inPagePushInHeader)?.zoneId || '12322744'}</code>) was pasted into the{' '}
+                  {misplacedAds.inPagePushInFooter ? 'Footer' : 'Header'} box, creating a blank box while In-Page Push remained disabled.
+                </span>
+                <button
+                  type="button"
+                  onClick={handleMoveInPagePushToProperSection}
+                  disabled={isSaving}
+                  data-testid="ads-move-inpage-push-btn"
+                  className="px-3 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-600 text-white font-bold text-xs cursor-pointer shrink-0 disabled:opacity-50"
+                >
+                  Move to Section 2 (In-Page Push) &amp; Save
+                </button>
+              </li>
+            )}
+
+            {misplacedAds.globalTagInHeader && !misplacedAds.inPagePushInHeader && (
+              <li className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-white/80 border border-amber-200">
+                <span>
+                  <strong>Global Script Inside Header Box:</strong> Header box contains a page-wide script tag (<code className="font-mono">tag.min.js</code>). Use Section 1 (Vignette) or Section 2 (In-Page Push) for site-wide formats so no blank banner box appears under the header.
+                </span>
+              </li>
+            )}
+
+            {misplacedAds.incompleteInArticleSlots.length > 0 && (
+              <li className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-white/80 border border-amber-200">
+                <span>
+                  <strong>Incomplete Enabled In-Article Slots:</strong>{' '}
+                  {misplacedAds.incompleteInArticleSlots.map((k) => k.toUpperCase()).join(', ')} switched ON with blank Direct Link Card or Ad Code fields (scroll to Section 3 below to complete or disable).
+                </span>
+              </li>
+            )}
+          </ul>
+        </div>
+      )}
+
+      {/* ==================== SECTION 1: MONETAG VIGNETTE BANNER ==================== */}
       <div
         data-testid="ads-vignette-manager"
         className="bg-white p-6 rounded-2xl border-2 border-indigo-200/80 shadow-sm space-y-5"
@@ -486,36 +886,49 @@ export const AdsManager: React.FC = () => {
           <div>
             <div className="inline-flex items-center gap-1.5 text-[11px] font-bold text-indigo-700 uppercase tracking-wider">
               <Layers className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Monetag Vignette Integration</span>
+              <span>Format 1 · Monetag Vignette Integration</span>
             </div>
             <h3 className="text-base font-extrabold text-slate-900 mt-0.5 flex items-center gap-2 flex-wrap">
               <span>Monetag Vignette Banner</span>
               <span
                 className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
-                  currentVignetteAd.enabled &&
-                  settings.masterEnabled &&
-                  currentVignetteAd.scriptUrl &&
-                  isSafeAdScriptUrl(currentVignetteAd.scriptUrl)
+                  vignetteConfigReady && settings.masterEnabled
                     ? 'bg-emerald-100 text-emerald-800'
                     : currentVignetteAd.enabled
                     ? 'bg-amber-100 text-amber-900'
                     : 'bg-slate-100 text-slate-600'
                 }`}
               >
-                {currentVignetteAd.enabled &&
-                settings.masterEnabled &&
-                currentVignetteAd.scriptUrl &&
-                isSafeAdScriptUrl(currentVignetteAd.scriptUrl)
-                  ? 'ACTIVE SITE-WIDE'
+                {vignetteConfigReady && settings.masterEnabled
+                  ? 'CONFIG SAVED · READY'
                   : currentVignetteAd.enabled && !settings.masterEnabled
-                  ? 'ENABLED · TURN ON MASTER ADS ABOVE'
+                  ? 'PAUSED · MASTER SWITCH OFF'
                   : currentVignetteAd.enabled
-                  ? 'ENABLED · CHECK SCRIPT URL'
+                  ? 'ENABLED · CHECK ZONE / SCRIPT URL'
                   : 'DISABLED'}
               </span>
+              {vignetteRuntime && (
+                <span
+                  className={`text-[10px] px-2 py-0.5 rounded-full font-semibold border ${
+                    vignetteRuntime.scriptStatus === 'loaded'
+                      ? 'bg-sky-50 text-sky-800 border-sky-200'
+                      : vignetteRuntime.scriptStatus === 'error'
+                      ? 'bg-rose-50 text-rose-800 border-rose-200'
+                      : 'bg-slate-100 text-slate-700 border-slate-200'
+                  }`}
+                >
+                  {vignetteRuntime.scriptStatus === 'loaded'
+                    ? 'Runtime: Script loaded (delivery by Monetag)'
+                    : vignetteRuntime.scriptStatus === 'error'
+                    ? 'Runtime: Script blocked/errored'
+                    : vignetteRuntime.scriptStatus === 'suppressed_preview'
+                    ? 'Runtime: Paused on preview host'
+                    : `Runtime: ${vignetteRuntime.scriptStatus}`}
+                </span>
+              )}
             </h3>
             <p className="text-xs text-slate-500 mt-0.5 max-w-3xl">
-              Loads the Monetag Vignette overlay cleanly once per session across public pages without creating an inline header box and never runs inside <code className="font-mono">/admin</code>.
+              Loads the Monetag Vignette overlay once per active session across public pages without blocking links or running inside <code className="font-mono">/admin</code>. Monetag controls when and how often the vignette appears.
             </p>
           </div>
 
@@ -541,6 +954,62 @@ export const AdsManager: React.FC = () => {
               </>
             )}
           </button>
+        </div>
+
+        {vignetteValidation.warnings.map((warn, idx) => (
+          <div
+            key={idx}
+            className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2"
+          >
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
+            <span>{warn}</span>
+          </div>
+        ))}
+
+        {(vignetteValidationError || vignetteValidation.errors.length > 0) && (
+          <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-900 flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" aria-hidden="true" />
+            <span>{vignetteValidationError || vignetteValidation.errors[0]}</span>
+          </div>
+        )}
+
+        {/* Collapsible Script Snippet Extractor for Vignette */}
+        <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-3 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] font-bold text-slate-700">
+              Want to paste the full Monetag Vignette &lt;script&gt; block directly?
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setVignetteValidationError(null);
+                setShowVignetteSnippetParser((prev) => !prev);
+              }}
+              className="text-[11px] font-bold text-indigo-700 hover:text-indigo-600 underline cursor-pointer"
+            >
+              {showVignetteSnippetParser ? 'Hide Snippet Paste Box' : 'Paste <script> Snippet to Auto-Fill'}
+            </button>
+          </div>
+          {showVignetteSnippetParser && (
+            <div className="space-y-2 pt-1">
+              <textarea
+                rows={3}
+                value={vignetteSnippetDraft}
+                onChange={(e) => setVignetteSnippetDraft(e.target.value)}
+                data-testid="ads-vignette-snippet-paste"
+                placeholder={`<script>(function(s){s.dataset.zone='12322670',s.src='https://n6wxm.com/vignette.min.js'})(...)</script>`}
+                className="w-full p-2.5 font-mono text-xs border border-slate-300 rounded-lg bg-slate-900 text-teal-300 focus:ring-2 focus:ring-indigo-500"
+              />
+              <button
+                type="button"
+                onClick={handleApplyVignetteSnippet}
+                data-testid="ads-vignette-snippet-apply"
+                className="px-3 py-1.5 rounded-lg bg-indigo-700 hover:bg-indigo-600 text-white text-xs font-bold cursor-pointer"
+              >
+                Extract Zone ID &amp; Script URL
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 p-4 bg-slate-50 rounded-xl border border-slate-200">
@@ -625,7 +1094,7 @@ export const AdsManager: React.FC = () => {
 
             <button
               type="button"
-              onClick={() => persistCurrentSettingsSection('Monetag Vignette Banner')}
+              onClick={handleValidatedVignetteSave}
               disabled={isSaving}
               data-testid="ads-vignette-save"
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold bg-teal-700 hover:bg-teal-600 text-white shadow-xs cursor-pointer transition-colors disabled:opacity-50"
@@ -665,261 +1134,12 @@ export const AdsManager: React.FC = () => {
         )}
       </div>
 
-      {/* Advertisement Display Settings Panel */}
-      <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
-          <div>
-            <div className="inline-flex items-center gap-1.5 text-[11px] font-bold text-teal-700 uppercase tracking-wider">
-              <SlidersHorizontal className="w-3.5 h-3.5" />
-              <span>Layout &amp; Sizing Controls</span>
-            </div>
-            <h3 className="text-base font-extrabold text-slate-900 mt-0.5">
-              Advertisement Display Settings
-            </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Adjust advertisement container width, height, maximum width, and spacing without altering ad scripts or distorting banner image aspect ratios.
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={handleResetDisplayDefaults}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 cursor-pointer transition-colors"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Reset to Default</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={handleSave}
-              disabled={isSaving}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold bg-teal-700 hover:bg-teal-600 text-white shadow-xs cursor-pointer transition-colors disabled:opacity-50"
-            >
-              {isSaving ? (
-                <>
-                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                  <span>Saving...</span>
-                </>
-              ) : (
-                <>
-                  <Save className="w-3.5 h-3.5" />
-                  <span>Save Changes</span>
-                </>
-              )}
-            </button>
-          </div>
-        </div>
-
-        {/* Sliders & +/- Numeric Controls */}
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          <DisplayNumericControl
-            id="ads-container-width-percent"
-            label="Container Width"
-            description="Percentage width of the ad slot container."
-            value={displaySettings.containerWidthPercent}
-            min={ADS_DISPLAY_LIMITS.containerWidthPercent.min}
-            max={ADS_DISPLAY_LIMITS.containerWidthPercent.max}
-            step={ADS_DISPLAY_LIMITS.containerWidthPercent.step}
-            unit="%"
-            onChange={(val) => updateDisplaySetting('containerWidthPercent', val)}
-          />
-
-          <DisplayNumericControl
-            id="ads-max-width-px"
-            label="Maximum Area Width"
-            description="Caps the ad container width on wide screens."
-            value={displaySettings.maxWidthPx}
-            min={ADS_DISPLAY_LIMITS.maxWidthPx.min}
-            max={ADS_DISPLAY_LIMITS.maxWidthPx.max}
-            step={ADS_DISPLAY_LIMITS.maxWidthPx.step}
-            unit="px"
-            onChange={(val) => updateDisplaySetting('maxWidthPx', val)}
-          />
-
-          <DisplayNumericControl
-            id="ads-container-height-px"
-            label="Container Height"
-            description="Max banner height & ad area vertical size."
-            value={displaySettings.containerHeightPx}
-            min={ADS_DISPLAY_LIMITS.containerHeightPx.min}
-            max={ADS_DISPLAY_LIMITS.containerHeightPx.max}
-            step={ADS_DISPLAY_LIMITS.containerHeightPx.step}
-            unit="px"
-            onChange={(val) => updateDisplaySetting('containerHeightPx', val)}
-          />
-
-          <DisplayNumericControl
-            id="ads-margin-y-px"
-            label="Vertical Margin"
-            description="Top & bottom outer space around ad containers."
-            value={displaySettings.marginY}
-            min={ADS_DISPLAY_LIMITS.marginY.min}
-            max={ADS_DISPLAY_LIMITS.marginY.max}
-            step={ADS_DISPLAY_LIMITS.marginY.step}
-            unit="px"
-            onChange={(val) => updateDisplaySetting('marginY', val)}
-          />
-
-          <DisplayNumericControl
-            id="ads-margin-x-px"
-            label="Horizontal Margin"
-            description="Left & right outer inset around ads."
-            value={displaySettings.marginX}
-            min={ADS_DISPLAY_LIMITS.marginX.min}
-            max={ADS_DISPLAY_LIMITS.marginX.max}
-            step={ADS_DISPLAY_LIMITS.marginX.step}
-            unit="px"
-            onChange={(val) => updateDisplaySetting('marginX', val)}
-          />
-
-          <DisplayNumericControl
-            id="ads-padding-px"
-            label="Inner Padding"
-            description="Breathing room inside the advertisement card."
-            value={displaySettings.paddingPx}
-            min={ADS_DISPLAY_LIMITS.paddingPx.min}
-            max={ADS_DISPLAY_LIMITS.paddingPx.max}
-            step={ADS_DISPLAY_LIMITS.paddingPx.step}
-            unit="px"
-            onChange={(val) => updateDisplaySetting('paddingPx', val)}
-          />
-        </div>
-
-        {(displaySettings.containerWidthPercent < 70 || displaySettings.maxWidthPx < 480) && (
-          <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2">
-            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
-            <span>
-              <strong>Narrow Width Notice:</strong> Container Width ({displaySettings.containerWidthPercent}%) / Max Width ({displaySettings.maxWidthPx}px) is very compact. On 360px mobile screens, {displaySettings.containerWidthPercent}% renders at ~{Math.round((360 * displaySettings.containerWidthPercent) / 100)}px wide, which may squeeze landscape ad banners. Recommended defaults: 90–100% width and 728–970px max width.
-            </span>
-          </div>
-        )}
-
-        {/* Live Responsive Preview Before Saving */}
-        <div className="rounded-xl border border-slate-200 bg-slate-100/80 p-4 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
-              <Eye className="w-4 h-4 text-teal-700" />
-              <span>Live Preview Before Saving</span>
-              <span className="text-[11px] font-mono text-slate-500 font-normal">
-                ({displaySettings.containerWidthPercent}% · max {displaySettings.maxWidthPx}px · h {displaySettings.containerHeightPx}px)
-              </span>
-            </div>
-
-            <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white p-0.5">
-              {(
-                [
-                  { id: 'desktop', label: 'Desktop', icon: Monitor },
-                  { id: 'tablet', label: 'Tablet', icon: Tablet },
-                  { id: 'mobile', label: 'Mobile', icon: Smartphone }
-                ] as const
-              ).map((vp) => {
-                const Icon = vp.icon;
-                const active = previewViewport === vp.id;
-                return (
-                  <button
-                    key={vp.id}
-                    type="button"
-                    onClick={() => setPreviewViewport(vp.id)}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-bold cursor-pointer transition-colors ${
-                      active
-                        ? 'bg-slate-900 text-white'
-                        : 'text-slate-600 hover:bg-slate-100'
-                    }`}
-                  >
-                    <Icon className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>{vp.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="w-full overflow-x-auto bg-white rounded-xl border border-slate-200 p-3">
-            <div
-              className="mx-auto border border-dashed border-slate-300 rounded-lg bg-slate-50/70 transition-all overflow-hidden"
-              style={{ width: `${previewFrameWidth}px`, maxWidth: '100%' }}
-            >
-              <div
-                className="mx-auto max-w-full transition-all"
-                style={{
-                  width: `${displaySettings.containerWidthPercent}%`,
-                  maxWidth: `${displaySettings.maxWidthPx}px`,
-                  marginTop: `${displaySettings.marginY}px`,
-                  marginBottom: `${displaySettings.marginY}px`,
-                  paddingLeft: `clamp(0px, ${displaySettings.marginX}px, 12%)`,
-                  paddingRight: `clamp(0px, ${displaySettings.marginX}px, 12%)`
-                }}
-              >
-                <div
-                  className="bg-slate-50 border border-slate-200 rounded-xl shadow-2xs overflow-hidden flex flex-col"
-                  style={{
-                    padding: `${displaySettings.paddingPx}px`,
-                    minHeight: `${displaySettings.containerHeightPx}px`
-                  }}
-                >
-                  <div className="shrink-0 flex items-center justify-between pb-1.5 mb-2 border-b border-slate-200/70 text-[10px] text-slate-500 font-semibold uppercase tracking-wider">
-                    <span className="flex items-center gap-1">
-                      <Sparkles className="w-3 h-3 text-amber-500" />
-                      <span>{settings.aboveFooterAd.label || 'Sponsored Content'}</span>
-                    </span>
-                    <span className="text-[9px] bg-slate-200 text-slate-600 px-1.5 py-0.5 rounded font-mono">
-                      AD
-                    </span>
-                  </div>
-
-                  {previewSampleBanner ? (
-                    <div className="flex-1 flex justify-center items-center w-full">
-                      <img
-                        src={previewSampleBanner}
-                        alt="Live Ad Size Preview"
-                        className="w-auto max-w-full h-auto object-contain mx-auto rounded-lg"
-                        style={{
-                          maxHeight: `${Math.max(40, displaySettings.containerHeightPx - displaySettings.paddingPx * 2 - 28)}px`
-                        }}
-                      />
-                    </div>
-                  ) : (
-                    <div
-                      className="flex-1 w-full rounded-lg border border-dashed border-slate-300 bg-white flex flex-col items-center justify-center text-center px-4 py-3 text-slate-500"
-                      style={{
-                        minHeight: `${Math.max(44, displaySettings.containerHeightPx - displaySettings.paddingPx * 2 - 34)}px`
-                      }}
-                    >
-                      <span className="text-xs font-bold text-slate-700">
-                        Above-Footer Ad Preview ({previewViewport})
-                      </span>
-                      <span className="text-[11px] text-slate-500 mt-0.5">
-                        Width {displaySettings.containerWidthPercent}% · Max {displaySettings.maxWidthPx}px · Height {displaySettings.containerHeightPx}px · Aspect Ratio Preserved
-                      </span>
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Placement 1: Below Website Header (Header Advertising Area) */}
-      <AdPlacementCard
-        placementTitle="1. Header Advertising Area (Below Sticky Header)"
-        placementDescription="Top public website banner rendered cleanly below the sticky navigation header without overlapping logo or menus. Collapses completely when disabled or empty."
-        config={currentBelowHeader}
-        onChange={updateBelowHeader}
-      />
-
-      {/* Placement 2: Above Website Footer (Below Post Ads) */}
-      <AdPlacementCard
-        placementTitle="2. Above Website Footer"
-        placementDescription="Footer advertising position displayed immediately above the bottom website footer when a custom banner image or Monetag HTML/script is configured (collapses cleanly when empty)."
-        config={settings.aboveFooterAd}
-        onChange={updateAboveFooter}
-      />
-
-      {/* Placements 3, 4, 5 & Monetag In-Page Push / Onclick / Global Site-Wide Scripts */}
+      {/* ==================== SECTION 2: MONETAG IN-PAGE PUSH ==================== */}
       <InArticleAdManagerSection
+        sectionFilter="in_page_push"
+        masterEnabled={settings.masterEnabled}
+        runtimeTelemetry={runtimeTelemetry}
+        inPagePushStatus={inPagePushStatus}
         inArticleAds={currentInArticleAds}
         globalScripts={currentGlobalScripts}
         inPagePushAd={currentInPagePushAd}
@@ -937,35 +1157,386 @@ export const AdsManager: React.FC = () => {
         }
         onUpdateInPagePush={updateInPagePushAd}
         onSaveInPagePush={() => persistCurrentSettingsSection('Monetag In-Page Push')}
-        onUpdateOnclick={updateOnclickAd}
-        onSaveOnclick={() => persistCurrentSettingsSection('Monetag Onclick')}
         onUpdateGlobalScripts={updateGlobalScripts}
         onSaveGlobalScripts={() => persistCurrentSettingsSection('Global Site-Wide Scripts')}
       />
 
-      {/* Homepage In-Feed Ads */}
-      <HomepageInFeedAdManagerSection
-        homepageInFeedAds={currentHomepageInFeedAds}
-        isSaving={isSaving}
-        onUpdateSlot={updateHomepageInFeedSlot}
-        onSaveSlot={(slotKey) =>
-          persistCurrentSettingsSection(
-            slotKey === 'slot1'
-              ? 'Homepage In-Feed Ad Slot 1'
-              : slotKey === 'slot2'
-              ? 'Homepage In-Feed Ad Slot 2'
-              : 'Homepage In-Feed Ad Slot 3'
-          )
-        }
-      />
+      {/* ==================== SECTION 3: IN-ARTICLE ADS (SLOTS 1–3) ==================== */}
+      <div className="space-y-3" data-testid="ads-in-article-section-group">
+        <div className="px-1">
+          <span className="text-[11px] font-bold text-teal-700 uppercase tracking-wider">
+            Format 3 · In-Article Advertising (Between Article Paragraphs)
+          </span>
+          <h3 className="text-base font-extrabold text-slate-900">
+            In-Article Ad Slots 1, 2 &amp; 3
+          </h3>
+          <p className="text-xs text-slate-500">
+            Configure each slot independently with Monetag Direct Link cards or Native HTML/JS banner code. Placed cleanly between real paragraphs without mutating article text or SEO metadata.
+          </p>
+        </div>
+
+        <InArticleAdManagerSection
+          sectionFilter="in_article"
+          masterEnabled={settings.masterEnabled}
+          runtimeTelemetry={runtimeTelemetry}
+          slotSaveStatuses={slotSaveStatuses}
+          inArticleAds={currentInArticleAds}
+          globalScripts={currentGlobalScripts}
+          inPagePushAd={currentInPagePushAd}
+          onclickAd={currentOnclickAd}
+          isSaving={isSaving}
+          onUpdateSlot={updateInArticleSlot}
+          onSaveSlot={(slotKey) =>
+            persistCurrentSettingsSection(
+              slotKey === 'slot1'
+                ? 'In-Article Ad Slot 1'
+                : slotKey === 'slot2'
+                ? 'In-Article Ad Slot 2'
+                : 'In-Article Ad Slot 3'
+            )
+          }
+          onUpdateGlobalScripts={updateGlobalScripts}
+          onSaveGlobalScripts={() => persistCurrentSettingsSection('Global Site-Wide Scripts')}
+        />
+      </div>
+
+      {/* ==================== COLLAPSIBLE ADDITIONAL PLACEMENTS & LAYOUT SETTINGS ==================== */}
+      <div className="bg-slate-50/90 rounded-2xl border border-slate-200 overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setShowAdditionalPlacements((prev) => !prev)}
+          data-testid="ads-additional-placements-toggle"
+          className="w-full px-6 py-4 flex items-center justify-between gap-3 text-left hover:bg-slate-100/80 transition-colors cursor-pointer"
+        >
+          <div>
+            <div className="text-sm font-extrabold text-slate-800">
+              Additional Placements, Site Verification &amp; Layout Sizing (Optional)
+            </div>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Expand to adjust Header/Footer containers, Homepage In-Feed slots, Onclick opt-in, site ownership &lt;meta name=&quot;monetag&quot;&gt; verification tags, or container sizing.
+            </p>
+          </div>
+          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-bold text-slate-700 shrink-0">
+            {showAdditionalPlacements ? (
+              <>
+                <ChevronUp className="w-4 h-4" />
+                <span>Hide</span>
+              </>
+            ) : (
+              <>
+                <ChevronDown className="w-4 h-4" />
+                <span>Expand</span>
+              </>
+            )}
+          </span>
+        </button>
+
+        {showAdditionalPlacements && (
+          <div className="p-6 pt-2 space-y-6 border-t border-slate-200">
+            {/* Advertisement Display Settings Panel */}
+            <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
+                <div>
+                  <div className="inline-flex items-center gap-1.5 text-[11px] font-bold text-teal-700 uppercase tracking-wider">
+                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                    <span>Layout &amp; Sizing Controls</span>
+                  </div>
+                  <h3 className="text-base font-extrabold text-slate-900 mt-0.5">
+                    Advertisement Display Settings
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Adjust advertisement container width, height, maximum width, and spacing without altering ad scripts or distorting banner image aspect ratios.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleResetDisplayDefaults}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 cursor-pointer transition-colors"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Reset to Default</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleSave}
+                    disabled={isSaving}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold bg-teal-700 hover:bg-teal-600 text-white shadow-xs cursor-pointer transition-colors disabled:opacity-50"
+                  >
+                    {isSaving ? (
+                      <>
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                        <span>Saving...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Save className="w-3.5 h-3.5" />
+                        <span>Save Changes</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {/* Sliders & +/- Numeric Controls */}
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                <DisplayNumericControl
+                  id="ads-container-width-percent"
+                  label="Container Width"
+                  description="Percentage width of the ad slot container."
+                  value={displaySettings.containerWidthPercent}
+                  min={ADS_DISPLAY_LIMITS.containerWidthPercent.min}
+                  max={ADS_DISPLAY_LIMITS.containerWidthPercent.max}
+                  step={ADS_DISPLAY_LIMITS.containerWidthPercent.step}
+                  unit="%"
+                  onChange={(val) => updateDisplaySetting('containerWidthPercent', val)}
+                />
+
+                <DisplayNumericControl
+                  id="ads-max-width-px"
+                  label="Maximum Area Width"
+                  description="Caps the ad container width on wide screens."
+                  value={displaySettings.maxWidthPx}
+                  min={ADS_DISPLAY_LIMITS.maxWidthPx.min}
+                  max={ADS_DISPLAY_LIMITS.maxWidthPx.max}
+                  step={ADS_DISPLAY_LIMITS.maxWidthPx.step}
+                  unit="px"
+                  onChange={(val) => updateDisplaySetting('maxWidthPx', val)}
+                />
+
+                <DisplayNumericControl
+                  id="ads-container-height-px"
+                  label="Container Height"
+                  description="Max banner height & ad area vertical size."
+                  value={displaySettings.containerHeightPx}
+                  min={ADS_DISPLAY_LIMITS.containerHeightPx.min}
+                  max={ADS_DISPLAY_LIMITS.containerHeightPx.max}
+                  step={ADS_DISPLAY_LIMITS.containerHeightPx.step}
+                  unit="px"
+                  onChange={(val) => updateDisplaySetting('containerHeightPx', val)}
+                />
+
+                <DisplayNumericControl
+                  id="ads-margin-y-px"
+                  label="Vertical Margin"
+                  description="Top & bottom outer space around ad containers."
+                  value={displaySettings.marginY}
+                  min={ADS_DISPLAY_LIMITS.marginY.min}
+                  max={ADS_DISPLAY_LIMITS.marginY.max}
+                  step={ADS_DISPLAY_LIMITS.marginY.step}
+                  unit="px"
+                  onChange={(val) => updateDisplaySetting('marginY', val)}
+                />
+
+                <DisplayNumericControl
+                  id="ads-margin-x-px"
+                  label="Horizontal Margin"
+                  description="Left & right outer inset around ads."
+                  value={displaySettings.marginX}
+                  min={ADS_DISPLAY_LIMITS.marginX.min}
+                  max={ADS_DISPLAY_LIMITS.marginX.max}
+                  step={ADS_DISPLAY_LIMITS.marginX.step}
+                  unit="px"
+                  onChange={(val) => updateDisplaySetting('marginX', val)}
+                />
+
+                <DisplayNumericControl
+                  id="ads-padding-px"
+                  label="Inner Padding"
+                  description="Breathing room inside the advertisement card."
+                  value={displaySettings.paddingPx}
+                  min={ADS_DISPLAY_LIMITS.paddingPx.min}
+                  max={ADS_DISPLAY_LIMITS.paddingPx.max}
+                  step={ADS_DISPLAY_LIMITS.paddingPx.step}
+                  unit="px"
+                  onChange={(val) => updateDisplaySetting('paddingPx', val)}
+                />
+              </div>
+
+              {(displaySettings.containerWidthPercent < 70 || displaySettings.maxWidthPx < 480) && (
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>
+                    <strong>Narrow Width Notice:</strong> Container Width ({displaySettings.containerWidthPercent}%) / Max Width ({displaySettings.maxWidthPx}px) is very compact. Recommended defaults: 90–100% width and 728–970px max width.
+                  </span>
+                </div>
+              )}
+
+              {/* Live Responsive Preview Before Saving */}
+              <div className="rounded-xl border border-slate-200 bg-slate-100/80 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
+                    <Eye className="w-4 h-4 text-teal-700" />
+                    <span>Live Preview Before Saving</span>
+                    <span className="text-[11px] font-mono text-slate-500 font-normal">
+                      ({displaySettings.containerWidthPercent}% · max {displaySettings.maxWidthPx}px · h {displaySettings.containerHeightPx}px)
+                    </span>
+                  </div>
+
+                  <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white p-0.5">
+                    {(
+                      [
+                        { id: 'desktop', label: 'Desktop', icon: Monitor },
+                        { id: 'tablet', label: 'Tablet', icon: Tablet },
+                        { id: 'mobile', label: 'Mobile', icon: Smartphone }
+                      ] as const
+                    ).map((vp) => {
+                      const Icon = vp.icon;
+                      const active = previewViewport === vp.id;
+                      return (
+                        <button
+                          key={vp.id}
+                          type="button"
+                          onClick={() => setPreviewViewport(vp.id)}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-bold cursor-pointer transition-colors ${
+                            active
+                              ? 'bg-slate-900 text-white'
+                              : 'text-slate-600 hover:bg-slate-100'
+                          }`}
+                        >
+                          <Icon className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>{vp.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="w-full overflow-x-auto bg-white rounded-xl border border-slate-200 p-3">
+                  <div
+                    className="mx-auto border border-dashed border-slate-300 rounded-lg bg-slate-50/70 transition-all overflow-hidden"
+                    style={{ width: `${previewFrameWidth}px`, maxWidth: '100%' }}
+                  >
+                    <div
+                      className="mx-auto max-w-full transition-all"
+                      style={{
+                        width: `${displaySettings.containerWidthPercent}%`,
+                        maxWidth: `${displaySettings.maxWidthPx}px`,
+                        marginTop: `${displaySettings.marginY}px`,
+                        marginBottom: `${displaySettings.marginY}px`,
+                        paddingLeft: `clamp(0px, ${displaySettings.marginX}px, 12%)`,
+                        paddingRight: `clamp(0px, ${displaySettings.marginX}px, 12%)`
+                      }}
+                    >
+                      <div
+                        className="bg-slate-50 border border-slate-200 rounded-xl shadow-2xs overflow-hidden flex flex-col"
+                        style={{
+                          padding: `${displaySettings.paddingPx}px`,
+                          minHeight: `${displaySettings.containerHeightPx}px`
+                        }}
+                      >
+                        <div className="shrink-0 flex items-center justify-between pb-1.5 mb-2 border-b border-slate-200/70 text-[10px] text-slate-500 font-semibold uppercase tracking-wider">
+                          <span className="flex items-center gap-1">
+                            <Sparkles className="w-3 h-3 text-amber-500" />
+                            <span>{settings.aboveFooterAd.label || 'Sponsored Content'}</span>
+                          </span>
+                          <span className="text-[9px] bg-slate-200 text-slate-600 px-1.5 py-0.5 rounded font-mono">
+                            AD
+                          </span>
+                        </div>
+
+                        {previewSampleBanner ? (
+                          <div className="flex-1 flex justify-center items-center w-full">
+                            <img
+                              src={previewSampleBanner}
+                              alt="Live Ad Size Preview"
+                              className="w-auto max-w-full h-auto object-contain mx-auto rounded-lg"
+                              style={{
+                                maxHeight: `${Math.max(40, displaySettings.containerHeightPx - displaySettings.paddingPx * 2 - 28)}px`
+                              }}
+                            />
+                          </div>
+                        ) : (
+                          <div
+                            className="flex-1 w-full rounded-lg border border-dashed border-slate-300 bg-white flex flex-col items-center justify-center text-center px-4 py-3 text-slate-500"
+                            style={{
+                              minHeight: `${Math.max(44, displaySettings.containerHeightPx - displaySettings.paddingPx * 2 - 34)}px`
+                            }}
+                          >
+                            <span className="text-xs font-bold text-slate-700">
+                              Container Preview ({previewViewport})
+                            </span>
+                            <span className="text-[11px] text-slate-500 mt-0.5">
+                              Width {displaySettings.containerWidthPercent}% · Max {displaySettings.maxWidthPx}px · Height {displaySettings.containerHeightPx}px
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Placement 1: Below Website Header (Header Advertising Area) */}
+            <AdPlacementCard
+              placementTitle="1. Header Advertising Area (Below Sticky Header)"
+              placementDescription="Top public website banner rendered below the sticky navigation header. Keep empty unless using a dedicated banner image or header-sized HTML creative (do not paste Vignette or In-Page Push scripts here)."
+              config={currentBelowHeader}
+              onChange={updateBelowHeader}
+            />
+
+            {/* Placement 2: Above Website Footer (Below Post Ads) */}
+            <AdPlacementCard
+              placementTitle="2. Above Website Footer"
+              placementDescription="Footer advertising position displayed above the bottom website footer when a custom banner image or footer-sized HTML banner is configured (collapses cleanly when empty)."
+              config={settings.aboveFooterAd}
+              onChange={updateAboveFooter}
+            />
+
+            {/* Homepage In-Feed Ads */}
+            <HomepageInFeedAdManagerSection
+              homepageInFeedAds={currentHomepageInFeedAds}
+              isSaving={isSaving}
+              onUpdateSlot={updateHomepageInFeedSlot}
+              onSaveSlot={(slotKey) =>
+                persistCurrentSettingsSection(
+                  slotKey === 'slot1'
+                    ? 'Homepage In-Feed Ad Slot 1'
+                    : slotKey === 'slot2'
+                    ? 'Homepage In-Feed Ad Slot 2'
+                    : 'Homepage In-Feed Ad Slot 3'
+                )
+              }
+            />
+
+            {/* Onclick Opt-In & Global Head Verification Scripts */}
+            <InArticleAdManagerSection
+              sectionFilter="advanced_global"
+              masterEnabled={settings.masterEnabled}
+              inArticleAds={currentInArticleAds}
+              globalScripts={currentGlobalScripts}
+              inPagePushAd={currentInPagePushAd}
+              onclickAd={currentOnclickAd}
+              isSaving={isSaving}
+              onUpdateSlot={updateInArticleSlot}
+              onSaveSlot={(slotKey) =>
+                persistCurrentSettingsSection(
+                  slotKey === 'slot1'
+                    ? 'In-Article Ad Slot 1'
+                    : slotKey === 'slot2'
+                    ? 'In-Article Ad Slot 2'
+                    : 'In-Article Ad Slot 3'
+                )
+              }
+              onUpdateOnclick={updateOnclickAd}
+              onSaveOnclick={() => persistCurrentSettingsSection('Monetag Onclick')}
+              onUpdateGlobalScripts={updateGlobalScripts}
+              onSaveGlobalScripts={() => persistCurrentSettingsSection('Global Site-Wide Scripts')}
+            />
+          </div>
+        )}
+      </div>
 
       {/* Security & Sandbox Info */}
       <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 flex items-start space-x-3 text-xs text-slate-600">
         <ShieldCheck className="w-4 h-4 text-teal-600 shrink-0 mt-0.5" />
         <div>
-          <span className="font-bold text-slate-800">Security & Sandboxing: </span>
+          <span className="font-bold text-slate-800">Security &amp; Sandboxing: </span>
           <span>
-            Ad configurations can only be modified by the authorized administrator ({user?.email || 'twizerefelix90@gmail.com'}). Scripts execute within dedicated containers and are never exposed to public write access.
+            Ad configurations can only be modified by the authorized administrator ({user?.email || 'twizerefelix90@gmail.com'}). Scripts never run inside /admin and execute safely on public pages only.
           </span>
         </div>
       </div>

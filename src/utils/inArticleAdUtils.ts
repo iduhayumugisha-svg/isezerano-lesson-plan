@@ -200,6 +200,7 @@ export const __resetPopunderGuardAndOverlayCacheForTests = (): void => {
   executedOverlayScriptKeys.clear();
   authorizedGlobalOnclickUrl = null;
   authorizedGlobalOnclickZone = null;
+  resetAdRuntimeTelemetryInternal();
 };
 
 export const installIntrusivePopunderDomGuard = (): void => {
@@ -369,6 +370,28 @@ export const shouldSkipDuplicateOverlayScript = (scriptEl: HTMLScriptElement): b
 
   executedOverlayScriptKeys.add(key);
   return false;
+};
+
+/**
+ * Releases singleton overlay script lock when an ad format is turned OFF, changes zone/URL,
+ * switches to /admin, or encounters a load error so subsequent toggles/retries re-inject cleanly.
+ */
+export const releaseOverlayScriptKey = (scriptUrl?: string | null, zoneId?: string | null): void => {
+  const trimmedSrc = typeof scriptUrl === 'string' ? scriptUrl.trim() : '';
+  const trimmedZone = typeof zoneId === 'string' ? zoneId.replace(/\D/g, '').trim() : '';
+
+  if (!trimmedSrc) {
+    return;
+  }
+
+  for (const key of Array.from(executedOverlayScriptKeys)) {
+    const matchesSrc =
+      key.startsWith(`src:${trimmedSrc}::zone:`) || key.startsWith(`inline:${trimmedSrc}::zone:`);
+    if (!matchesSrc) continue;
+    if (!trimmedZone || key.endsWith(`::zone:${trimmedZone}`) || key.endsWith('::zone:')) {
+      executedOverlayScriptKeys.delete(key);
+    }
+  }
 };
 
 export const clampInArticleParagraph = (
@@ -952,3 +975,406 @@ export const formatDeviceVisibilitySummary = (
   if (desktopEnabled) return 'Desktop Only';
   return 'Hidden on All Devices';
 };
+
+// ==================== MONETAG SNIPPET PARSING & VALIDATION ====================
+export interface ParsedMonetagSnippetResult {
+  zoneId: string;
+  scriptUrl: string;
+  isValid: boolean;
+  error?: string;
+}
+
+export const parseMonetagScriptSnippet = (
+  rawInput: unknown,
+  options?: { allowAuthorizedOnclick?: boolean }
+): ParsedMonetagSnippetResult => {
+  if (typeof rawInput !== 'string' || !rawInput.trim()) {
+    return {
+      zoneId: '',
+      scriptUrl: '',
+      isValid: false,
+      error: 'Paste the Monetag <script> tag or script URL first.'
+    };
+  }
+
+  const trimmed = sanitizeAdCodeInput(rawInput).trim();
+  const bareUrlMatch = trimmed.match(/^https:\/\/[^\s"'`<>]+$/i);
+  if (bareUrlMatch) {
+    const candidate = bareUrlMatch[0].trim();
+    if (!isSafeAdScriptUrl(candidate, options)) {
+      return {
+        zoneId: '',
+        scriptUrl: '',
+        isValid: false,
+        error: 'This script URL is blocked or not a valid HTTPS Monetag script URL.'
+      };
+    }
+    const queryZone = candidate.match(/[?&](?:z|zone|zoneId)=(\d{4,16})/i)?.[1] || '';
+    return { zoneId: queryZone, scriptUrl: candidate, isValid: true };
+  }
+
+  const urlMatch = trimmed.match(/https:\/\/[^\s"'`<>\\)]+/i);
+  const zoneMatch = trimmed.match(
+    /(?:dataset\.zone|data-zone|\bzone)\s*[:=]\s*["']?(\d{4,16})["']?/i
+  );
+
+  const scriptUrl = urlMatch?.[0]?.trim() || '';
+  const zoneId = zoneMatch?.[1]?.trim() || '';
+
+  if (!scriptUrl || !isSafeAdScriptUrl(scriptUrl, options)) {
+    return {
+      zoneId,
+      scriptUrl: '',
+      isValid: false,
+      error:
+        'Could not find a valid HTTPS Monetag script URL (e.g. https://n6wxm.com/vignette.min.js or https://nap5k.com/tag.min.js).'
+    };
+  }
+
+  if (!zoneId) {
+    return {
+      zoneId: '',
+      scriptUrl,
+      isValid: false,
+      error: 'Found Script URL, but could not detect a numeric Zone ID inside the snippet.'
+    };
+  }
+
+  return { zoneId, scriptUrl, isValid: true };
+};
+
+export interface AdFormatValidationResult {
+  isValid: boolean;
+  errors: string[];
+  warnings: string[];
+}
+
+export const validateVignetteConfig = (
+  config: MonetagVignetteConfig,
+  masterEnabled: boolean
+): AdFormatValidationResult => {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const cleanZone = (config.zoneId || '').replace(/\D/g, '');
+  const cleanUrl = (config.scriptUrl || '').trim();
+
+  if (cleanZone === '123226706') {
+    warnings.push(
+      'Zone ID 123226706 appears to have an extra trailing "6" instead of official Monetag Vignette Zone ID 12322670.'
+    );
+  }
+
+  if (!config.enabled) {
+    return { isValid: true, errors, warnings };
+  }
+
+  if (!masterEnabled) {
+    warnings.push(
+      'Master Ads Switch is currently OFF — Vignette configuration can be saved, but will NOT run on the public website until Master Ads is turned ON.'
+    );
+  }
+
+  if (!cleanZone || !/^\d{4,16}$/.test(cleanZone)) {
+    errors.push('Enter a valid numeric Monetag Vignette Zone ID (e.g. 12322670).');
+  }
+
+  if (!cleanUrl || !isSafeAdScriptUrl(cleanUrl)) {
+    errors.push(
+      'Enter a valid HTTPS Monetag Vignette Script URL (e.g. https://n6wxm.com/vignette.min.js).'
+    );
+  }
+
+  if (!config.desktopEnabled && !config.mobileEnabled) {
+    errors.push('Select at least one device (Desktop and/or Mobile) for Vignette Banner.');
+  }
+
+  return { isValid: errors.length === 0, errors, warnings };
+};
+
+export const validateInPagePushConfig = (
+  config: MonetagInPagePushConfig,
+  masterEnabled: boolean
+): AdFormatValidationResult => {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const cleanZone = (config.zoneId || '').replace(/\D/g, '');
+  const cleanUrl = (config.scriptUrl || '').trim();
+
+  if (!config.enabled) {
+    return { isValid: true, errors, warnings };
+  }
+
+  if (!masterEnabled) {
+    warnings.push(
+      'Master Ads Switch is currently OFF — In-Page Push will remain saved, but will NOT run on public pages until Master Ads is turned ON.'
+    );
+  }
+
+  if (!cleanZone || !/^\d{4,16}$/.test(cleanZone)) {
+    errors.push('Enter a valid numeric Monetag In-Page Push Zone ID (e.g. 12322744).');
+  }
+
+  if (!cleanUrl || !isSafeAdScriptUrl(cleanUrl)) {
+    errors.push(
+      'Enter a valid HTTPS Monetag In-Page Push Script URL (e.g. https://nap5k.com/tag.min.js).'
+    );
+  } else if (/quge5\.com|313598/i.test(cleanUrl)) {
+    errors.push('Popunder/Onclick scripts belong in the Onclick section, not In-Page Push.');
+  }
+
+  if (!config.desktopEnabled && !config.mobileEnabled) {
+    errors.push('Select at least one device (Desktop and/or Mobile) for In-Page Push.');
+  }
+
+  return { isValid: errors.length === 0, errors, warnings };
+};
+
+export const validateInArticleSlotConfig = (
+  slotKey: InArticleAdSlotKey,
+  slot: InArticleAdSlotConfig,
+  masterEnabled: boolean
+): AdFormatValidationResult => {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const normalized = normalizeInArticleAdSlotConfig(slotKey, slot, false);
+
+  if (!normalized.enabled) {
+    return { isValid: true, errors, warnings };
+  }
+
+  if (!masterEnabled) {
+    warnings.push(
+      'Master Ads Switch is currently OFF — this In-Article slot is saved, but will NOT appear inside articles until Master Ads is turned ON.'
+    );
+  }
+
+  if (!normalized.desktopEnabled && !normalized.mobileEnabled) {
+    errors.push('Select at least one device (Desktop and/or Mobile) for this slot.');
+  }
+
+  if (normalized.adFormat === 'direct_link') {
+    const card = normalized.directLinkCard;
+    if (!card || !isSafeDirectLinkUrl(card.directLinkUrl)) {
+      errors.push('Enter a valid HTTPS Direct Link destination URL (e.g. https://uplcm.com/4/12329910).');
+    }
+    if (!card?.headline?.trim()) {
+      errors.push('Enter a Card Headline before enabling Direct Link mode.');
+    }
+    if (!card?.ctaText?.trim()) {
+      errors.push('Enter CTA Button Text (e.g. Learn More) before enabling Direct Link mode.');
+    }
+  } else {
+    const bareUrl = extractBareSafeDirectLinkUrl(slot.code);
+    const analysis = analyzeAdCodeSnippet(slot.code);
+    if (bareUrl) {
+      errors.push(
+        `A bare link (${bareUrl}) cannot run in HTML/JS code mode — switch this slot to "Direct Link Sponsored Ad Card" mode.`
+      );
+    } else if (!hasRenderableAdCode(slot.code)) {
+      errors.push('Paste valid Monetag HTML/script banner code before saving this enabled slot.');
+    }
+    if (analysis.hasBareJavaScript) {
+      errors.push(
+        'Raw JavaScript detected without <script>...</script> tags. Wrap the snippet inside <script>...</script> so browsers can execute it.'
+      );
+    }
+    if (analysis.hasUnsafeUrls) {
+      errors.push('Unsafe or non-HTTPS script/link URL detected.');
+    }
+    if (analysis.hasIntrusivePopunder) {
+      errors.push('OnClick/Popunder script is blocked inside In-Article slots.');
+    }
+  }
+
+  return { isValid: errors.length === 0, errors, warnings };
+};
+
+export interface MisplacedMonetagDetection {
+  hasVignetteTypo123226706: boolean;
+  inPagePushInFooter: ExtractedMonetagTagInfo | null;
+  inPagePushInHeader: ExtractedMonetagTagInfo | null;
+  globalTagInHeader: boolean;
+  incompleteInArticleSlots: InArticleAdSlotKey[];
+}
+
+export const detectMisplacedMonetagAds = (params: {
+  vignetteAd?: Partial<MonetagVignetteConfig> | null;
+  inPagePushAd?: Partial<MonetagInPagePushConfig> | null;
+  belowHeaderAd?: Partial<AdSlotConfig> | null;
+  aboveFooterAd?: Partial<AdSlotConfig> | null;
+  inArticleAds?: Partial<InArticleAdsSettings> | null;
+}): MisplacedMonetagDetection => {
+  const vignetteZone = (params.vignetteAd?.zoneId || '').replace(/\D/g, '');
+  const inPagePushInFooter = extractLegacyInPagePushFromSnippet(params.aboveFooterAd?.code);
+  const inPagePushInHeader = extractLegacyInPagePushFromSnippet(params.belowHeaderAd?.code);
+  const headerCode = params.belowHeaderAd?.code || '';
+  const globalTagInHeader =
+    Boolean(params.belowHeaderAd?.enabled) &&
+    params.belowHeaderAd?.type === 'code' &&
+    /(?:5gvci\.com\/act\/files\/tag\.min\.js|nap5k\.com\/tag\.min\.js|vignette\.min\.js)/i.test(
+      headerCode
+    );
+
+  const normalizedSlots = normalizeInArticleAdsSettings(params.inArticleAds, false);
+  const incompleteInArticleSlots: InArticleAdSlotKey[] = (
+    ['slot1', 'slot2', 'slot3'] as const
+  ).filter((key) => normalizedSlots[key].enabled && !isInArticleSlotRenderable(normalizedSlots[key]));
+
+  return {
+    hasVignetteTypo123226706: vignetteZone === '123226706',
+    inPagePushInFooter,
+    inPagePushInHeader,
+    globalTagInHeader,
+    incompleteInArticleSlots
+  };
+};
+
+// ==================== TRUTHFUL RUNTIME TELEMETRY STORE ====================
+export type AdRuntimePlacementKey =
+  | 'vignette'
+  | 'inPagePush'
+  | 'inArticle_slot1'
+  | 'inArticle_slot2'
+  | 'inArticle_slot3';
+
+export type AdRuntimeScriptStatus =
+  | 'idle'
+  | 'disabled'
+  | 'master_off'
+  | 'suppressed_preview'
+  | 'suppressed_admin'
+  | 'suppressed_device'
+  | 'loading'
+  | 'loaded'
+  | 'error'
+  | 'card_rendered';
+
+export interface AdRuntimeEntry {
+  placement: AdRuntimePlacementKey;
+  scriptStatus: AdRuntimeScriptStatus;
+  adRequestMade: boolean;
+  domFilled: boolean;
+  zoneId?: string;
+  scriptUrl?: string;
+  detail?: string;
+  hostname?: string;
+  updatedAt: string;
+}
+
+const RUNTIME_TELEMETRY_STORAGE_KEY = 'isezerano_ad_runtime_telemetry_v1';
+let runtimeTelemetryState: Partial<Record<AdRuntimePlacementKey, AdRuntimeEntry>> = {};
+const runtimeTelemetryListeners = new Set<
+  (snapshot: Partial<Record<AdRuntimePlacementKey, AdRuntimeEntry>>) => void
+>();
+let runtimeStorageHydrated = false;
+
+function resetAdRuntimeTelemetryInternal(): void {
+  runtimeTelemetryState = {};
+  runtimeStorageHydrated = false;
+  if (typeof sessionStorage !== 'undefined') {
+    try {
+      sessionStorage.removeItem(RUNTIME_TELEMETRY_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+  }
+}
+
+export const __resetAdRuntimeStatusForTests = (): void => {
+  resetAdRuntimeTelemetryInternal();
+};
+
+const hydrateRuntimeTelemetryFromSession = (): void => {
+  if (runtimeStorageHydrated || typeof sessionStorage === 'undefined') return;
+  runtimeStorageHydrated = true;
+  try {
+    const raw = sessionStorage.getItem(RUNTIME_TELEMETRY_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        runtimeTelemetryState = { ...parsed, ...runtimeTelemetryState };
+      }
+    }
+  } catch {
+    // ignore
+  }
+};
+
+export const reportAdRuntimeState = (
+  placement: AdRuntimePlacementKey,
+  update: Omit<AdRuntimeEntry, 'placement' | 'updatedAt'>
+): void => {
+  hydrateRuntimeTelemetryFromSession();
+  const hostname =
+    update.hostname ??
+    (typeof window !== 'undefined' ? window.location?.hostname || '' : '');
+
+  const prev = runtimeTelemetryState[placement];
+  // Never overwrite a real public-page load/error observation with /admin route suppression notice
+  if (
+    update.scriptStatus === 'suppressed_admin' &&
+    prev &&
+    (prev.scriptStatus === 'loaded' || prev.scriptStatus === 'error' || prev.domFilled)
+  ) {
+    return;
+  }
+
+  const nextEntry: AdRuntimeEntry = {
+    ...update,
+    placement,
+    hostname,
+    updatedAt: new Date().toISOString()
+  };
+
+  if (
+    prev &&
+    prev.scriptStatus === nextEntry.scriptStatus &&
+    prev.adRequestMade === nextEntry.adRequestMade &&
+    prev.domFilled === nextEntry.domFilled &&
+    prev.zoneId === nextEntry.zoneId &&
+    prev.scriptUrl === nextEntry.scriptUrl &&
+    prev.detail === nextEntry.detail
+  ) {
+    return;
+  }
+
+  runtimeTelemetryState = {
+    ...runtimeTelemetryState,
+    [placement]: nextEntry
+  };
+
+  if (typeof sessionStorage !== 'undefined') {
+    try {
+      sessionStorage.setItem(
+        RUNTIME_TELEMETRY_STORAGE_KEY,
+        JSON.stringify(runtimeTelemetryState)
+      );
+    } catch {
+      // ignore
+    }
+  }
+
+  runtimeTelemetryListeners.forEach((listener) => {
+    try {
+      listener(runtimeTelemetryState);
+    } catch {
+      // ignore
+    }
+  });
+};
+
+export const getAdRuntimeSnapshot = (): Partial<Record<AdRuntimePlacementKey, AdRuntimeEntry>> => {
+  hydrateRuntimeTelemetryFromSession();
+  return { ...runtimeTelemetryState };
+};
+
+export const subscribeToAdRuntimeStatus = (
+  listener: (snapshot: Partial<Record<AdRuntimePlacementKey, AdRuntimeEntry>>) => void
+): (() => void) => {
+  runtimeTelemetryListeners.add(listener);
+  listener(getAdRuntimeSnapshot());
+  return () => {
+    runtimeTelemetryListeners.delete(listener);
+  };
+};
+

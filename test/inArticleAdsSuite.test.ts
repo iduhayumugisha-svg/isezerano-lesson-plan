@@ -23,12 +23,15 @@ import {
   __resetMonetagVignetteCacheForTests
 } from '../src/components/MonetagVignetteBanner';
 import {
+  __resetAdRuntimeStatusForTests,
   __resetPopunderGuardAndOverlayCacheForTests,
   analyzeAdCodeSnippet,
   clampInArticleParagraph,
+  detectMisplacedMonetagAds,
   extractBareSafeDirectLinkUrl,
   extractLegacyInPagePushFromSnippet,
   extractLegacyVignetteFromSnippet,
+  getAdRuntimeSnapshot,
   hasRenderableAdCode,
   isInArticleSlotRenderable,
   isSafeAdAssetOrClickUrl,
@@ -41,11 +44,15 @@ import {
   normalizeInPagePushAdConfig,
   normalizeOnclickAdConfig,
   normalizeVignetteAdConfig,
+  parseMonetagScriptSnippet,
   sanitizeAdCodeInput,
   sanitizeAdCodePayload,
   sanitizeAdConfigText,
   sanitizeStaticAdElement,
-  shouldExecuteThirdPartyAdScripts
+  shouldExecuteThirdPartyAdScripts,
+  validateInArticleSlotConfig,
+  validateInPagePushConfig,
+  validateVignetteConfig
 } from '../src/utils/inArticleAdUtils';
 import {
   buildArticleRenderSegments,
@@ -55,6 +62,7 @@ import {
 import { InArticleAdSlot } from '../src/components/InArticleAdSlot';
 import {
   __resetAdsSettingsCacheForTests,
+  getAdsSettings,
   normalizeAdsSettingsPayload
 } from '../src/services/siteSettingsService';
 import { AdSlot } from '../src/components/AdSlot';
@@ -1074,6 +1082,344 @@ async function testMonetagDirectLinkCardsAndLegacyMigration(): Promise<void> {
   console.log('✓ 8. Monetag Direct Link Sponsored Cards, HilltopAds->Monetag migration & bare-URL protection verified');
 }
 
+async function testAuditRepairsValidationMisplacementAndRuntimeReloads(): Promise<void> {
+  // 1. parseMonetagScriptSnippet extracts official Vignette (12322670) and In-Page Push (12322744) & rejects unsafe/empty input
+  const parsedVignette = parseMonetagScriptSnippet(
+    `<script>(function(s){s.dataset.zone='12322670',s.src='https://n6wxm.com/vignette.min.js'})([document.documentElement, document.body].filter(Boolean).pop().appendChild(document.createElement('script')))</script>`
+  );
+  assert.equal(parsedVignette.isValid, true);
+  assert.equal(parsedVignette.zoneId, '12322670');
+  assert.equal(parsedVignette.scriptUrl, 'https://n6wxm.com/vignette.min.js');
+
+  const parsedPush = parseMonetagScriptSnippet(
+    `<script>(function(s){s.dataset.zone='12322744',s.src='https://nap5k.com/tag.min.js'})([document.documentElement, document.body].filter(Boolean).pop().appendChild(document.createElement('script')))</script>`
+  );
+  assert.equal(parsedPush.isValid, true);
+  assert.equal(parsedPush.zoneId, '12322744');
+  assert.equal(parsedPush.scriptUrl, 'https://nap5k.com/tag.min.js');
+
+  assert.equal(parseMonetagScriptSnippet('').isValid, false);
+  assert.equal(parseMonetagScriptSnippet('<script src="javascript:alert(1)"></script>').isValid, false);
+  assert.equal(parseMonetagScriptSnippet('https://quge5.com/4/313598').isValid, false);
+
+  // 2. Config validators & live Firestore misconfiguration detector
+  const vignetteTypoWarn = validateVignetteConfig(
+    {
+      enabled: true,
+      zoneId: '123226706',
+      scriptUrl: 'https://n6wxm.com/vignette.min.js',
+      mobileEnabled: true,
+      desktopEnabled: true
+    },
+    true
+  );
+  assert.equal(vignetteTypoWarn.isValid, true);
+  assert.ok(vignetteTypoWarn.warnings.some((w) => w.includes('12322670')));
+
+  const invalidPush = validateInPagePushConfig(
+    {
+      enabled: true,
+      zoneId: '',
+      scriptUrl: '',
+      mobileEnabled: false,
+      desktopEnabled: false
+    },
+    false
+  );
+  assert.equal(invalidPush.isValid, false);
+  assert.ok(invalidPush.warnings.some((w) => /Master Ads Switch/i.test(w)));
+  assert.equal(invalidPush.errors.length >= 3, true);
+
+  const blankSlot3Validation = validateInArticleSlotConfig(
+    'slot3',
+    {
+      enabled: true,
+      provider: 'monetag',
+      adFormat: 'direct_link',
+      code: '',
+      afterParagraph: 11,
+      mobileEnabled: true,
+      desktopEnabled: true,
+      label: 'Sponsored',
+      directLinkCard: {
+        directLinkUrl: '',
+        headline: '',
+        description: '',
+        thumbnailUrl: '',
+        ctaText: '',
+        disclosureLabel: 'Sponsored'
+      }
+    },
+    true
+  );
+  assert.equal(blankSlot3Validation.isValid, false);
+  assert.equal(blankSlot3Validation.errors.length >= 3, true);
+
+  const misconfiguredDetection = detectMisplacedMonetagAds({
+    vignetteAd: {
+      enabled: true,
+      zoneId: '123226706',
+      scriptUrl: 'https://n6wxm.com/vignette.min.js',
+      mobileEnabled: true,
+      desktopEnabled: true
+    },
+    inPagePushAd: {
+      enabled: false,
+      zoneId: '',
+      scriptUrl: '',
+      mobileEnabled: true,
+      desktopEnabled: true
+    },
+    belowHeaderAd: {
+      enabled: true,
+      type: 'code',
+      label: 'Advertisement',
+      code: '<script src="https://5gvci.com/act/files/tag.min.js?z=12392779"></script>'
+    },
+    aboveFooterAd: {
+      enabled: true,
+      type: 'code',
+      label: 'Advertisement',
+      code: `<script>(function(s){s.dataset.zone='12322744',s.src='https://nap5k.com/tag.min.js'})()</script>`
+    },
+    inArticleAds: {
+      slot1: { ...DEFAULT_IN_ARTICLE_ADS_SETTINGS.slot1, enabled: false },
+      slot2: { ...DEFAULT_IN_ARTICLE_ADS_SETTINGS.slot2, enabled: false },
+      slot3: {
+        ...DEFAULT_IN_ARTICLE_ADS_SETTINGS.slot3,
+        enabled: true,
+        adFormat: 'direct_link',
+        directLinkCard: {
+          directLinkUrl: '',
+          headline: '',
+          description: '',
+          thumbnailUrl: '',
+          ctaText: '',
+          disclosureLabel: 'Sponsored'
+        }
+      }
+    }
+  });
+  assert.equal(misconfiguredDetection.hasVignetteTypo123226706, true);
+  assert.equal(misconfiguredDetection.inPagePushInFooter?.zoneId, '12322744');
+  assert.equal(misconfiguredDetection.inPagePushInFooter?.scriptUrl, 'https://nap5k.com/tag.min.js');
+  assert.equal(misconfiguredDetection.globalTagInHeader, true);
+  assert.deepEqual(misconfiguredDetection.incompleteInArticleSlots, ['slot3']);
+
+  // 3. Blockquote / list / figure nested <p> exclusion + short-article & duplicate target safety
+  const nestedProseHtml = [
+    '<p>Lead paragraph 1 introduces the main news investigation carefully.</p>',
+    '<blockquote><p>Quoted paragraph inside blockquote must NOT be counted as an insertion boundary.</p></blockquote>',
+    '<ul><li><p>List item paragraph must stay intact inside its list.</p></li></ul>',
+    '<figure><img src="https://example.com/pic.jpg" alt="Pic"><figcaption><p>Figure caption paragraph stays grouped.</p></figcaption></figure>',
+    '<p>Second real paragraph continues the main editorial narrative clearly.</p>',
+    '<p>Third real paragraph provides verifiable statistical evidence for readers.</p>',
+    '<p>Fourth real paragraph concludes the opening brief cleanly.</p>'
+  ].join('');
+  assert.equal(countArticleContentParagraphs(nestedProseHtml), 4);
+  const nestedPlan = buildArticleRenderSegments({
+    html: nestedProseHtml,
+    adsSettings: {
+      ...DEFAULT_ADS_SETTINGS,
+      masterEnabled: true,
+      inArticleAds: {
+        slot1: {
+          ...DEFAULT_IN_ARTICLE_ADS_SETTINGS.slot1,
+          enabled: true,
+          afterParagraph: 2,
+          code: '<div class="ad-one">Monetag 1</div>'
+        },
+        slot2: {
+          ...DEFAULT_IN_ARTICLE_ADS_SETTINGS.slot2,
+          enabled: true,
+          afterParagraph: 2,
+          code: '<div class="ad-two">Monetag 2</div>'
+        },
+        slot3: {
+          ...DEFAULT_IN_ARTICLE_ADS_SETTINGS.slot3,
+          enabled: true,
+          afterParagraph: 4,
+          code: '<div class="ad-three">Monetag 3</div>'
+        }
+      }
+    },
+    deviceType: 'desktop'
+  });
+  assert.deepEqual(nestedPlan.placedSlots, ['slot1']);
+  assert.ok(nestedPlan.skippedSlots.some((s) => s.slotId === 'slot2' && s.reason === 'adjacent_ad_prevented'));
+  assert.ok(nestedPlan.skippedSlots.some((s) => s.slotId === 'slot3' && s.reason === 'article_too_short_for_position'));
+  assert.ok(
+    nestedPlan.segments.some(
+      (s) => s.type === 'html' && s.html.includes('<blockquote><p>Quoted paragraph inside blockquote')
+    )
+  );
+
+  // 4. Runtime OFF -> ON toggle reload, Master OFF -> ON, .onerror lock release, dynamic resize switching & telemetry
+  __resetGlobalAdScriptsCacheForTests();
+  __resetMonetagVignetteCacheForTests();
+  __resetAdsSettingsCacheForTests();
+  __resetPopunderGuardAndOverlayCacheForTests();
+  __resetAdRuntimeStatusForTests();
+
+  const dom = new JSDOM('<!doctype html><html><head></head><body><div id="root"></div></body></html>', {
+    url: 'https://isezerano.online/blog/runtime-repair-check'
+  });
+  const prevWindow = (globalThis as any).window;
+  const prevDocument = (globalThis as any).document;
+  const prevLocalStorage = (globalThis as any).localStorage;
+  const prevSessionStorage = (globalThis as any).sessionStorage;
+  const prevFetch = (globalThis as any).fetch;
+  const prevCSS = (globalThis as any).CSS;
+
+  let activeTestSettings: AdsSettings = {
+    ...DEFAULT_ADS_SETTINGS,
+    masterEnabled: true,
+    vignetteAd: {
+      enabled: true,
+      zoneId: '12322670',
+      scriptUrl: 'https://n6wxm.com/vignette.min.js',
+      mobileEnabled: true,
+      desktopEnabled: false
+    },
+    inPagePushAd: {
+      enabled: true,
+      zoneId: '12322744',
+      scriptUrl: 'https://nap5k.com/tag.min.js',
+      mobileEnabled: true,
+      desktopEnabled: true
+    }
+  };
+
+  const toFirestoreRestFields = (val: any): any => {
+    if (val === null || val === undefined) return { nullValue: null };
+    if (typeof val === 'boolean') return { booleanValue: val };
+    if (typeof val === 'number') return Number.isInteger(val) ? { integerValue: String(val) } : { doubleValue: val };
+    if (typeof val === 'string') return { stringValue: val };
+    if (Array.isArray(val)) return { arrayValue: { values: val.map(toFirestoreRestFields) } };
+    if (typeof val === 'object') {
+      const fields: Record<string, any> = {};
+      for (const [k, v] of Object.entries(val)) {
+        if (v !== undefined) fields[k] = toFirestoreRestFields(v);
+      }
+      return { mapValue: { fields } };
+    }
+    return { stringValue: String(val) };
+  };
+
+  const memSession = new Map<string, string>();
+  (globalThis as any).window = dom.window;
+  (globalThis as any).document = dom.window.document;
+  (globalThis as any).CSS = { escape: (v: string) => v };
+  (globalThis as any).localStorage = {
+    getItem: (key: string) =>
+      key === 'isezerano_ads_settings' ? JSON.stringify(activeTestSettings) : null,
+    setItem: () => undefined,
+    removeItem: () => undefined
+  };
+  (globalThis as any).sessionStorage = {
+    getItem: (k: string) => memSession.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      memSession.set(k, v);
+    },
+    removeItem: (k: string) => {
+      memSession.delete(k);
+    }
+  };
+  (globalThis as any).fetch = async () => ({
+    ok: true,
+    json: async () => ({ fields: toFirestoreRestFields(activeTestSettings).mapValue.fields })
+  });
+
+  const container = dom.window.document.getElementById('root')!;
+  const root = createRoot(container);
+
+  const pushUpdateAndRender = async (next: AdsSettings) => {
+    activeTestSettings = next;
+    await getAdsSettings(true);
+    await new Promise((r) => setTimeout(r, 70));
+  };
+
+  try {
+    // Desktop viewport (1280px): Vignette desktopEnabled=false suppresses script; In-Page Push runs (zone 12322744)
+    (dom.window as any).innerWidth = 1280;
+    root.render(
+      React.createElement(
+        React.Fragment,
+        null,
+        React.createElement(MonetagVignetteBanner, { currentPage: 'blog' }),
+        React.createElement(GlobalAdScripts, { currentPage: 'blog' })
+      )
+    );
+    await new Promise((r) => setTimeout(r, 90));
+    assert.equal(dom.window.document.querySelectorAll('script[data-isezerano-vignette="true"]').length, 0);
+    assert.equal(getAdRuntimeSnapshot().vignette?.scriptStatus, 'suppressed_device');
+
+    const ippScriptInitial = dom.window.document.head.querySelector(
+      'script[data-isezerano-global-ad="monetag-in-page-push"]'
+    ) as HTMLScriptElement | null;
+    assert.ok(ippScriptInitial);
+    assert.equal(ippScriptInitial.getAttribute('data-zone'), '12322744');
+    assert.equal(getAdRuntimeSnapshot().inPagePush?.scriptStatus, 'loading');
+
+    // Fire onload on In-Page Push -> telemetry transitions to 'loaded'
+    ippScriptInitial.onload?.(new dom.window.Event('load') as any);
+    assert.equal(getAdRuntimeSnapshot().inPagePush?.scriptStatus, 'loaded');
+    assert.equal(getAdRuntimeSnapshot().inPagePush?.adRequestMade, true);
+
+    // Resize dynamically to Mobile (375px) -> Vignette (mobileEnabled=true) now injects automatically
+    (dom.window as any).innerWidth = 375;
+    dom.window.dispatchEvent(new dom.window.Event('resize'));
+    await new Promise((r) => setTimeout(r, 70));
+    const vigScriptMobile = dom.window.document.querySelector(
+      'script[data-isezerano-vignette="true"]'
+    ) as HTMLScriptElement | null;
+    assert.ok(vigScriptMobile, 'Dynamic viewport resize to mobile must inject mobile-enabled Vignette');
+
+    // Simulate script .onerror -> removes script, releases lock, records error telemetry
+    vigScriptMobile.onerror?.(new dom.window.Event('error') as any);
+    assert.equal(dom.window.document.querySelectorAll('script[data-isezerano-vignette="true"]').length, 0);
+    assert.equal(getAdRuntimeSnapshot().vignette?.scriptStatus, 'error');
+
+    // Toggle Master Switch OFF -> cleans up In-Page Push too and reports master_off
+    await pushUpdateAndRender({ ...activeTestSettings, masterEnabled: false });
+    assert.equal(
+      dom.window.document.head.querySelectorAll('script[data-isezerano-global-ad="monetag-in-page-push"]').length,
+      0
+    );
+    assert.equal(getAdRuntimeSnapshot().vignette?.scriptStatus, 'master_off');
+    assert.equal(getAdRuntimeSnapshot().inPagePush?.scriptStatus, 'master_off');
+
+    // Toggle Master Switch back ON -> BOTH Vignette (released after .onerror!) and In-Page Push reload cleanly
+    await pushUpdateAndRender({ ...activeTestSettings, masterEnabled: true });
+    assert.equal(dom.window.document.querySelectorAll('script[data-isezerano-vignette="true"]').length, 1);
+    assert.equal(
+      dom.window.document.head.querySelectorAll('script[data-isezerano-global-ad="monetag-in-page-push"]').length,
+      1
+    );
+
+    // 5. Verify AdsManager UI exposes dedicated sections for the 3 formats and collapses legacy placements
+    const adsMgrSrc = fs.readFileSync(path.resolve('src/components/AdsManager.tsx'), 'utf8');
+    assert.match(adsMgrSrc, /Master Ads Enablement/);
+    assert.match(adsMgrSrc, /Monetag Configuration &amp; Live Script Diagnostics/);
+    assert.match(adsMgrSrc, /detectMisplacedMonetagAds/);
+    assert.match(adsMgrSrc, /Format 1 · Monetag Vignette Integration/);
+    assert.match(adsMgrSrc, /sectionFilter="in_page_push"/);
+    assert.match(adsMgrSrc, /sectionFilter="in_article"/);
+    assert.match(adsMgrSrc, /const \[showAdditionalPlacements, setShowAdditionalPlacements\] = useState\(false\);/);
+  } finally {
+    root.unmount();
+    await new Promise((r) => setTimeout(r, 20));
+    (globalThis as any).window = prevWindow;
+    (globalThis as any).document = prevDocument;
+    (globalThis as any).localStorage = prevLocalStorage;
+    (globalThis as any).sessionStorage = prevSessionStorage;
+    (globalThis as any).fetch = prevFetch;
+    (globalThis as any).CSS = prevCSS;
+  }
+
+  console.log('✓ 9. Snippet parsing, misconfiguration auto-detection, blockquote safety & runtime OFF->ON/error lock release verified');
+}
+
 async function runSuite(): Promise<void> {
   testHilltopAdsCompletelyRemovedAndMonetagAssetsRestored();
   testConfigNormalizationValidationAndSecurity();
@@ -1083,6 +1429,7 @@ async function runSuite(): Promise<void> {
   await testGlobalAdScriptsVignetteAndPreviewSuppressionRuntime();
   await testHeaderFooterAndInArticleRuntimeExecution();
   await testMonetagDirectLinkCardsAndLegacyMigration();
+  await testAuditRepairsValidationMisplacementAndRuntimeReloads();
   console.log('\nALL MONETAG & IN-ARTICLE ADVERTISING TESTS PASSED!');
 }
 

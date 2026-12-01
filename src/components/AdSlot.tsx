@@ -18,6 +18,7 @@ import {
   isIntrusivePopunderElement,
   isSafeAdAssetOrClickUrl,
   isSafeAdScriptUrl,
+  releaseOverlayScriptKey,
   sanitizeAdCodePayload,
   sanitizeStaticAdElement,
   shouldExecuteThirdPartyAdScripts,
@@ -54,6 +55,7 @@ function buildExecutableScriptElement(oldScript: HTMLScriptElement): HTMLScriptE
     return null;
   }
   const src = oldScript.getAttribute('src')?.trim() || '';
+  const zoneAttr = (oldScript.getAttribute('data-zone') || oldScript.dataset?.zone || '').trim();
   if (src && !isSafeAdScriptUrl(src)) {
     return null;
   }
@@ -73,6 +75,7 @@ function buildExecutableScriptElement(oldScript: HTMLScriptElement): HTMLScriptE
     newScript.addEventListener(
       'error',
       () => {
+        releaseOverlayScriptKey(src, zoneAttr);
         newScript.remove();
       },
       { once: true }
@@ -530,7 +533,6 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
     let resizeObserver: ResizeObserver | null = null;
     if (typeof ResizeObserver !== 'undefined') {
       resizeObserver = new ResizeObserver(evaluateSlotContent);
-      if (outer) resizeObserver.observe(outer);
       resizeObserver.observe(container);
     }
 

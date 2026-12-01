@@ -339,7 +339,7 @@ promoteToAdmin('twizerefelix90@gmail.com');`;
               activeTab === 'ads' ? 'bg-indigo-800 text-indigo-100' : 'bg-indigo-100 text-indigo-800'
             }`}
           >
-            Banners, Video &amp; Slots
+            Vignette, In-Page Push &amp; In-Article
           </span>
         </button>
 

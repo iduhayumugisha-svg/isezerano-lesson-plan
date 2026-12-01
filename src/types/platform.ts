@@ -198,7 +198,8 @@ export const VERIFIED_MONETAG_PRESETS = {
     scriptUrl: 'https://n6wxm.com/vignette.min.js'
   },
   inPagePush: {
-    zoneId: '12321969',
+    zoneId: '12322744',
+    legacyZoneId: '12321969',
     scriptUrl: 'https://nap5k.com/tag.min.js'
   },
   directLink: {

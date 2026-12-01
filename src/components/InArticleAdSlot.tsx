@@ -13,6 +13,8 @@ import {
   isSafeAdAssetOrClickUrl,
   isSafeAdScriptUrl,
   normalizeInArticleAdSlotConfig,
+  releaseOverlayScriptKey,
+  reportAdRuntimeState,
   sanitizeAdCodePayload,
   sanitizeAdConfigText,
   sanitizeStaticAdElement,
@@ -44,11 +46,18 @@ function enqueueInArticleExecution(task: () => Promise<void>): void {
     });
 }
 
-function buildExecutableScriptElement(oldScript: HTMLScriptElement): HTMLScriptElement | null {
+function buildExecutableScriptElement(
+  oldScript: HTMLScriptElement,
+  hooks?: {
+    onExternalLoad?: (src: string) => void;
+    onExternalError?: (src: string) => void;
+  }
+): HTMLScriptElement | null {
   if (isIntrusivePopunderElement(oldScript)) {
     return null;
   }
   const src = oldScript.getAttribute('src')?.trim() || '';
+  const zoneAttr = (oldScript.getAttribute('data-zone') || oldScript.dataset?.zone || '').trim();
   if (src && !isSafeAdScriptUrl(src)) {
     return null;
   }
@@ -66,9 +75,18 @@ function buildExecutableScriptElement(oldScript: HTMLScriptElement): HTMLScriptE
   newScript.referrerPolicy = 'no-referrer-when-downgrade';
   if (src) {
     newScript.addEventListener(
+      'load',
+      () => {
+        hooks?.onExternalLoad?.(src);
+      },
+      { once: true }
+    );
+    newScript.addEventListener(
       'error',
       () => {
+        releaseOverlayScriptKey(src, zoneAttr);
         newScript.remove();
+        hooks?.onExternalError?.(src);
       },
       { once: true }
     );
@@ -119,7 +137,11 @@ function appendWrittenHtmlFragment(
   rawHtml: string,
   container: HTMLElement,
   isCancelled: () => boolean,
-  pendingScripts: Promise<void>[]
+  pendingScripts: Promise<void>[],
+  hooks?: {
+    onExternalLoad?: (src: string) => void;
+    onExternalError?: (src: string) => void;
+  }
 ): void {
   if (!rawHtml || isCancelled()) return;
   const tempDiv = document.createElement('div');
@@ -133,7 +155,7 @@ function appendWrittenHtmlFragment(
 
   for (const { oldScript, placeholder } of scriptTargets) {
     if (isCancelled()) return;
-    const newScript = buildExecutableScriptElement(oldScript);
+    const newScript = buildExecutableScriptElement(oldScript, hooks);
     if (!newScript) {
       placeholder?.remove();
       continue;
@@ -212,6 +234,22 @@ export const InArticleAdSlot: React.FC<InArticleAdSlotProps> = ({
   const codeContainerRef = useRef<HTMLDivElement>(null);
   const appliedSignatureRef = useRef<string>('');
   const [adFillState, setAdFillState] = useState<'pending' | 'filled' | 'empty'>('pending');
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return window.innerWidth < 768;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleResize = () => {
+      setIsMobileViewport(window.innerWidth < 768);
+    };
+    handleResize();
+    window.addEventListener('resize', handleResize);
+    return () => {
+      window.removeEventListener('resize', handleResize);
+    };
+  }, []);
 
   const normalizedSlot = normalizeInArticleAdSlotConfig(slotId, slotConfig);
   const isDirectLinkMode = normalizedSlot.adFormat === 'direct_link';
@@ -298,31 +336,86 @@ export const InArticleAdSlot: React.FC<InArticleAdSlotProps> = ({
   }, []);
 
   useEffect(() => {
+    const placementKey = `inArticle_${slotId}` as const;
+    const isAdminRoute =
+      typeof window !== 'undefined' &&
+      window.location.pathname.toLowerCase().startsWith('/admin');
+
     setAdFillState('pending');
     const container = codeContainerRef.current;
     const outer = outerWrapperRef.current;
 
-    if (!isEnabled || isDirectLinkMode || !container) {
+    if (isAdminRoute) {
       appliedSignatureRef.current = '';
       if (container) container.innerHTML = '';
       if (outer) outer.style.height = '';
-      if (isDirectLinkMode && isEnabled) {
-        setAdFillState('filled');
-      }
       return;
     }
 
-    // Check active viewport eligibility before running external scripts
-    if (typeof window !== 'undefined') {
-      const isMobileViewport = window.innerWidth < 768;
-      if (isMobileViewport && !slotConfig.mobileEnabled) {
-        container.innerHTML = '';
-        return;
-      }
-      if (!isMobileViewport && !slotConfig.desktopEnabled) {
-        container.innerHTML = '';
-        return;
-      }
+    if (!isSlotReady) {
+      appliedSignatureRef.current = '';
+      if (container) container.innerHTML = '';
+      if (outer) outer.style.height = '';
+      reportAdRuntimeState(placementKey, {
+        scriptStatus: 'disabled',
+        adRequestMade: false,
+        domFilled: false,
+        detail: normalizedSlot.enabled
+          ? 'Slot is enabled, but incomplete configuration prevents rendering.'
+          : 'Slot disabled in Ads Manager.'
+      });
+      return;
+    }
+
+    const viewportMobile = typeof window !== 'undefined' ? window.innerWidth < 768 : isMobileViewport;
+    const deviceAllowed = viewportMobile
+      ? normalizedSlot.mobileEnabled
+      : normalizedSlot.desktopEnabled;
+
+    if (!deviceAllowed) {
+      appliedSignatureRef.current = '';
+      if (container) container.innerHTML = '';
+      if (outer) outer.style.height = '';
+      reportAdRuntimeState(placementKey, {
+        scriptStatus: 'suppressed_device',
+        adRequestMade: false,
+        domFilled: false,
+        detail: viewportMobile
+          ? 'Hidden on Mobile viewports per Admin device settings.'
+          : 'Hidden on Desktop viewports per Admin device settings.'
+      });
+      return;
+    }
+
+    if (!isDirectLinkMode && !canExecuteThirdPartyAds) {
+      appliedSignatureRef.current = '';
+      if (container) container.innerHTML = '';
+      if (outer) outer.style.height = '';
+      reportAdRuntimeState(placementKey, {
+        scriptStatus: 'suppressed_preview',
+        adRequestMade: false,
+        domFilled: false,
+        detail: 'External HTML/JS ad scripts are paused on preview/localhost hosts (Direct Link Cards still preview).'
+      });
+      return;
+    }
+
+    if (isDirectLinkMode) {
+      appliedSignatureRef.current = '';
+      if (container) container.innerHTML = '';
+      if (outer) outer.style.height = '';
+      setAdFillState('filled');
+      reportAdRuntimeState(placementKey, {
+        scriptStatus: 'card_rendered',
+        adRequestMade: true,
+        domFilled: true,
+        detail: `Direct Link Card rendered after paragraph ${normalizedSlot.afterParagraph}.`
+      });
+      return;
+    }
+
+    if (!container) {
+      return;
     }
 
     installIntrusivePopunderDomGuard();
@@ -330,6 +423,33 @@ export const InArticleAdSlot: React.FC<InArticleAdSlotProps> = ({
     const nextSignature = `${articleId}::${slotId}::${sanitizedCode}`;
     let cancelled = false;
     const snippetAnalysis = analyzeAdCodeSnippet(sanitizedCode);
+
+    const scriptHooks = {
+      onExternalLoad: (src: string) => {
+        if (cancelled) return;
+        const filled = hasVisibleAdContent(container);
+        reportAdRuntimeState(placementKey, {
+          scriptStatus: 'loaded',
+          adRequestMade: true,
+          domFilled: filled,
+          scriptUrl: src,
+          detail: filled
+            ? 'In-article ad script loaded and container rendered content.'
+            : 'In-article ad script loaded; ad fill is controlled by ad network.'
+        });
+      },
+      onExternalError: (src: string) => {
+        if (cancelled) return;
+        const filled = hasVisibleAdContent(container);
+        reportAdRuntimeState(placementKey, {
+          scriptStatus: 'error',
+          adRequestMade: true,
+          domFilled: filled,
+          scriptUrl: src,
+          detail: 'In-article ad script failed to load (blocked by browser/adblocker or network error).'
+        });
+      }
+    };
 
     if (appliedSignatureRef.current !== nextSignature || container.childNodes.length === 0) {
       appliedSignatureRef.current = nextSignature;
@@ -347,9 +467,27 @@ export const InArticleAdSlot: React.FC<InArticleAdSlotProps> = ({
 
       if (hasStaticMarkup && hasVisibleAdContent(container)) {
         setAdFillState('filled');
+        reportAdRuntimeState(placementKey, {
+          scriptStatus: 'loaded',
+          adRequestMade: true,
+          domFilled: true,
+          detail: 'In-article static ad markup rendered inside article.'
+        });
       }
 
       if (scriptTargets.length > 0) {
+        const hasExternalScript = scriptTargets.some(
+          ({ oldScript }) => Boolean(oldScript.getAttribute('src')?.trim())
+        );
+        if (hasExternalScript) {
+          reportAdRuntimeState(placementKey, {
+            scriptStatus: 'loading',
+            adRequestMade: true,
+            domFilled: false,
+            detail: 'Loading in-article ad script...'
+          });
+        }
+
         if (snippetAnalysis.needsSerializedQueue) {
           enqueueInArticleExecution(async () => {
             if (cancelled || !container.isConnected) return;
@@ -370,7 +508,8 @@ export const InArticleAdSlot: React.FC<InArticleAdSlotProps> = ({
                 htmlToInsert,
                 container,
                 () => cancelled,
-                pendingWrittenScripts
+                pendingWrittenScripts,
+                scriptHooks
               );
               syncResponsiveEmbedLayout();
             };
@@ -390,7 +529,7 @@ export const InArticleAdSlot: React.FC<InArticleAdSlotProps> = ({
             try {
               for (const { oldScript, placeholder } of scriptTargets) {
                 if (cancelled || !container.isConnected) break;
-                const newScript = buildExecutableScriptElement(oldScript);
+                const newScript = buildExecutableScriptElement(oldScript, scriptHooks);
                 if (!newScript) {
                   placeholder?.remove();
                   continue;
@@ -433,14 +572,23 @@ export const InArticleAdSlot: React.FC<InArticleAdSlotProps> = ({
               document.writeln = originalWriteln;
               if (!cancelled) {
                 syncResponsiveEmbedLayout();
-                setAdFillState(hasVisibleAdContent(container) ? 'filled' : 'empty');
+                const filled = hasVisibleAdContent(container);
+                setAdFillState(filled ? 'filled' : 'empty');
+                reportAdRuntimeState(placementKey, {
+                  scriptStatus: 'loaded',
+                  adRequestMade: true,
+                  domFilled: filled,
+                  detail: filled
+                    ? 'In-article ad script executed and rendered visible content.'
+                    : 'In-article ad script executed; container awaited fill.'
+                });
               }
             }
           });
         } else {
           for (const { oldScript, placeholder } of scriptTargets) {
             if (cancelled || !container.isConnected) break;
-            const newScript = buildExecutableScriptElement(oldScript);
+            const newScript = buildExecutableScriptElement(oldScript, scriptHooks);
             if (!newScript) {
               placeholder?.remove();
               continue;
@@ -476,7 +624,6 @@ export const InArticleAdSlot: React.FC<InArticleAdSlotProps> = ({
     let resizeObserver: ResizeObserver | null = null;
     if (typeof ResizeObserver !== 'undefined') {
       resizeObserver = new ResizeObserver(evaluateContentVisibility);
-      if (outer) resizeObserver.observe(outer);
       resizeObserver.observe(container);
     }
 
@@ -520,7 +667,12 @@ export const InArticleAdSlot: React.FC<InArticleAdSlotProps> = ({
     articleId,
     slotId,
     isEnabled,
+    isSlotReady,
+    isMobileViewport,
+    canExecuteThirdPartyAds,
     isDirectLinkMode,
+    normalizedSlot.enabled,
+    normalizedSlot.afterParagraph,
     sanitizedCode,
     normalizedSlot.mobileEnabled,
     normalizedSlot.desktopEnabled,

@@ -92,20 +92,33 @@ export const normalizeAdsSettingsPayload = (
     }
   }
 
+  const aboveFooterAd = normalizeStandardAdSlotConfig(
+    remoteData.aboveFooterAd,
+    DEFAULT_ADS_SETTINGS.aboveFooterAd,
+    true
+  );
+
   let inPagePushAd = normalizeInPagePushAdConfig(remoteData.inPagePushAd);
   if (!remoteData.inPagePushAd) {
     const fromHeader = extractLegacyInPagePushFromSnippet(belowHeaderAd.code);
+    const fromFooter = extractLegacyInPagePushFromSnippet(aboveFooterAd.code);
     const fromGlobal = extractLegacyInPagePushFromSnippet(globalScripts.code);
-    const extracted = fromHeader || fromGlobal;
+    const extracted = fromHeader || fromFooter || fromGlobal;
     if (extracted) {
       inPagePushAd = {
-        enabled: Boolean(fromHeader ? belowHeaderAd.enabled : globalScripts.enabled),
+        enabled: Boolean(
+          fromHeader
+            ? belowHeaderAd.enabled
+            : fromFooter
+            ? aboveFooterAd.enabled
+            : globalScripts.enabled
+        ),
         zoneId: extracted.zoneId,
         scriptUrl: extracted.scriptUrl,
-        mobileEnabled: fromGlobal && !fromHeader ? globalScripts.mobileEnabled : true,
-        desktopEnabled: fromGlobal && !fromHeader ? globalScripts.desktopEnabled : true
+        mobileEnabled: fromGlobal && !fromHeader && !fromFooter ? globalScripts.mobileEnabled : true,
+        desktopEnabled: fromGlobal && !fromHeader && !fromFooter ? globalScripts.desktopEnabled : true
       };
-      if (fromGlobal && !fromHeader) {
+      if (fromGlobal && !fromHeader && !fromFooter) {
         globalScripts = { ...globalScripts, code: fromGlobal.cleanedRemainder };
       }
     }
@@ -114,11 +127,7 @@ export const normalizeAdsSettingsPayload = (
   return {
     masterEnabled: remoteData.masterEnabled ?? DEFAULT_ADS_SETTINGS.masterEnabled,
     belowHeaderAd,
-    aboveFooterAd: normalizeStandardAdSlotConfig(
-      remoteData.aboveFooterAd,
-      DEFAULT_ADS_SETTINGS.aboveFooterAd,
-      true
-    ),
+    aboveFooterAd,
     vignetteAd,
     inPagePushAd,
     onclickAd: normalizeOnclickAdConfig(remoteData.onclickAd),
