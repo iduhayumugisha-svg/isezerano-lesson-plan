@@ -28,11 +28,13 @@ import {
 } from 'lucide-react';
 import {
   ADS_DISPLAY_LIMITS,
+  AdBannerFormat,
   AdSlotConfig,
   AdsDisplaySettings,
   AdsSettings,
   DEFAULT_ADS_DISPLAY_SETTINGS,
   DEFAULT_ADS_SETTINGS,
+  DEFAULT_BELOW_ARTICLE_AD,
   GlobalAdScriptConfig,
   HomepageInFeedAdSlotConfig,
   HomepageInFeedAdSlotKey,
@@ -42,6 +44,7 @@ import {
   MonetagOnclickConfig,
   MonetagVignetteConfig,
   VERIFIED_MONETAG_PRESETS,
+  createDefaultInArticleDirectLinkCardConfig,
   normalizeAdsDisplaySettings
 } from '../types/platform';
 import { getAdsSettings, saveAdsSettings } from '../services/siteSettingsService';
@@ -49,6 +52,8 @@ import { useAuth } from '../context/AuthContext';
 import { InArticleAdManagerSection } from './InArticleAdManagerSection';
 import { HomepageInFeedAdManagerSection } from './HomepageInFeedAdManagerSection';
 import {
+  AD_DISCLOSURE_LABEL_OPTIONS,
+  AD_PROVIDER_OPTIONS,
   AdRuntimeEntry,
   AdRuntimePlacementKey,
   analyzeAdCodeSnippet,
@@ -56,9 +61,11 @@ import {
   extractBareSafeDirectLinkUrl,
   formatDeviceVisibilitySummary,
   hasRenderableAdCode,
+  isBelowArticleAdRenderable,
   isInArticleSlotRenderable,
   isSafeAdAssetOrClickUrl,
   isSafeAdScriptUrl,
+  normalizeBelowArticleAdConfig,
   normalizeGlobalAdScriptConfig,
   normalizeHomepageInFeedAdSlotConfig,
   normalizeHomepageInFeedAdsSettings,
@@ -71,6 +78,7 @@ import {
   parseMonetagScriptSnippet,
   shouldExecuteThirdPartyAdScripts,
   subscribeToAdRuntimeStatus,
+  validateBelowArticleAdConfig,
   validateVignetteConfig
 } from '../utils/inArticleAdUtils';
 
@@ -84,6 +92,7 @@ export const AdsManager: React.FC = () => {
   const [statusMessage, setStatusMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [vignetteStatus, setVignetteStatus] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [inPagePushStatus, setInPagePushStatus] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [belowArticleStatus, setBelowArticleStatus] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [slotSaveStatuses, setSlotSaveStatuses] = useState<
     Partial<Record<InArticleAdSlotKey, { type: 'success' | 'error'; text: string } | null>>
   >({});
@@ -93,6 +102,9 @@ export const AdsManager: React.FC = () => {
   const [showVignetteSnippetParser, setShowVignetteSnippetParser] = useState(false);
   const [vignetteSnippetDraft, setVignetteSnippetDraft] = useState('');
   const [vignetteValidationError, setVignetteValidationError] = useState<string | null>(null);
+  const [showBelowArticleSnippetParser, setShowBelowArticleSnippetParser] = useState(false);
+  const [belowArticleSnippetDraft, setBelowArticleSnippetDraft] = useState('');
+  const [belowArticleValidationError, setBelowArticleValidationError] = useState<string | null>(null);
   const [showAdditionalPlacements, setShowAdditionalPlacements] = useState(false);
 
   useEffect(() => {
@@ -114,6 +126,7 @@ export const AdsManager: React.FC = () => {
           DEFAULT_ADS_SETTINGS.belowHeaderAd,
           true
         ),
+        belowArticleAd: normalizeBelowArticleAdConfig(data.belowArticleAd, true),
         aboveFooterAd: normalizeStandardAdSlotConfig(
           data.aboveFooterAd,
           DEFAULT_ADS_SETTINGS.aboveFooterAd,
@@ -142,6 +155,7 @@ export const AdsManager: React.FC = () => {
       DEFAULT_ADS_SETTINGS.belowHeaderAd,
       true
     ),
+    belowArticleAd: normalizeBelowArticleAdConfig(sourceSettings.belowArticleAd, true),
     aboveFooterAd: normalizeStandardAdConfigForSave(sourceSettings.aboveFooterAd),
     vignetteAd: normalizeVignetteAdConfig(sourceSettings.vignetteAd),
     inPagePushAd: normalizeInPagePushAdConfig(sourceSettings.inPagePushAd),
@@ -190,6 +204,7 @@ export const AdsManager: React.FC = () => {
     DEFAULT_ADS_SETTINGS.belowHeaderAd,
     false
   );
+  const currentBelowArticleAd = normalizeBelowArticleAdConfig(settings.belowArticleAd, false);
   const currentVignetteAd = normalizeVignetteAdConfig(settings.vignetteAd);
   const currentInPagePushAd = normalizeInPagePushAdConfig(settings.inPagePushAd);
   const currentOnclickAd = normalizeOnclickAdConfig(settings.onclickAd);
@@ -209,6 +224,25 @@ export const AdsManager: React.FC = () => {
         ...patch
       }
     }));
+  };
+
+  const updateBelowArticle = (patch: Partial<AdSlotConfig>) => {
+    setHasUnsavedChanges(true);
+    setBelowArticleValidationError(null);
+    setSettings((prev) => {
+      const current = normalizeBelowArticleAdConfig(prev.belowArticleAd, false);
+      const nextRaw: AdSlotConfig = {
+        ...current,
+        ...patch
+      };
+      if (patch.adFormat) {
+        nextRaw.type = patch.adFormat === 'banner' ? 'banner' : 'code';
+      }
+      return {
+        ...prev,
+        belowArticleAd: normalizeBelowArticleAdConfig(nextRaw, false)
+      };
+    });
   };
 
   const updateAboveFooter = (patch: Partial<AdSlotConfig>) => {
@@ -335,6 +369,9 @@ export const AdsManager: React.FC = () => {
       } else if (successLabel === 'Monetag In-Page Push') {
         setInPagePushStatus(feedback);
         setTimeout(() => setInPagePushStatus(null), 5000);
+      } else if (successLabel === 'Below-Article Banner') {
+        setBelowArticleStatus(feedback);
+        setTimeout(() => setBelowArticleStatus(null), 5000);
       } else if (successLabel.startsWith('In-Article Ad Slot ')) {
         const slotKey: InArticleAdSlotKey = successLabel.endsWith('1')
           ? 'slot1'
@@ -412,12 +449,23 @@ export const AdsManager: React.FC = () => {
     [currentVignetteAd, settings.masterEnabled]
   );
 
+  const belowArticleValidation = useMemo(
+    () => validateBelowArticleAdConfig(currentBelowArticleAd, settings.masterEnabled),
+    [currentBelowArticleAd, settings.masterEnabled]
+  );
+
+  const belowArticleCodeAnalysis = useMemo(
+    () => analyzeAdCodeSnippet(currentBelowArticleAd.code || ''),
+    [currentBelowArticleAd.code]
+  );
+
   const misplacedAds = useMemo(
     () =>
       detectMisplacedMonetagAds({
         vignetteAd: currentVignetteAd,
         inPagePushAd: currentInPagePushAd,
         belowHeaderAd: currentBelowHeader,
+        belowArticleAd: currentBelowArticleAd,
         aboveFooterAd: settings.aboveFooterAd,
         inArticleAds: currentInArticleAds
       }),
@@ -425,6 +473,7 @@ export const AdsManager: React.FC = () => {
       currentVignetteAd,
       currentInPagePushAd,
       currentBelowHeader,
+      currentBelowArticleAd,
       settings.aboveFooterAd,
       currentInArticleAds
     ]
@@ -435,7 +484,8 @@ export const AdsManager: React.FC = () => {
     Boolean(misplacedAds.inPagePushInFooter) ||
     Boolean(misplacedAds.inPagePushInHeader) ||
     misplacedAds.globalTagInHeader ||
-    misplacedAds.incompleteInArticleSlots.length > 0;
+    misplacedAds.incompleteInArticleSlots.length > 0 ||
+    misplacedAds.incompleteBelowArticleBanner;
 
   const canRunExternalScriptsHere = shouldExecuteThirdPartyAdScripts();
   const activeHostname =
@@ -514,6 +564,37 @@ export const AdsManager: React.FC = () => {
     persistCurrentSettingsSection('Monetag Vignette Banner');
   };
 
+  const handleApplyBelowArticleSnippet = () => {
+    const parsed = parseMonetagScriptSnippet(belowArticleSnippetDraft);
+    if (!parsed.isValid) {
+      setBelowArticleValidationError(
+        parsed.error || 'Could not extract a valid HTTPS Zone ID and Script URL from the snippet.'
+      );
+      return;
+    }
+    setBelowArticleValidationError(null);
+    updateBelowArticle({
+      provider: 'monetag',
+      adFormat: 'code',
+      zoneId: parsed.zoneId,
+      scriptUrl: parsed.scriptUrl
+    });
+    setBelowArticleSnippetDraft('');
+    setShowBelowArticleSnippetParser(false);
+  };
+
+  const handleValidatedBelowArticleSave = () => {
+    if (currentBelowArticleAd.enabled && !belowArticleValidation.isValid) {
+      setBelowArticleValidationError(
+        belowArticleValidation.errors[0] ||
+          'Complete the Below-Article Banner script, Zone ID, Direct Link Card, or image URL before saving.'
+      );
+      return;
+    }
+    setBelowArticleValidationError(null);
+    persistCurrentSettingsSection('Below-Article Banner');
+  };
+
   if (isLoading) {
     return (
       <div className="flex items-center justify-center p-12 bg-white rounded-2xl border border-slate-200">
@@ -549,9 +630,11 @@ export const AdsManager: React.FC = () => {
   const enabledInArticleCount = (['slot1', 'slot2', 'slot3'] as const).filter(
     (k) => currentInArticleAds[k].enabled
   ).length;
+  const belowArticleConfigReady = isBelowArticleAdRenderable(currentBelowArticleAd);
 
   const vignetteRuntime = runtimeTelemetry.vignette;
   const inPageRuntime = runtimeTelemetry.inPagePush;
+  const belowArticleRuntime = runtimeTelemetry.below_article;
 
   return (
     <div className="space-y-6">
@@ -561,13 +644,13 @@ export const AdsManager: React.FC = () => {
           <div className="space-y-1.5">
             <div className="inline-flex items-center space-x-2 px-2.5 py-1 rounded-md bg-indigo-500/20 text-indigo-300 text-xs font-semibold border border-indigo-500/30">
               <Megaphone className="w-3.5 h-3.5 text-indigo-400" />
-              <span>Monetag Ad Management (3 Supported Formats)</span>
+              <span>Monetag Ad Management (4 Active Placements)</span>
             </div>
             <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-white">
               Ads &amp; Sponsorship Management (Monetag)
             </h2>
             <p className="text-xs sm:text-sm text-slate-300 max-w-2xl leading-relaxed">
-              Manage your three core Monetag formats in dedicated sections: (1) Vignette Banner, (2) In-Page Push, and (3) In-Article Ads (Slots 1–3). Every section validates configuration separately and reports honest saved vs. runtime status.
+              Manage Vignette Banner, In-Page Push, In-Article Ads (Slots 1–3), and the Below-Article Banner (above comments). Every section validates configuration separately and reports saved config vs. live DOM creative display.
             </p>
           </div>
 
@@ -718,7 +801,7 @@ export const AdsManager: React.FC = () => {
           Status separates <strong>Configuration Saved</strong> (stored in Firestore) from <strong>Script Loaded / Ad Requested</strong> (verified in browser DOM). Actual ad delivery for Vignette &amp; In-Page Push depends on Monetag inventory, frequency caps, and visitor adblockers.
         </p>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3 text-xs">
           {/* Vignette Summary */}
           <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
             <div className="font-bold text-slate-900 flex items-center justify-between gap-2">
@@ -800,6 +883,41 @@ export const AdsManager: React.FC = () => {
               Inserted strictly between genuine reading paragraphs; short stories skip overflow slots cleanly.
             </div>
           </div>
+
+          {/* Below-Article Banner Summary */}
+          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+            <div className="font-bold text-slate-900 flex items-center justify-between gap-2">
+              <span>4. Below-Article Banner</span>
+              <span
+                className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
+                  belowArticleConfigReady && settings.masterEnabled
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : 'bg-slate-200 text-slate-700'
+                }`}
+              >
+                {belowArticleConfigReady
+                  ? settings.masterEnabled
+                    ? 'Config Saved'
+                    : 'Paused (Master OFF)'
+                  : 'Needs Setup / OFF'}
+              </span>
+            </div>
+            <div className="text-[11px] text-slate-600 font-mono">
+              Format: {currentBelowArticleAd.adFormat || 'code'} ·{' '}
+              {formatDeviceVisibilitySummary(
+                currentBelowArticleAd.mobileEnabled !== false,
+                currentBelowArticleAd.desktopEnabled !== false
+              )}
+            </div>
+            <div className="text-[11px] text-slate-600">
+              DOM Creative:{' '}
+              <strong>
+                {belowArticleRuntime?.domFilled
+                  ? 'Visible on article'
+                  : belowArticleRuntime?.detail || 'Visit any public article to inspect live banner fill.'}
+              </strong>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -870,6 +988,14 @@ export const AdsManager: React.FC = () => {
                 <span>
                   <strong>Incomplete Enabled In-Article Slots:</strong>{' '}
                   {misplacedAds.incompleteInArticleSlots.map((k) => k.toUpperCase()).join(', ')} switched ON with blank Direct Link Card or Ad Code fields (scroll to Section 3 below to complete or disable).
+                </span>
+              </li>
+            )}
+
+            {misplacedAds.incompleteBelowArticleBanner && (
+              <li className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-white/80 border border-amber-200">
+                <span>
+                  <strong>Incomplete Below-Article Banner:</strong> Section 4 (Below Action Bar / Above Comments) is switched ON, but has no valid Zone Script URL, HTML/JS code, Direct Link Card, or Banner Image URL yet.
                 </span>
               </li>
             )}
@@ -1198,6 +1324,648 @@ export const AdsManager: React.FC = () => {
           onUpdateGlobalScripts={updateGlobalScripts}
           onSaveGlobalScripts={() => persistCurrentSettingsSection('Global Site-Wide Scripts')}
         />
+      </div>
+
+      {/* ==================== SECTION 4: BELOW-ARTICLE BANNER (ABOVE COMMENTS) ==================== */}
+      <div
+        data-testid="ads-below-article-manager"
+        className="bg-white p-6 rounded-2xl border-2 border-teal-200/80 shadow-sm space-y-5"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
+          <div>
+            <div className="inline-flex items-center gap-1.5 text-[11px] font-bold text-teal-700 uppercase tracking-wider">
+              <Megaphone className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Format 4 · Below-Article Banner (Above Comments)</span>
+            </div>
+            <h3 className="text-base font-extrabold text-slate-900 mt-0.5 flex items-center gap-2 flex-wrap">
+              <span>Below-Article Advertising Banner</span>
+              <span
+                className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
+                  belowArticleConfigReady && settings.masterEnabled
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : currentBelowArticleAd.enabled
+                    ? 'bg-amber-100 text-amber-900'
+                    : 'bg-slate-100 text-slate-600'
+                }`}
+              >
+                {belowArticleConfigReady && settings.masterEnabled
+                  ? 'CONFIG SAVED · READY'
+                  : currentBelowArticleAd.enabled && !settings.masterEnabled
+                  ? 'PAUSED · MASTER SWITCH OFF'
+                  : currentBelowArticleAd.enabled
+                  ? 'ENABLED · NEEDS AD CREATIVE'
+                  : 'DISABLED'}
+              </span>
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5 max-w-3xl">
+              Displays right below the article action bar (<em>Write a Comment</em> / <em>Share</em>) and directly above the comments section on public articles. Popunder/OnClick scripts are blocked here so readers stay on your site.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => updateBelowArticle({ enabled: !currentBelowArticleAd.enabled })}
+            data-testid="ads-below-article-enable-toggle"
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center space-x-1.5 transition-all cursor-pointer self-start sm:self-center shrink-0 ${
+              currentBelowArticleAd.enabled
+                ? 'bg-emerald-600 text-white shadow-xs hover:bg-emerald-500'
+                : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
+            }`}
+          >
+            {currentBelowArticleAd.enabled ? (
+              <>
+                <ToggleRight className="w-4 h-4" aria-hidden="true" />
+                <span>Below-Article ON</span>
+              </>
+            ) : (
+              <>
+                <ToggleLeft className="w-4 h-4" aria-hidden="true" />
+                <span>Below-Article OFF</span>
+              </>
+            )}
+          </button>
+        </div>
+
+        {/* Official Monetag Format Reality Notice (No fake video player) */}
+        <div className="p-3.5 rounded-xl bg-sky-50/80 border border-sky-200 text-xs text-sky-950 flex items-start gap-2.5">
+          <AlertCircle className="w-4 h-4 text-sky-700 shrink-0 mt-0.5" aria-hidden="true" />
+          <div className="space-y-1">
+            <div className="font-bold">
+              About Video Ads on Monetag
+            </div>
+            <p className="text-[11px] text-sky-900 leading-relaxed">
+              Monetag&apos;s official web publisher suite supports <strong>Vignette Banner</strong>, <strong>In-Page Push</strong>, <strong>Direct Link / SmartLink</strong>, <strong>Classic Push</strong>, and <strong>HTML/JS Zone Tags</strong> — Monetag does <strong>not</strong> offer an outstream or embedded website video player ad tag for ordinary news pages. Use this banner for a genuine Monetag HTML/JS Zone Tag, a Direct Link Sponsored Card, or a clickable Sponsor Image Banner.
+            </p>
+          </div>
+        </div>
+
+        {belowArticleValidation.warnings.map((warn, idx) => (
+          <div
+            key={idx}
+            className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2"
+          >
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
+            <span>{warn}</span>
+          </div>
+        ))}
+
+        {(belowArticleValidationError || belowArticleValidation.errors.length > 0) && (
+          <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-900 flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" aria-hidden="true" />
+            <span>{belowArticleValidationError || belowArticleValidation.errors[0]}</span>
+          </div>
+        )}
+
+        {/* Provider, Format & Disclosure Controls */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="space-y-1.5">
+            <label htmlFor="ads-below-article-provider" className="block text-xs font-bold text-slate-700">
+              Ad Provider
+            </label>
+            <select
+              id="ads-below-article-provider"
+              data-testid="ads-below-article-provider"
+              value={currentBelowArticleAd.provider || 'monetag'}
+              onChange={(e) =>
+                updateBelowArticle({ provider: e.target.value as 'monetag' | 'other' })
+              }
+              className="w-full px-3 py-2 text-xs font-semibold border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-teal-500"
+            >
+              {AD_PROVIDER_OPTIONS.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="space-y-1.5">
+            <label htmlFor="ads-below-article-format" className="block text-xs font-bold text-slate-700">
+              Banner Mode / Ad Format
+            </label>
+            <select
+              id="ads-below-article-format"
+              data-testid="ads-below-article-format"
+              value={currentBelowArticleAd.adFormat || 'code'}
+              onChange={(e) =>
+                updateBelowArticle({ adFormat: e.target.value as AdBannerFormat })
+              }
+              className="w-full px-3 py-2 text-xs font-semibold border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-teal-500"
+            >
+              <option value="code">HTML / JS Zone Script (Monetag / Custom)</option>
+              <option value="direct_link">Monetag Direct Link Sponsored Card</option>
+              <option value="banner">Clickable Sponsor Image Banner</option>
+            </select>
+          </div>
+
+          <div className="space-y-1.5">
+            <label htmlFor="ads-below-article-label" className="block text-xs font-bold text-slate-700">
+              Disclosure Label
+            </label>
+            <select
+              id="ads-below-article-label"
+              value={currentBelowArticleAd.label || 'Advertisement'}
+              onChange={(e) => updateBelowArticle({ label: e.target.value })}
+              className="w-full px-3 py-2 text-xs font-semibold border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-teal-500"
+            >
+              {AD_DISCLOSURE_LABEL_OPTIONS.map((lbl) => (
+                <option key={lbl} value={lbl}>
+                  {lbl}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {currentBelowArticleAd.provider === 'other' && (
+          <div className="space-y-1.5 max-w-sm">
+            <label htmlFor="ads-below-article-provider-label" className="block text-xs font-bold text-slate-700">
+              Custom Network Name (Optional)
+            </label>
+            <input
+              id="ads-below-article-provider-label"
+              type="text"
+              value={currentBelowArticleAd.providerLabel || ''}
+              onChange={(e) => updateBelowArticle({ providerLabel: e.target.value })}
+              placeholder="e.g. Direct Sponsor"
+              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-teal-500"
+            />
+          </div>
+        )}
+
+        {/* Format A: HTML / JS Zone Script */}
+        {(currentBelowArticleAd.adFormat || 'code') === 'code' && (
+          <div className="space-y-4 p-4 bg-slate-50 rounded-xl border border-slate-200">
+            <div className="rounded-xl border border-dashed border-slate-300 bg-white p-3 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-slate-700">
+                  Have a Monetag &lt;script&gt; tag? Extract Zone ID &amp; Script URL automatically:
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBelowArticleValidationError(null);
+                    setShowBelowArticleSnippetParser((prev) => !prev);
+                  }}
+                  className="text-[11px] font-bold text-teal-700 hover:text-teal-600 underline cursor-pointer"
+                >
+                  {showBelowArticleSnippetParser ? 'Hide Snippet Extractor' : 'Paste <script> to Auto-Fill'}
+                </button>
+              </div>
+              {showBelowArticleSnippetParser && (
+                <div className="space-y-2 pt-1">
+                  <textarea
+                    rows={3}
+                    value={belowArticleSnippetDraft}
+                    onChange={(e) => setBelowArticleSnippetDraft(e.target.value)}
+                    data-testid="ads-below-article-snippet-paste"
+                    placeholder={`<script src="https://..." data-zone="1234567" async data-cfasync="false"></script>`}
+                    className="w-full p-2.5 font-mono text-xs border border-slate-300 rounded-lg bg-slate-900 text-teal-300 focus:ring-2 focus:ring-teal-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleApplyBelowArticleSnippet}
+                    data-testid="ads-below-article-snippet-apply"
+                    className="px-3 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-600 text-white text-xs font-bold cursor-pointer"
+                  >
+                    Extract Zone ID &amp; Script URL
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="space-y-1.5">
+                <label htmlFor="ads-below-article-zone" className="block text-xs font-bold text-slate-700">
+                  Zone ID (Optional if using HTML)
+                </label>
+                <input
+                  id="ads-below-article-zone"
+                  data-testid="ads-below-article-zone-input"
+                  type="text"
+                  inputMode="numeric"
+                  value={currentBelowArticleAd.zoneId || ''}
+                  onChange={(e) =>
+                    updateBelowArticle({ zoneId: e.target.value.replace(/\D/g, '').slice(0, 20) })
+                  }
+                  placeholder="e.g. 12392779"
+                  className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-teal-500"
+                />
+              </div>
+
+              <div className="space-y-1.5 md:col-span-2">
+                <label htmlFor="ads-below-article-script-url" className="block text-xs font-bold text-slate-700">
+                  Banner Script URL (HTTPS)
+                </label>
+                <input
+                  id="ads-below-article-script-url"
+                  data-testid="ads-below-article-script-url-input"
+                  type="url"
+                  value={currentBelowArticleAd.scriptUrl || ''}
+                  onChange={(e) => updateBelowArticle({ scriptUrl: e.target.value })}
+                  placeholder="https://example.com/banner-tag.min.js"
+                  className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-teal-500"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label htmlFor="ads-below-article-code" className="block text-xs font-bold text-slate-700">
+                  HTML / JavaScript Banner Code (Overrides Script URL when populated)
+                </label>
+                {belowArticleCodeAnalysis.hasBareJavaScript && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateBelowArticle({
+                        code: `<script>\n${(currentBelowArticleAd.code || '').trim()}\n</script>`
+                      })
+                    }
+                    className="text-[11px] font-bold text-indigo-700 underline cursor-pointer"
+                  >
+                    Wrap Raw JS in &lt;script&gt;...&lt;/script&gt;
+                  </button>
+                )}
+              </div>
+              <textarea
+                id="ads-below-article-code"
+                data-testid="ads-below-article-code-input"
+                rows={4}
+                value={currentBelowArticleAd.code || ''}
+                onChange={(e) => updateBelowArticle({ code: e.target.value })}
+                placeholder={`<script async src="https://..." data-cfasync="false"></script>`}
+                className="w-full p-3 font-mono text-xs border border-slate-300 rounded-lg bg-slate-900 text-teal-300 focus:ring-2 focus:ring-teal-500"
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Format B: Direct Link Sponsored Card */}
+        {currentBelowArticleAd.adFormat === 'direct_link' && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 bg-slate-50 rounded-xl border border-slate-200">
+            <div className="space-y-1.5 md:col-span-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label htmlFor="ads-below-article-direct-url" className="block text-xs font-bold text-slate-700">
+                  Monetag Direct Link Destination URL (HTTPS)
+                </label>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateBelowArticle({
+                      provider: 'monetag',
+                      directLinkCard: {
+                        ...(currentBelowArticleAd.directLinkCard ||
+                          createDefaultInArticleDirectLinkCardConfig()),
+                        directLinkUrl: VERIFIED_MONETAG_PRESETS.directLink.url,
+                        headline:
+                          currentBelowArticleAd.directLinkCard?.headline ||
+                          'Featured Partner Resource',
+                        ctaText:
+                          currentBelowArticleAd.directLinkCard?.ctaText || 'Learn More'
+                      }
+                    })
+                  }
+                  className="text-[11px] font-semibold text-teal-700 hover:text-teal-600 underline cursor-pointer"
+                >
+                  Fill Verified Direct Link ({VERIFIED_MONETAG_PRESETS.directLink.zoneId})
+                </button>
+              </div>
+              <input
+                id="ads-below-article-direct-url"
+                data-testid="ads-below-article-direct-url-input"
+                type="url"
+                value={currentBelowArticleAd.directLinkCard?.directLinkUrl || ''}
+                onChange={(e) =>
+                  updateBelowArticle({
+                    directLinkCard: {
+                      ...(currentBelowArticleAd.directLinkCard ||
+                        createDefaultInArticleDirectLinkCardConfig()),
+                      directLinkUrl: e.target.value
+                    }
+                  })
+                }
+                placeholder={VERIFIED_MONETAG_PRESETS.directLink.url}
+                className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-teal-500"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label htmlFor="ads-below-article-headline" className="block text-xs font-bold text-slate-700">
+                Sponsored Card Headline
+              </label>
+              <input
+                id="ads-below-article-headline"
+                data-testid="ads-below-article-headline-input"
+                type="text"
+                value={currentBelowArticleAd.directLinkCard?.headline || ''}
+                onChange={(e) =>
+                  updateBelowArticle({
+                    directLinkCard: {
+                      ...(currentBelowArticleAd.directLinkCard ||
+                        createDefaultInArticleDirectLinkCardConfig()),
+                      headline: e.target.value
+                    }
+                  })
+                }
+                placeholder="Explore Partner Opportunities"
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-teal-500"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label htmlFor="ads-below-article-cta" className="block text-xs font-bold text-slate-700">
+                CTA Button Text
+              </label>
+              <input
+                id="ads-below-article-cta"
+                data-testid="ads-below-article-cta-input"
+                type="text"
+                value={currentBelowArticleAd.directLinkCard?.ctaText || ''}
+                onChange={(e) =>
+                  updateBelowArticle({
+                    directLinkCard: {
+                      ...(currentBelowArticleAd.directLinkCard ||
+                        createDefaultInArticleDirectLinkCardConfig()),
+                      ctaText: e.target.value
+                    }
+                  })
+                }
+                placeholder="Learn More"
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-teal-500"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label htmlFor="ads-below-article-desc" className="block text-xs font-bold text-slate-700">
+                Short Description (Optional)
+              </label>
+              <input
+                id="ads-below-article-desc"
+                type="text"
+                value={currentBelowArticleAd.directLinkCard?.description || ''}
+                onChange={(e) =>
+                  updateBelowArticle({
+                    directLinkCard: {
+                      ...(currentBelowArticleAd.directLinkCard ||
+                        createDefaultInArticleDirectLinkCardConfig()),
+                      description: e.target.value
+                    }
+                  })
+                }
+                placeholder="Discover curated tools and sponsor offers."
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-teal-500"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label htmlFor="ads-below-article-thumb" className="block text-xs font-bold text-slate-700">
+                Thumbnail Image URL (Optional HTTPS)
+              </label>
+              <input
+                id="ads-below-article-thumb"
+                type="url"
+                value={currentBelowArticleAd.directLinkCard?.thumbnailUrl || ''}
+                onChange={(e) =>
+                  updateBelowArticle({
+                    directLinkCard: {
+                      ...(currentBelowArticleAd.directLinkCard ||
+                        createDefaultInArticleDirectLinkCardConfig()),
+                      thumbnailUrl: e.target.value
+                    }
+                  })
+                }
+                placeholder="https://example.com/sponsor-thumb.jpg"
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-teal-500"
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Format C: Clickable Sponsor Image Banner */}
+        {currentBelowArticleAd.adFormat === 'banner' && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-4 bg-slate-50 rounded-xl border border-slate-200">
+            <div className="space-y-1.5 sm:col-span-2">
+              <label htmlFor="ads-below-article-img-url" className="block text-xs font-bold text-slate-700">
+                Banner Image URL (HTTPS)
+              </label>
+              <input
+                id="ads-below-article-img-url"
+                data-testid="ads-below-article-img-input"
+                type="url"
+                value={currentBelowArticleAd.imageUrl || ''}
+                onChange={(e) => updateBelowArticle({ imageUrl: e.target.value })}
+                placeholder="https://example.com/banner-728x90.jpg"
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-teal-500"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label htmlFor="ads-below-article-link-url" className="block text-xs font-bold text-slate-700">
+                Destination Click URL
+              </label>
+              <input
+                id="ads-below-article-link-url"
+                type="url"
+                value={currentBelowArticleAd.linkUrl || ''}
+                onChange={(e) => updateBelowArticle({ linkUrl: e.target.value })}
+                placeholder="https://partner-site.com"
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-teal-500"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label htmlFor="ads-below-article-alt" className="block text-xs font-bold text-slate-700">
+                Banner Alt Text
+              </label>
+              <input
+                id="ads-below-article-alt"
+                type="text"
+                value={currentBelowArticleAd.altText || ''}
+                onChange={(e) => updateBelowArticle({ altText: e.target.value })}
+                placeholder="Sponsored Banner"
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-teal-500"
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Device Toggles & Save Action */}
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <div className="flex flex-wrap items-center gap-4">
+            <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                data-testid="ads-below-article-desktop-toggle"
+                checked={currentBelowArticleAd.desktopEnabled !== false}
+                onChange={(e) => updateBelowArticle({ desktopEnabled: e.target.checked })}
+                className="w-3.5 h-3.5 rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+              />
+              <Monitor className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
+              <span>Desktop</span>
+            </label>
+
+            <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                data-testid="ads-below-article-mobile-toggle"
+                checked={currentBelowArticleAd.mobileEnabled !== false}
+                onChange={(e) => updateBelowArticle({ mobileEnabled: e.target.checked })}
+                className="w-3.5 h-3.5 rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+              />
+              <Smartphone className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
+              <span>Mobile</span>
+            </label>
+
+            <span className="text-[11px] text-slate-500">
+              {formatDeviceVisibilitySummary(
+                currentBelowArticleAd.mobileEnabled !== false,
+                currentBelowArticleAd.desktopEnabled !== false
+              )}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleValidatedBelowArticleSave}
+            disabled={isSaving}
+            data-testid="ads-below-article-save"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold bg-teal-700 hover:bg-teal-600 text-white shadow-xs cursor-pointer transition-colors disabled:opacity-50"
+          >
+            {isSaving ? (
+              <>
+                <RefreshCw className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                <span>Saving...</span>
+              </>
+            ) : (
+              <>
+                <Save className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Save Below-Article Banner</span>
+              </>
+            )}
+          </button>
+        </div>
+
+        {/* 4-Stage Truthful Telemetry Status Panel */}
+        <div
+          data-testid="ads-below-article-diagnostics"
+          className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
+              <Activity className="w-3.5 h-3.5 text-teal-700" aria-hidden="true" />
+              <span>Truthful 4-Stage Below-Article Banner Status</span>
+            </span>
+            <span className="text-[11px] text-slate-500">
+              Script load does not count as an impression unless visible ad markup appears in the DOM.
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-[11px]">
+            <div className="p-2.5 rounded-lg bg-white border border-slate-200">
+              <div className="font-bold text-slate-600">1. Configuration Saved</div>
+              <div className="font-extrabold mt-0.5 text-slate-900">
+                {!currentBelowArticleAd.enabled
+                  ? 'Disabled'
+                  : !belowArticleConfigReady
+                  ? 'Incomplete (Missing Code/URL)'
+                  : hasUnsavedChanges
+                  ? 'Unsaved Edits Pending'
+                  : settings.masterEnabled
+                  ? 'Saved & Ready'
+                  : 'Saved (Master Switch OFF)'}
+              </div>
+            </div>
+
+            <div className="p-2.5 rounded-lg bg-white border border-slate-200">
+              <div className="font-bold text-slate-600">2. Ad Script Loaded</div>
+              <div className="font-extrabold mt-0.5 text-slate-900">
+                {!belowArticleRuntime
+                  ? 'Awaiting public article visit'
+                  : belowArticleRuntime.scriptStatus === 'loaded'
+                  ? `Loaded (${belowArticleRuntime.scriptCount || 1} script)`
+                  : belowArticleRuntime.scriptStatus === 'loading'
+                  ? 'Loading script...'
+                  : belowArticleRuntime.scriptStatus === 'error'
+                  ? 'Failed / Blocked'
+                  : belowArticleRuntime.scriptStatus === 'card_rendered'
+                  ? 'Native Card / Image (No external script)'
+                  : belowArticleRuntime.scriptStatus === 'suppressed_preview'
+                  ? 'Paused on preview host'
+                  : belowArticleRuntime.scriptStatus === 'suppressed_device'
+                  ? `Hidden on ${belowArticleRuntime.deviceScope || 'current'} viewport`
+                  : belowArticleRuntime.scriptStatus === 'master_off'
+                  ? 'Paused (Master OFF)'
+                  : belowArticleRuntime.scriptStatus === 'disabled'
+                  ? 'Disabled'
+                  : 'Idle'}
+              </div>
+            </div>
+
+            <div className="p-2.5 rounded-lg bg-white border border-slate-200">
+              <div className="font-bold text-slate-600">3. Ad Request Attempted</div>
+              <div className="font-extrabold mt-0.5 text-slate-900">
+                {!belowArticleRuntime
+                  ? 'Not recorded yet'
+                  : belowArticleRuntime.adRequestMade
+                  ? 'Yes — Request Dispatched'
+                  : belowArticleRuntime.scriptStatus === 'card_rendered'
+                  ? 'Direct Card Rendered Locally'
+                  : 'No'}
+              </div>
+            </div>
+
+            <div className="p-2.5 rounded-lg bg-white border border-slate-200">
+              <div className="font-bold text-slate-600">4. Actual Advertisement Displayed</div>
+              <div
+                className={`font-extrabold mt-0.5 ${
+                  belowArticleRuntime?.domFilled
+                    ? 'text-emerald-700'
+                    : belowArticleRuntime?.scriptStatus === 'loaded' ||
+                      belowArticleRuntime?.scriptStatus === 'error'
+                    ? 'text-amber-700'
+                    : 'text-slate-900'
+                }`}
+              >
+                {!belowArticleRuntime
+                  ? 'Awaiting live article check'
+                  : belowArticleRuntime.domFilled
+                  ? 'Visible in Article DOM'
+                  : belowArticleRuntime.scriptStatus === 'loaded'
+                  ? 'Script Loaded, No Creative Returned (Empty)'
+                  : belowArticleRuntime.scriptStatus === 'error'
+                  ? 'No Creative Displayed (Blocked/Error)'
+                  : 'Not Displayed'}
+              </div>
+            </div>
+          </div>
+
+          {belowArticleRuntime?.detail && (
+            <p className="text-[11px] text-slate-600 m-0">
+              Latest runtime note ({belowArticleRuntime.hostname || activeHostname}):{' '}
+              <strong>{belowArticleRuntime.detail}</strong>
+            </p>
+          )}
+        </div>
+
+        {belowArticleStatus && (
+          <div
+            data-testid="ads-below-article-status"
+            role="status"
+            className={`p-3 rounded-xl border text-xs flex items-center gap-2 font-semibold ${
+              belowArticleStatus.type === 'success'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                : 'bg-rose-50 border-rose-200 text-rose-900'
+            }`}
+          >
+            {belowArticleStatus.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
+            ) : (
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" aria-hidden="true" />
+            )}
+            <span>{belowArticleStatus.text}</span>
+          </div>
+        )}
       </div>
 
       {/* ==================== COLLAPSIBLE ADDITIONAL PLACEMENTS & LAYOUT SETTINGS ==================== */}

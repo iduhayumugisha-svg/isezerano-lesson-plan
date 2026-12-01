@@ -85,21 +85,31 @@ export const normalizeAdsDisplaySettings = (
 };
 
 // ==================== ADS TYPES ====================
-export type AdPlacement = 'below_header' | 'above_footer';
+export type AdPlacement = 'below_header' | 'below_article' | 'above_footer';
 export type AdType = 'code' | 'banner';
 export type AdProviderId = 'monetag' | 'other';
 export type InArticleAdSlotKey = 'slot1' | 'slot2' | 'slot3';
 export type InArticleAdFormat = 'code' | 'direct_link';
+export type AdBannerFormat = 'banner' | 'code' | 'direct_link';
 export type HomepageInFeedAdSlotKey = 'slot1' | 'slot2' | 'slot3';
 
 export interface AdSlotConfig {
   enabled: boolean;
   type: AdType;
+  provider?: AdProviderId;
+  providerLabel?: string;
+  adFormat?: AdBannerFormat;
+  zoneId?: string;
+  scriptUrl?: string;
   code: string; // HTML, Script snippet, Monetag Banner
   imageUrl?: string;
   linkUrl?: string;
   altText?: string;
+  directLinkCard?: InArticleDirectLinkCardConfig;
+  mobileEnabled?: boolean;
+  desktopEnabled?: boolean;
   label?: string; // e.g. "Advertisement" or "Sponsored"
+  updatedAt?: string;
 }
 
 export interface InArticleDirectLinkCardConfig {
@@ -316,9 +326,28 @@ export const DEFAULT_MONETAG_ONCLICK_CONFIG: MonetagOnclickConfig = {
   desktopEnabled: true
 };
 
+export const DEFAULT_BELOW_ARTICLE_AD: AdSlotConfig = {
+  enabled: false,
+  type: 'code',
+  provider: 'monetag',
+  providerLabel: '',
+  adFormat: 'code',
+  zoneId: '',
+  scriptUrl: '',
+  code: '',
+  imageUrl: '',
+  linkUrl: '',
+  altText: 'Advertisement',
+  directLinkCard: createDefaultInArticleDirectLinkCardConfig(),
+  mobileEnabled: true,
+  desktopEnabled: true,
+  label: 'Advertisement'
+};
+
 export interface AdsSettings {
   masterEnabled: boolean; // Master toggle: false by default
   belowHeaderAd?: AdSlotConfig;
+  belowArticleAd?: AdSlotConfig;
   aboveFooterAd: AdSlotConfig;
   vignetteAd?: MonetagVignetteConfig;
   inPagePushAd?: MonetagInPagePushConfig;
@@ -342,6 +371,7 @@ export const DEFAULT_ADS_SETTINGS: AdsSettings = {
     altText: 'Advertisement',
     label: 'Advertisement'
   },
+  belowArticleAd: DEFAULT_BELOW_ARTICLE_AD,
   aboveFooterAd: {
     enabled: false,
     type: 'banner',

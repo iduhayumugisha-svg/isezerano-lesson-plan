@@ -35,6 +35,7 @@ import {
 import { formatPublicationDate } from '../utils/dateUtils';
 import { ArticleThumbnailImage, ArticleShareButton } from '../components/ArticleShareButton';
 import { ArticleCommentsSection } from '../components/ArticleCommentsSection';
+import { AdSlot } from '../components/AdSlot';
 import { InArticleAdSlot } from '../components/InArticleAdSlot';
 import { buildArticleRenderSegments } from '../utils/articleAdInjector';
 import {
@@ -582,6 +583,13 @@ export const BlogView: React.FC<BlogViewProps> = ({
           </button>
           <ArticleShareButton post={activePost} variant="button" />
         </div>
+
+        {/* Below-Article Advertisement Banner (below action bar, above comments) */}
+        <AdSlot
+          placement="below_article"
+          articleKey={activePost.id}
+          className="no-print"
+        />
 
         {/* Reader Messages / Comments Section */}
         <ArticleCommentsSection

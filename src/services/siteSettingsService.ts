@@ -2,6 +2,7 @@ import { initFirestoreAsync, getFirebaseAuthAsync } from '../config/firebase';
 import {
   AdsSettings,
   DEFAULT_ADS_SETTINGS,
+  DEFAULT_BELOW_ARTICLE_AD,
   DEFAULT_GLOBAL_AD_SCRIPT_CONFIG,
   DEFAULT_HOMEPAGE_IN_FEED_ADS_SETTINGS,
   DEFAULT_IN_ARTICLE_ADS_SETTINGS,
@@ -13,6 +14,7 @@ import {
 import {
   extractLegacyInPagePushFromSnippet,
   extractLegacyVignetteFromSnippet,
+  normalizeBelowArticleAdConfig,
   normalizeGlobalAdScriptConfig,
   normalizeHomepageInFeedAdsSettings,
   normalizeInArticleAdsSettings,
@@ -37,6 +39,7 @@ export const normalizeAdsSettingsPayload = (
         DEFAULT_ADS_SETTINGS.belowHeaderAd,
         true
       ),
+      belowArticleAd: { ...DEFAULT_BELOW_ARTICLE_AD },
       aboveFooterAd: normalizeStandardAdSlotConfig(
         DEFAULT_ADS_SETTINGS.aboveFooterAd,
         DEFAULT_ADS_SETTINGS.aboveFooterAd,
@@ -127,6 +130,7 @@ export const normalizeAdsSettingsPayload = (
   return {
     masterEnabled: remoteData.masterEnabled ?? DEFAULT_ADS_SETTINGS.masterEnabled,
     belowHeaderAd,
+    belowArticleAd: normalizeBelowArticleAdConfig(remoteData.belowArticleAd, true),
     aboveFooterAd,
     vignetteAd,
     inPagePushAd,
@@ -329,6 +333,7 @@ export const saveAdsSettings = async (
       DEFAULT_ADS_SETTINGS.belowHeaderAd,
       true
     ),
+    belowArticleAd: normalizeBelowArticleAdConfig(settings.belowArticleAd, true),
     aboveFooterAd: normalizeStandardAdSlotConfig(
       settings.aboveFooterAd,
       DEFAULT_ADS_SETTINGS.aboveFooterAd,

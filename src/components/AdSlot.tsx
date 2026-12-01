@@ -13,13 +13,19 @@ import {
 } from '../services/siteSettingsService';
 import {
   extractBareSafeDirectLinkUrl,
+  getProviderDisplayName,
   hasRenderableAdCode,
   installIntrusivePopunderDomGuard,
+  isBelowArticleAdRenderable,
   isIntrusivePopunderElement,
   isSafeAdAssetOrClickUrl,
   isSafeAdScriptUrl,
+  normalizeBelowArticleAdConfig,
   releaseOverlayScriptKey,
+  reportAdRuntimeState,
+  resolveBannerSlotCode,
   sanitizeAdCodePayload,
+  sanitizeAdConfigText,
   sanitizeStaticAdElement,
   shouldExecuteThirdPartyAdScripts,
   shouldSkipDuplicateOverlayScript
@@ -28,6 +34,7 @@ import { ExternalLink, Sparkles } from 'lucide-react';
 
 interface AdSlotProps {
   placement: AdPlacement;
+  articleKey?: string;
   className?: string;
 }
 
@@ -50,7 +57,13 @@ function enqueueAdSlotExecution(task: () => Promise<void>): void {
     });
 }
 
-function buildExecutableScriptElement(oldScript: HTMLScriptElement): HTMLScriptElement | null {
+function buildExecutableScriptElement(
+  oldScript: HTMLScriptElement,
+  hooks?: {
+    onExternalLoad?: (src: string) => void;
+    onExternalError?: (src: string) => void;
+  }
+): HTMLScriptElement | null {
   if (isIntrusivePopunderElement(oldScript)) {
     return null;
   }
@@ -73,10 +86,18 @@ function buildExecutableScriptElement(oldScript: HTMLScriptElement): HTMLScriptE
   newScript.referrerPolicy = 'no-referrer-when-downgrade';
   if (src) {
     newScript.addEventListener(
+      'load',
+      () => {
+        hooks?.onExternalLoad?.(src);
+      },
+      { once: true }
+    );
+    newScript.addEventListener(
       'error',
       () => {
         releaseOverlayScriptKey(src, zoneAttr);
         newScript.remove();
+        hooks?.onExternalError?.(src);
       },
       { once: true }
     );
@@ -92,6 +113,7 @@ function extractNestedScriptsAndSanitizeDom(root: HTMLElement): {
   hasStaticMarkup: boolean;
 } {
   const scriptTargets: Array<{ oldScript: HTMLScriptElement; placeholder: Comment | null }> = [];
+  const seenExternalKeys = new Set<string>();
   let hasStaticMarkup = false;
 
   for (const meta of Array.from(root.querySelectorAll('meta'))) {
@@ -100,6 +122,17 @@ function extractNestedScriptsAndSanitizeDom(root: HTMLElement): {
 
   // Replace top-level and nested <script> nodes with comment anchors so scripts execute inside their wrapper in exact DOM order
   for (const oldScript of Array.from(root.querySelectorAll('script'))) {
+    const src = oldScript.getAttribute('src')?.trim() || '';
+    const zone = (oldScript.getAttribute('data-zone') || oldScript.dataset?.zone || '').trim();
+    if (src) {
+      const dedupeKey = `${src}::${zone}`;
+      if (seenExternalKeys.has(dedupeKey)) {
+        oldScript.remove();
+        continue;
+      }
+      seenExternalKeys.add(dedupeKey);
+    }
+
     const parent = oldScript.parentNode;
     if (parent) {
       const marker = document.createComment('isezerano-slot-script');
@@ -126,7 +159,11 @@ function appendWrittenHtmlFragment(
   rawHtml: string,
   container: HTMLElement,
   isCancelled: () => boolean,
-  pendingScripts: Promise<void>[]
+  pendingScripts: Promise<void>[],
+  hooks?: {
+    onExternalLoad?: (src: string) => void;
+    onExternalError?: (src: string) => void;
+  }
 ): void {
   if (!rawHtml || isCancelled()) return;
   const tempDiv = document.createElement('div');
@@ -140,7 +177,7 @@ function appendWrittenHtmlFragment(
 
   for (const { oldScript, placeholder } of scriptTargets) {
     if (isCancelled()) return;
-    const newScript = buildExecutableScriptElement(oldScript);
+    const newScript = buildExecutableScriptElement(oldScript, hooks);
     if (!newScript) {
       placeholder?.remove();
       continue;
@@ -208,10 +245,16 @@ function hasVisibleAdContent(container: HTMLElement): boolean {
   return (container.textContent || '').trim().length > 0;
 }
 
-export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => {
+export const AdSlot: React.FC<AdSlotProps> = ({ placement, articleKey = '', className = '' }) => {
   const [adsSettings, setAdsSettings] = useState<AdsSettings>(() => getCachedAdsSettingsSync());
   const [isAdsResolved, setIsAdsResolved] = useState<boolean>(() => hasCachedAdsSettingsSync());
   const [adFillState, setAdFillState] = useState<'pending' | 'filled' | 'empty'>('pending');
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return window.innerWidth < 768;
+  });
+  const [thumbFailed, setThumbFailed] = useState(false);
+
   const outerWrapperRef = useRef<HTMLDivElement>(null);
   const codeContainerRef = useRef<HTMLDivElement>(null);
   const appliedCodeSignatureRef = useRef<string>('');
@@ -222,28 +265,77 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
   hasExplicitDisplayRef.current = Boolean(adsSettings.displaySettings);
 
   useEffect(() => {
-    getAdsSettings().then((fresh) => {
-      setAdsSettings(fresh);
-      setIsAdsResolved(true);
-    });
+    let active = true;
+    getAdsSettings()
+      .then((fresh) => {
+        if (!active) return;
+        setAdsSettings(fresh);
+        setIsAdsResolved(true);
+      })
+      .catch(() => {
+        // fail gracefully without disrupting layout
+      });
 
     // Subscribe to shared real-time updates from admin dashboard
     const unsubscribe = subscribeToAdsSettings((fresh) => {
+      if (!active) return;
       setAdsSettings(fresh);
       setIsAdsResolved(true);
     });
 
-    return () => unsubscribe();
+    if (typeof window === 'undefined') {
+      return () => {
+        active = false;
+        unsubscribe();
+      };
+    }
+
+    const handleResize = () => {
+      setIsMobileViewport(window.innerWidth < 768);
+    };
+    handleResize();
+    window.addEventListener('resize', handleResize);
+
+    return () => {
+      active = false;
+      unsubscribe();
+      window.removeEventListener('resize', handleResize);
+    };
   }, []);
 
   const isBelowHeader = (placement as string) === 'below_header';
+  const isBelowArticle = (placement as string) === 'below_article';
   const isAboveFooter = (placement as string) === 'above_footer';
-  const isSupportedPlacement = isBelowHeader || isAboveFooter;
+  const isSupportedPlacement = isBelowHeader || isBelowArticle || isAboveFooter;
+
   const slotConfig = isBelowHeader
     ? adsSettings.belowHeaderAd
+    : isBelowArticle
+    ? normalizeBelowArticleAdConfig(adsSettings.belowArticleAd, true)
     : isAboveFooter
     ? adsSettings.aboveFooterAd
     : undefined;
+
+  const resolvedFormat =
+    slotConfig?.adFormat === 'banner' ||
+    slotConfig?.adFormat === 'code' ||
+    slotConfig?.adFormat === 'direct_link'
+      ? slotConfig.adFormat
+      : slotConfig?.type === 'banner'
+      ? 'banner'
+      : 'code';
+
+  const mobileAllowed = slotConfig?.mobileEnabled !== false;
+  const desktopAllowed = slotConfig?.desktopEnabled !== false;
+  const deviceAllowed = isMobileViewport ? mobileAllowed : desktopAllowed;
+  const directCard = resolvedFormat === 'direct_link' ? slotConfig?.directLinkCard : undefined;
+  const effectiveCode =
+    resolvedFormat === 'code' ? resolveBannerSlotCode(slotConfig) : '';
+  const rawCode = sanitizeAdCodePayload(effectiveCode);
+
+  useEffect(() => {
+    setThumbFailed(false);
+  }, [directCard?.thumbnailUrl, articleKey, placement]);
 
   // Responsive mobile layout fit & proportional sizing for banner/code embeds (Monetag, custom HTML)
   const syncResponsiveEmbedLayout = useCallback(() => {
@@ -297,8 +389,9 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
 
     const currentDisplay = displayRef.current;
     const hasCustomOrExplicitHeight =
-      hasExplicitDisplayRef.current ||
-      currentDisplay.containerHeightPx !== DEFAULT_ADS_DISPLAY_SETTINGS.containerHeightPx;
+      !isBelowArticle &&
+      (hasExplicitDisplayRef.current ||
+        currentDisplay.containerHeightPx !== DEFAULT_ADS_DISPLAY_SETTINGS.containerHeightPx);
     const maxInnerHeight = Math.max(
       40,
       currentDisplay.containerHeightPx - currentDisplay.paddingPx * 2 - 28
@@ -313,7 +406,12 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
 
     if (scale < 0.999) {
       const baseWidth = Math.max(targetWidth, container.scrollWidth, availableWidth);
-      const measuredHeight = Math.max(targetHeight, container.scrollHeight, container.offsetHeight, 50);
+      const measuredHeight = Math.max(
+        targetHeight,
+        container.scrollHeight,
+        container.offsetHeight,
+        50
+      );
       container.style.width = `${baseWidth}px`;
       container.style.transformOrigin = 'top left';
       container.style.transform = `scale(${scale})`;
@@ -326,57 +424,213 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
       }
       outer.style.height = `${Math.ceil(measuredHeight * scale)}px`;
     }
-  }, []);
+  }, [isBelowArticle]);
 
   // Handle script / code execution inside the real document DOM safely (called unconditionally before returns)
   useEffect(() => {
-    const rawCode = sanitizeAdCodePayload(slotConfig?.code);
     const isAdminRoute =
       typeof window !== 'undefined' &&
       window.location.pathname.toLowerCase().startsWith('/admin');
+    const canExecuteThirdPartyAds = shouldExecuteThirdPartyAdScripts();
+    const deviceScope =
+      typeof window !== 'undefined' && window.innerWidth < 768 ? 'mobile' : 'desktop';
+    const currentDeviceAllowed =
+      deviceScope === 'mobile' ? mobileAllowed : desktopAllowed;
+
     const isBannerReady = Boolean(
       adsSettings.masterEnabled &&
         slotConfig &&
         slotConfig.enabled &&
-        slotConfig.type === 'banner' &&
+        resolvedFormat === 'banner' &&
         isSafeAdAssetOrClickUrl(slotConfig.imageUrl)
     );
-    const canExecuteThirdPartyAds = shouldExecuteThirdPartyAdScripts();
-    const isCodeSlotActive = Boolean(
-      !isAdminRoute &&
-        canExecuteThirdPartyAds &&
-        isSupportedPlacement &&
-        adsSettings.masterEnabled &&
+    const isDirectLinkReady = Boolean(
+      adsSettings.masterEnabled &&
         slotConfig &&
         slotConfig.enabled &&
-        slotConfig.type === 'code' &&
+        resolvedFormat === 'direct_link' &&
+        isBelowArticleAdRenderable(slotConfig)
+    );
+    const isCodeReady = Boolean(
+      adsSettings.masterEnabled &&
+        slotConfig &&
+        slotConfig.enabled &&
+        resolvedFormat === 'code' &&
         !extractBareSafeDirectLinkUrl(rawCode) &&
         hasRenderableAdCode(rawCode)
     );
 
-    if (isBannerReady) {
-      setAdFillState('filled');
-    } else {
-      setAdFillState('pending');
-    }
+    const reportBelowArticle = (
+      update: Omit<
+        Parameters<typeof reportAdRuntimeState>[1],
+        'zoneId' | 'scriptUrl' | 'deviceScope' | 'format'
+      > & { scriptCount?: number }
+    ) => {
+      if (!isBelowArticle) return;
+      reportAdRuntimeState('below_article', {
+        ...update,
+        zoneId: slotConfig?.zoneId || undefined,
+        scriptUrl: slotConfig?.scriptUrl || undefined,
+        deviceScope,
+        format: resolvedFormat
+      });
+    };
 
-    if (!isCodeSlotActive || !codeContainerRef.current) {
+    if (isAdminRoute) {
       appliedCodeSignatureRef.current = '';
-      if (codeContainerRef.current) {
-        codeContainerRef.current.innerHTML = '';
-      }
-      if (outerWrapperRef.current) {
-        outerWrapperRef.current.style.height = '';
-      }
+      if (codeContainerRef.current) codeContainerRef.current.innerHTML = '';
+      if (outerWrapperRef.current) outerWrapperRef.current.style.height = '';
+      reportBelowArticle({
+        scriptStatus: 'suppressed_admin',
+        adRequestMade: false,
+        domFilled: false,
+        scriptCount: 0,
+        detail: 'Paused inside /admin management dashboard.'
+      });
       return;
     }
 
+    if (!isAdsResolved || !isSupportedPlacement) {
+      return;
+    }
+
+    if (!adsSettings.masterEnabled) {
+      appliedCodeSignatureRef.current = '';
+      if (codeContainerRef.current) codeContainerRef.current.innerHTML = '';
+      if (outerWrapperRef.current) outerWrapperRef.current.style.height = '';
+      reportBelowArticle({
+        scriptStatus: 'master_off',
+        adRequestMade: false,
+        domFilled: false,
+        scriptCount: 0,
+        detail: 'Paused because Master Ads Switch is turned OFF.'
+      });
+      return;
+    }
+
+    if (!slotConfig || !slotConfig.enabled) {
+      appliedCodeSignatureRef.current = '';
+      if (codeContainerRef.current) codeContainerRef.current.innerHTML = '';
+      if (outerWrapperRef.current) outerWrapperRef.current.style.height = '';
+      reportBelowArticle({
+        scriptStatus: 'disabled',
+        adRequestMade: false,
+        domFilled: false,
+        scriptCount: 0,
+        detail: 'Below-Article Banner is disabled in Ads Manager.'
+      });
+      return;
+    }
+
+    if (!currentDeviceAllowed) {
+      appliedCodeSignatureRef.current = '';
+      if (codeContainerRef.current) codeContainerRef.current.innerHTML = '';
+      if (outerWrapperRef.current) outerWrapperRef.current.style.height = '';
+      reportBelowArticle({
+        scriptStatus: 'suppressed_device',
+        adRequestMade: false,
+        domFilled: false,
+        scriptCount: 0,
+        detail:
+          deviceScope === 'mobile'
+            ? 'Hidden on Mobile viewports per Admin device settings.'
+            : 'Hidden on Desktop viewports per Admin device settings.'
+      });
+      return;
+    }
+
+    if (isDirectLinkReady) {
+      appliedCodeSignatureRef.current = '';
+      if (codeContainerRef.current) codeContainerRef.current.innerHTML = '';
+      if (outerWrapperRef.current) outerWrapperRef.current.style.height = '';
+      setAdFillState('filled');
+      reportBelowArticle({
+        scriptStatus: 'card_rendered',
+        adRequestMade: false,
+        domFilled: true,
+        scriptCount: 0,
+        detail: 'Direct Link Sponsored Card rendered below article content.'
+      });
+      return;
+    }
+
+    if (isBannerReady) {
+      appliedCodeSignatureRef.current = '';
+      if (codeContainerRef.current) codeContainerRef.current.innerHTML = '';
+      if (outerWrapperRef.current) outerWrapperRef.current.style.height = '';
+      setAdFillState('filled');
+      reportBelowArticle({
+        scriptStatus: 'card_rendered',
+        adRequestMade: true,
+        domFilled: true,
+        scriptCount: 0,
+        detail: 'Sponsor Image Banner rendered below article content.'
+      });
+      return;
+    }
+
+    if (resolvedFormat === 'code' && isCodeReady && !canExecuteThirdPartyAds) {
+      appliedCodeSignatureRef.current = '';
+      if (codeContainerRef.current) codeContainerRef.current.innerHTML = '';
+      if (outerWrapperRef.current) outerWrapperRef.current.style.height = '';
+      reportBelowArticle({
+        scriptStatus: 'suppressed_preview',
+        adRequestMade: false,
+        domFilled: false,
+        scriptCount: 0,
+        detail: 'External banner script is paused on preview/localhost hosts (active on isezerano.online).'
+      });
+      return;
+    }
+
+    const isCodeSlotActive = Boolean(isCodeReady && canExecuteThirdPartyAds);
+    if (!isCodeSlotActive || !codeContainerRef.current) {
+      setAdFillState('pending');
+      appliedCodeSignatureRef.current = '';
+      if (codeContainerRef.current) codeContainerRef.current.innerHTML = '';
+      if (outerWrapperRef.current) outerWrapperRef.current.style.height = '';
+      reportBelowArticle({
+        scriptStatus: 'idle',
+        adRequestMade: false,
+        domFilled: false,
+        scriptCount: 0,
+        detail: 'Below-Article Banner is enabled, but missing valid ad code, script URL, or image.'
+      });
+      return;
+    }
+
+    setAdFillState('pending');
     installIntrusivePopunderDomGuard();
 
     const container = codeContainerRef.current;
     const outer = outerWrapperRef.current;
-    const nextSignature = `${placement}::${rawCode}`;
+    const nextSignature = `${placement}::${articleKey}::${rawCode}`;
     let cancelled = false;
+    let latestScriptStatus: 'loading' | 'loaded' | 'error' = 'loading';
+    let latestAdRequestMade = false;
+
+    const pushCodeTelemetry = (forceFill?: boolean) => {
+      if (!isBelowArticle || cancelled) return;
+      const domHasCreative = forceFill ?? hasVisibleAdContent(container);
+      const scriptCount = container.querySelectorAll('script').length;
+      const detail =
+        latestScriptStatus === 'error'
+          ? 'Banner script failed to load (blocked by browser/adblocker or network error).'
+          : domHasCreative
+          ? 'Banner script loaded and creative markup rendered in article bottom container.'
+          : latestScriptStatus === 'loaded'
+          ? 'Ad script loaded and request attempted; awaiting visible creative from ad network.'
+          : latestAdRequestMade
+          ? 'Loading banner ad script and requesting creative...'
+          : 'HTML banner markup injected.';
+      reportBelowArticle({
+        scriptStatus: latestScriptStatus,
+        adRequestMade: latestAdRequestMade,
+        domFilled: domHasCreative,
+        scriptCount,
+        detail
+      });
+    };
 
     if (appliedCodeSignatureRef.current !== nextSignature || container.childNodes.length === 0) {
       appliedCodeSignatureRef.current = nextSignature;
@@ -394,11 +648,45 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
         container.appendChild(tempDiv.firstChild);
       }
 
-      if (hasStaticMarkup && hasVisibleAdContent(container)) {
+      const hasExternalScripts = scriptTargets.some(({ oldScript }) =>
+        Boolean(oldScript.getAttribute('src')?.trim())
+      );
+      latestAdRequestMade =
+        hasExternalScripts || Boolean(container.querySelector('iframe'));
+
+      const initialDomVisible = hasStaticMarkup && hasVisibleAdContent(container);
+      if (initialDomVisible) {
         setAdFillState('filled');
       }
 
+      const externalScriptHooks = {
+        onExternalLoad: () => {
+          if (cancelled) return;
+          latestScriptStatus = 'loaded';
+          latestAdRequestMade = true;
+          syncResponsiveEmbedLayout();
+          const filledNow = hasVisibleAdContent(container);
+          if (filledNow) {
+            setAdFillState('filled');
+          }
+          pushCodeTelemetry(filledNow);
+        },
+        onExternalError: () => {
+          if (cancelled) return;
+          latestScriptStatus = 'error';
+          latestAdRequestMade = true;
+          const filledNow = hasVisibleAdContent(container);
+          if (!filledNow) {
+            setAdFillState('empty');
+          }
+          pushCodeTelemetry(filledNow);
+        }
+      };
+
       if (scriptTargets.length > 0) {
+        latestScriptStatus = hasExternalScripts ? 'loading' : 'loaded';
+        pushCodeTelemetry(initialDomVisible);
+
         if (needsSerializedAdExecution(rawCode)) {
           enqueueAdSlotExecution(async () => {
             if (cancelled || !container.isConnected) return;
@@ -421,7 +709,8 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
                 htmlToInsert,
                 container,
                 () => cancelled,
-                pendingWrittenScripts
+                pendingWrittenScripts,
+                externalScriptHooks
               );
               syncResponsiveEmbedLayout();
             };
@@ -442,7 +731,7 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
               for (const { oldScript, placeholder } of scriptTargets) {
                 if (cancelled || !container.isConnected) break;
 
-                const newScript = buildExecutableScriptElement(oldScript);
+                const newScript = buildExecutableScriptElement(oldScript, externalScriptHooks);
                 if (!newScript) {
                   placeholder?.remove();
                   continue;
@@ -487,17 +776,19 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
               document.writeln = originalWriteln;
               if (!cancelled) {
                 syncResponsiveEmbedLayout();
-                if (hasVisibleAdContent(container)) {
+                const filledNow = hasVisibleAdContent(container);
+                if (filledNow) {
                   setAdFillState('filled');
                 }
+                pushCodeTelemetry(filledNow);
               }
             }
           });
         } else {
-          // Async container tags (e.g. Monetag Native Banner) inject immediately at exact DOM location without blocking other slots
+          // Async container tags inject once at exact DOM location without blocking other slots
           scriptTargets.forEach(({ oldScript, placeholder }) => {
             if (cancelled || !container.isConnected) return;
-            const newScript = buildExecutableScriptElement(oldScript);
+            const newScript = buildExecutableScriptElement(oldScript, externalScriptHooks);
             if (!newScript) {
               placeholder?.remove();
               return;
@@ -509,8 +800,11 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
             }
           });
         }
-      } else if (!hasStaticMarkup) {
-        setAdFillState('empty');
+      } else {
+        if (!hasStaticMarkup) {
+          setAdFillState('empty');
+        }
+        pushCodeTelemetry(initialDomVisible);
       }
     }
 
@@ -519,16 +813,20 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
       syncResponsiveEmbedLayout();
       if (hasVisibleAdContent(container)) {
         setAdFillState('filled');
+        pushCodeTelemetry(true);
       }
     };
 
-    const mutationObserver = new MutationObserver(evaluateSlotContent);
-    mutationObserver.observe(container, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ['width', 'height', 'style']
-    });
+    let mutationObserver: MutationObserver | null = null;
+    if (typeof MutationObserver !== 'undefined') {
+      mutationObserver = new MutationObserver(evaluateSlotContent);
+      mutationObserver.observe(container, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['width', 'height', 'style']
+      });
+    }
 
     let resizeObserver: ResizeObserver | null = null;
     if (typeof ResizeObserver !== 'undefined') {
@@ -548,8 +846,10 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
         syncResponsiveEmbedLayout();
         if (hasVisibleAdContent(container)) {
           setAdFillState('filled');
+          pushCodeTelemetry(true);
         } else if (delay === AD_EMPTY_SETTLE_DELAY_MS) {
           setAdFillState('empty');
+          pushCodeTelemetry(false);
         }
       }, delay)
     );
@@ -557,7 +857,7 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
     return () => {
       cancelled = true;
       container.removeEventListener('load', evaluateSlotContent, true);
-      mutationObserver.disconnect();
+      mutationObserver?.disconnect();
       resizeObserver?.disconnect();
       window.removeEventListener('resize', syncResponsiveEmbedLayout);
       if (hasRaf) {
@@ -577,11 +877,21 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
     };
   }, [
     placement,
+    articleKey,
+    isAdsResolved,
+    isSupportedPlacement,
+    isBelowArticle,
     adsSettings.masterEnabled,
     slotConfig?.enabled,
-    slotConfig?.type,
-    slotConfig?.code,
+    resolvedFormat,
+    rawCode,
     slotConfig?.imageUrl,
+    directCard?.directLinkUrl,
+    directCard?.headline,
+    directCard?.ctaText,
+    mobileAllowed,
+    desktopAllowed,
+    isMobileViewport,
     syncResponsiveEmbedLayout
   ]);
 
@@ -611,23 +921,32 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
     return null;
   }
 
-  // Master disabled or slot disabled: render nothing
-  if (!adsSettings.masterEnabled || !slotConfig || !slotConfig.enabled) {
+  // Master disabled or slot disabled or hidden on current device: render nothing
+  if (!adsSettings.masterEnabled || !slotConfig || !slotConfig.enabled || !deviceAllowed) {
     return null;
   }
 
   const hasCustomBanner =
-    slotConfig.type === 'banner' && isSafeAdAssetOrClickUrl(slotConfig.imageUrl);
+    resolvedFormat === 'banner' && isSafeAdAssetOrClickUrl(slotConfig.imageUrl);
+  const hasDirectLinkCard =
+    resolvedFormat === 'direct_link' && isBelowArticleAdRenderable(slotConfig) && Boolean(directCard);
   const hasCustomCode =
     shouldExecuteThirdPartyAdScripts() &&
-    slotConfig.type === 'code' &&
-    !extractBareSafeDirectLinkUrl(slotConfig.code) &&
-    hasRenderableAdCode(slotConfig.code);
+    resolvedFormat === 'code' &&
+    !extractBareSafeDirectLinkUrl(rawCode) &&
+    hasRenderableAdCode(rawCode);
 
-  // Never render an empty bordered ad container if neither custom banner nor valid code is populated
-  if (!hasCustomBanner && !hasCustomCode) {
+  // Never render an empty bordered ad container if neither custom banner nor valid card/code is populated
+  if (!hasCustomBanner && !hasDirectLinkCard && !hasCustomCode) {
     return null;
   }
+
+  const deviceVisibilityClass =
+    desktopAllowed && mobileAllowed
+      ? 'block'
+      : desktopAllowed
+      ? 'hidden md:block'
+      : 'block md:hidden';
 
   const safeBannerLink = isSafeAdAssetOrClickUrl(slotConfig.linkUrl)
     ? slotConfig.linkUrl!.trim()
@@ -636,54 +955,229 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
   const display = normalizeAdsDisplaySettings(adsSettings.displaySettings);
   const hasExplicitDisplay = Boolean(adsSettings.displaySettings);
   const hasCustomHeight =
-    hasExplicitDisplay ||
-    display.containerHeightPx !== DEFAULT_ADS_DISPLAY_SETTINGS.containerHeightPx;
+    !isBelowArticle &&
+    (hasExplicitDisplay ||
+      display.containerHeightPx !== DEFAULT_ADS_DISPLAY_SETTINGS.containerHeightPx);
   const contentMaxHeightPx = Math.max(
     40,
     display.containerHeightPx - display.paddingPx * 2 - 28
   );
 
+  // Direct Link Sponsored Card rendering (used by below_article when configured in Direct Link mode)
+  if (hasDirectLinkCard && directCard) {
+    const cardDisclosure = sanitizeAdConfigText(
+      directCard.disclosureLabel || slotConfig.label,
+      'Sponsored',
+      40
+    );
+    const providerName = getProviderDisplayName(
+      slotConfig.provider || 'monetag',
+      slotConfig.providerLabel
+    );
+    const hasThumbnail =
+      Boolean(directCard.thumbnailUrl) &&
+      !thumbFailed &&
+      isSafeAdAssetOrClickUrl(directCard.thumbnailUrl);
+
+    return (
+      <aside
+        aria-label={`${cardDisclosure} (${placement})`}
+        data-testid={`ad-slot-card-${placement}`}
+        data-ad-placement={placement}
+        data-ad-format="direct_link"
+        data-ad-provider={slotConfig.provider || 'monetag'}
+        data-ad-fill="filled"
+        className={`w-full max-w-full min-w-0 transition-all relative z-0 ${deviceVisibilityClass} ${className}`}
+      >
+        <div className="theme-card w-full max-w-full min-w-0 border p-3.5 sm:p-4 shadow-2xs overflow-hidden">
+          <div
+            className="flex items-center justify-between gap-2 pb-2 mb-3 border-b text-[10px] font-semibold uppercase tracking-wider"
+            style={{ borderColor: 'var(--app-border-color)', color: 'var(--app-muted-text)' }}
+          >
+            <span className="flex items-center gap-1.5 min-w-0">
+              <Sparkles className="w-3 h-3 text-amber-500 shrink-0" aria-hidden="true" />
+              <span className="truncate">{cardDisclosure}</span>
+            </span>
+            <span
+              className="text-[9px] px-1.5 py-0.5 rounded font-mono shrink-0 border"
+              style={{
+                backgroundColor: 'var(--app-body-bg)',
+                borderColor: 'var(--app-border-color)',
+                color: 'var(--app-muted-text)'
+              }}
+              title={providerName}
+            >
+              SPONSORED
+            </span>
+          </div>
+
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4 min-w-0">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-3 min-w-0 flex-1">
+              {hasThumbnail ? (
+                <a
+                  href={directCard.directLinkUrl}
+                  target="_blank"
+                  rel="noopener noreferrer sponsored"
+                  className="block w-full sm:w-28 h-36 sm:h-20 rounded-xl overflow-hidden border shrink-0"
+                  style={{
+                    backgroundColor: 'var(--app-body-bg)',
+                    borderColor: 'var(--app-border-color)'
+                  }}
+                >
+                  <img
+                    src={directCard.thumbnailUrl}
+                    alt={directCard.headline}
+                    loading="lazy"
+                    onError={() => setThumbFailed(true)}
+                    className="w-full h-full object-cover"
+                  />
+                </a>
+              ) : (
+                <div
+                  aria-hidden="true"
+                  className="hidden sm:flex w-12 h-12 rounded-xl border items-center justify-center shrink-0"
+                  style={{
+                    backgroundColor: 'var(--app-primary-soft)',
+                    borderColor: 'var(--app-border-color)',
+                    color: 'var(--app-primary)'
+                  }}
+                >
+                  <Sparkles className="w-5 h-5" />
+                </div>
+              )}
+
+              <div className="min-w-0 flex-1 space-y-1">
+                <a
+                  href={directCard.directLinkUrl}
+                  target="_blank"
+                  rel="noopener noreferrer sponsored"
+                  className="block text-sm sm:text-[15px] font-bold leading-snug break-words hover:opacity-80 transition-opacity"
+                  style={{ color: 'var(--app-heading-primary)' }}
+                >
+                  {directCard.headline}
+                </a>
+                {directCard.description && (
+                  <p
+                    className="text-xs leading-relaxed line-clamp-2 break-words m-0"
+                    style={{ color: 'var(--app-muted-text)' }}
+                  >
+                    {directCard.description}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="shrink-0 w-full sm:w-auto">
+              <a
+                href={directCard.directLinkUrl}
+                target="_blank"
+                rel="noopener noreferrer sponsored"
+                data-testid={`ad-slot-${placement}-cta`}
+                className="theme-btn-primary inline-flex w-full sm:w-auto items-center justify-center gap-1.5 px-4 py-2.5 text-xs font-extrabold whitespace-nowrap shadow-2xs hover:opacity-90 transition-opacity"
+              >
+                <span>{directCard.ctaText}</span>
+                <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              </a>
+            </div>
+          </div>
+        </div>
+      </aside>
+    );
+  }
+
+  const collapseEmptyBelowArticle = isBelowArticle && !hasCustomBanner && adFillState === 'empty';
+
   return (
     <div
-      className={`w-full max-w-full min-w-0 px-0 min-[360px]:px-2 sm:px-6 lg:px-8 transition-all relative z-0 ${className}`}
+      className={
+        isBelowArticle
+          ? `w-full max-w-full min-w-0 transition-all relative z-0 ${deviceVisibilityClass} ${
+              collapseEmptyBelowArticle ? 'hidden' : ''
+            } ${className}`
+          : `w-full max-w-full min-w-0 px-0 min-[360px]:px-2 sm:px-6 lg:px-8 transition-all relative z-0 ${deviceVisibilityClass} ${className}`
+      }
       data-ad-placement={placement}
+      data-ad-format={resolvedFormat}
+      data-ad-provider={slotConfig.provider || 'monetag'}
       data-ad-fill={hasCustomBanner ? 'filled' : adFillState}
-      style={{
-        marginTop: `${display.marginY}px`,
-        marginBottom: `${display.marginY}px`
-      }}
+      style={
+        isBelowArticle
+          ? undefined
+          : {
+              marginTop: `${display.marginY}px`,
+              marginBottom: `${display.marginY}px`
+            }
+      }
     >
       <div
         data-testid={`ad-slot-sized-${placement}`}
         className="mx-auto max-w-full min-w-0 transition-all"
-        style={{
-          width: `${display.containerWidthPercent}%`,
-          maxWidth: `${display.maxWidthPx}px`,
-          paddingLeft: display.marginX > 0 ? `clamp(0px, ${display.marginX}px, 12vw)` : undefined,
-          paddingRight: display.marginX > 0 ? `clamp(0px, ${display.marginX}px, 12vw)` : undefined
-        }}
+        style={
+          isBelowArticle
+            ? { width: '100%' }
+            : {
+                width: `${display.containerWidthPercent}%`,
+                maxWidth: `${display.maxWidthPx}px`,
+                paddingLeft: display.marginX > 0 ? `clamp(0px, ${display.marginX}px, 12vw)` : undefined,
+                paddingRight: display.marginX > 0 ? `clamp(0px, ${display.marginX}px, 12vw)` : undefined
+              }
+        }
       >
         <div
           data-testid={`ad-slot-card-${placement}`}
-          className="w-full bg-slate-50/80 border-y min-[360px]:border border-slate-200/90 rounded-none min-[360px]:rounded-2xl shadow-2xs overflow-hidden relative flex flex-col"
-          style={{
-            padding: `${display.paddingPx}px`,
-            minHeight: hasCustomHeight ? `${display.containerHeightPx}px` : undefined
-          }}
+          className={
+            isBelowArticle
+              ? 'theme-card w-full border rounded-2xl p-3 sm:p-4 shadow-2xs overflow-hidden relative flex flex-col'
+              : 'w-full bg-slate-50/80 border-y min-[360px]:border border-slate-200/90 rounded-none min-[360px]:rounded-2xl shadow-2xs overflow-hidden relative flex flex-col'
+          }
+          style={
+            isBelowArticle
+              ? undefined
+              : {
+                  padding: `${display.paddingPx}px`,
+                  minHeight: hasCustomHeight ? `${display.containerHeightPx}px` : undefined
+                }
+          }
         >
           {/* Subtle Ad Disclosure Header */}
-          <div className="shrink-0 flex items-center justify-between px-2.5 min-[360px]:px-0 pb-1.5 mb-1.5 border-b border-slate-200/60 text-[10px] text-slate-500 font-semibold uppercase tracking-wider">
+          <div
+            className={
+              isBelowArticle
+                ? 'shrink-0 flex items-center justify-between pb-1.5 mb-2 border-b text-[10px] font-semibold uppercase tracking-wider'
+                : 'shrink-0 flex items-center justify-between px-2.5 min-[360px]:px-0 pb-1.5 mb-1.5 border-b border-slate-200/60 text-[10px] text-slate-500 font-semibold uppercase tracking-wider'
+            }
+            style={
+              isBelowArticle
+                ? { borderColor: 'var(--app-border-color)', color: 'var(--app-muted-text)' }
+                : undefined
+            }
+          >
             <span className="flex items-center space-x-1">
               <Sparkles className="w-3 h-3 text-amber-500" />
               <span>{slotConfig.label || placementLabel}</span>
             </span>
-            <span className="text-[9px] bg-slate-200 text-slate-600 px-1.5 py-0.5 rounded font-mono">
+            <span
+              className={
+                isBelowArticle
+                  ? 'text-[9px] px-1.5 py-0.5 rounded font-mono border'
+                  : 'text-[9px] bg-slate-200 text-slate-600 px-1.5 py-0.5 rounded font-mono'
+              }
+              style={
+                isBelowArticle
+                  ? {
+                      backgroundColor: 'var(--app-body-bg)',
+                      borderColor: 'var(--app-border-color)',
+                      color: 'var(--app-muted-text)'
+                    }
+                  : undefined
+              }
+            >
               AD
             </span>
           </div>
 
           {/* Ad Format 1: Banner Image with Link */}
-          {slotConfig.type === 'banner' && hasCustomBanner && (
+          {resolvedFormat === 'banner' && hasCustomBanner && (
             <div className="flex-1 flex justify-center items-center w-full min-w-0 px-2.5 min-[360px]:px-0">
               {safeBannerLink ? (
                 <a
@@ -691,14 +1185,42 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
                   target="_blank"
                   rel="noopener noreferrer sponsored"
                   className="inline-flex items-center justify-center max-w-full group relative overflow-hidden rounded-xl transition-transform hover:scale-[1.005]"
-                  style={{ maxHeight: `${contentMaxHeightPx}px` }}
+                  style={{ maxHeight: isBelowArticle ? '280px' : `${contentMaxHeightPx}px` }}
                 >
                   <img
                     src={slotConfig.imageUrl}
                     alt={slotConfig.altText || 'Sponsor Banner'}
                     className="w-auto max-w-full h-auto object-contain mx-auto rounded-xl"
-                    style={{ maxHeight: `${contentMaxHeightPx}px` }}
+                    style={{ maxHeight: isBelowArticle ? '280px' : `${contentMaxHeightPx}px` }}
                     loading="lazy"
+                    onLoad={() => {
+                      if (isBelowArticle) {
+                        setAdFillState('filled');
+                        reportAdRuntimeState('below_article', {
+                          scriptStatus: 'card_rendered',
+                          adRequestMade: true,
+                          domFilled: true,
+                          scriptCount: 0,
+                          deviceScope: isMobileViewport ? 'mobile' : 'desktop',
+                          format: 'banner',
+                          detail: 'Sponsor Banner image loaded and displayed below article content.'
+                        });
+                      }
+                    }}
+                    onError={() => {
+                      if (isBelowArticle) {
+                        setAdFillState('empty');
+                        reportAdRuntimeState('below_article', {
+                          scriptStatus: 'error',
+                          adRequestMade: true,
+                          domFilled: false,
+                          scriptCount: 0,
+                          deviceScope: isMobileViewport ? 'mobile' : 'desktop',
+                          format: 'banner',
+                          detail: 'Banner image failed to load (broken image URL or blocked host).'
+                        });
+                      }
+                    }}
                   />
                   <div className="absolute bottom-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity bg-black/70 text-white text-[10px] px-2 py-0.5 rounded flex items-center space-x-1">
                     <span>Visit Sponsor</span>
@@ -710,15 +1232,43 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
                   src={slotConfig.imageUrl}
                   alt={slotConfig.altText || 'Sponsor Banner'}
                   className="w-auto max-w-full h-auto object-contain mx-auto rounded-xl"
-                  style={{ maxHeight: `${contentMaxHeightPx}px` }}
+                  style={{ maxHeight: isBelowArticle ? '280px' : `${contentMaxHeightPx}px` }}
                   loading="lazy"
+                  onLoad={() => {
+                    if (isBelowArticle) {
+                      setAdFillState('filled');
+                      reportAdRuntimeState('below_article', {
+                        scriptStatus: 'card_rendered',
+                        adRequestMade: true,
+                        domFilled: true,
+                        scriptCount: 0,
+                        deviceScope: isMobileViewport ? 'mobile' : 'desktop',
+                        format: 'banner',
+                        detail: 'Sponsor Banner image loaded and displayed below article content.'
+                      });
+                    }
+                  }}
+                  onError={() => {
+                    if (isBelowArticle) {
+                      setAdFillState('empty');
+                      reportAdRuntimeState('below_article', {
+                        scriptStatus: 'error',
+                        adRequestMade: true,
+                        domFilled: false,
+                        scriptCount: 0,
+                        deviceScope: isMobileViewport ? 'mobile' : 'desktop',
+                        format: 'banner',
+                        detail: 'Banner image failed to load (broken image URL or blocked host).'
+                      });
+                    }
+                  }}
                 />
               )}
             </div>
           )}
 
-          {/* Ad Format 2: Custom Script / Embed Code (Responsive block wrapper prevents 0px mobile flex collapse) */}
-          {slotConfig.type === 'code' && (
+          {/* Ad Format 2: Custom Script / Embed Code */}
+          {resolvedFormat === 'code' && (
             <div className="flex-1 flex items-center justify-center w-full min-w-0">
               <div ref={outerWrapperRef} className="ad-slot-wrapper w-full min-w-0 min-h-[50px] overflow-hidden">
                 <div
@@ -733,4 +1283,3 @@ export const AdSlot: React.FC<AdSlotProps> = ({ placement, className = '' }) => 
     </div>
   );
 };
-

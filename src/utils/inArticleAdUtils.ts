@@ -1,6 +1,8 @@
 import {
+  AdBannerFormat,
   AdProviderId,
   AdSlotConfig,
+  DEFAULT_BELOW_ARTICLE_AD,
   DEFAULT_GLOBAL_AD_SCRIPT_CONFIG,
   DEFAULT_HOMEPAGE_IN_FEED_SLOT_POSITIONS,
   DEFAULT_IN_ARTICLE_SLOT_PARAGRAPHS,
@@ -534,6 +536,118 @@ export const normalizeStandardAdSlotConfig = (
     ...raw,
     code: trimCode ? sanitizeAdCodePayload(raw.code, true) : sanitizeAdCodeInput(raw.code)
   };
+};
+
+export const normalizeBelowArticleAdConfig = (
+  raw?: Partial<AdSlotConfig> | null,
+  trimCode: boolean = true
+): AdSlotConfig => {
+  const base: AdSlotConfig = {
+    ...DEFAULT_BELOW_ARTICLE_AD,
+    directLinkCard: createDefaultInArticleDirectLinkCardConfig()
+  };
+  if (!raw || typeof raw !== 'object') {
+    return base;
+  }
+
+  const rawCodeNormalized = trimCode
+    ? sanitizeAdCodePayload(raw.code, true)
+    : sanitizeAdCodeInput(raw.code);
+  const bareLegacyDirectUrl = extractBareSafeDirectLinkUrl(rawCodeNormalized);
+  const normalizedLabel = sanitizeAdConfigText(raw.label, 'Advertisement', 40);
+
+  let resolvedFormat: AdBannerFormat = 'code';
+  if (raw.adFormat === 'banner' || raw.adFormat === 'code' || raw.adFormat === 'direct_link') {
+    resolvedFormat = raw.adFormat;
+  } else if (bareLegacyDirectUrl) {
+    resolvedFormat = 'direct_link';
+  } else if (raw.type === 'banner') {
+    resolvedFormat = 'banner';
+  }
+
+  const resolvedType = resolvedFormat === 'banner' ? 'banner' : 'code';
+  const cleanZone = typeof raw.zoneId === 'string' ? raw.zoneId.replace(/\D/g, '').slice(0, 20) : '';
+  const candidateScriptUrl = typeof raw.scriptUrl === 'string' ? raw.scriptUrl.trim() : '';
+  const safeScriptUrl = isSafeAdScriptUrl(candidateScriptUrl) ? candidateScriptUrl : '';
+  const safeImageUrl =
+    typeof raw.imageUrl === 'string' && isSafeAdAssetOrClickUrl(raw.imageUrl)
+      ? raw.imageUrl.trim().slice(0, 500)
+      : '';
+  const safeLinkUrl =
+    typeof raw.linkUrl === 'string' && isSafeAdAssetOrClickUrl(raw.linkUrl)
+      ? raw.linkUrl.trim().slice(0, 500)
+      : '';
+
+  const disclosureFallback = normalizeDisclosureLabel(normalizedLabel, 'Sponsored');
+  const directLinkCard = normalizeInArticleDirectLinkCardConfig(
+    raw.directLinkCard,
+    bareLegacyDirectUrl || '',
+    disclosureFallback
+  );
+
+  return {
+    enabled: Boolean(raw.enabled),
+    type: resolvedType,
+    provider: normalizeAdProvider(raw.provider),
+    providerLabel: sanitizeAdConfigText(raw.providerLabel, '', 40),
+    adFormat: resolvedFormat,
+    zoneId: cleanZone,
+    scriptUrl: safeScriptUrl,
+    code: rawCodeNormalized,
+    imageUrl: safeImageUrl,
+    linkUrl: safeLinkUrl,
+    altText: sanitizeAdConfigText(raw.altText, 'Advertisement', 80),
+    directLinkCard,
+    mobileEnabled: raw.mobileEnabled !== false,
+    desktopEnabled: raw.desktopEnabled !== false,
+    label: normalizedLabel,
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : undefined
+  };
+};
+
+export const resolveBannerSlotCode = (slot?: Partial<AdSlotConfig> | null): string => {
+  if (!slot) return '';
+  const explicitCode = sanitizeAdCodePayload(slot.code, true);
+  if (explicitCode && hasRenderableAdCode(explicitCode)) {
+    return explicitCode;
+  }
+  const candidateUrl = typeof slot.scriptUrl === 'string' ? slot.scriptUrl.trim() : '';
+  const cleanZone = typeof slot.zoneId === 'string' ? slot.zoneId.replace(/\D/g, '').slice(0, 20) : '';
+  if (candidateUrl && isSafeAdScriptUrl(candidateUrl)) {
+    const zoneAttr = cleanZone ? ` data-zone="${cleanZone}"` : '';
+    return `<script src="${candidateUrl}"${zoneAttr} async data-cfasync="false"></script>`;
+  }
+  return explicitCode;
+};
+
+export const isBelowArticleAdRenderable = (slot?: Partial<AdSlotConfig> | null): boolean => {
+  if (!slot || !slot.enabled) return false;
+  const format: AdBannerFormat =
+    slot.adFormat === 'banner' || slot.adFormat === 'code' || slot.adFormat === 'direct_link'
+      ? slot.adFormat
+      : slot.type === 'banner'
+      ? 'banner'
+      : 'code';
+
+  if (format === 'banner') {
+    return isSafeAdAssetOrClickUrl(slot.imageUrl);
+  }
+  if (format === 'direct_link') {
+    const card = slot.directLinkCard;
+    return Boolean(
+      card &&
+        isSafeDirectLinkUrl(card.directLinkUrl) &&
+        typeof card.headline === 'string' &&
+        card.headline.trim().length > 0 &&
+        typeof card.ctaText === 'string' &&
+        card.ctaText.trim().length > 0
+    );
+  }
+  if (extractBareSafeDirectLinkUrl(slot.code)) {
+    return false;
+  }
+  const effectiveCode = resolveBannerSlotCode(slot);
+  return hasRenderableAdCode(effectiveCode);
 };
 
 export const normalizeDisclosureLabel = (
@@ -1189,18 +1303,95 @@ export const validateInArticleSlotConfig = (
   return { isValid: errors.length === 0, errors, warnings };
 };
 
+export const validateBelowArticleAdConfig = (
+  config: AdSlotConfig,
+  masterEnabled: boolean
+): AdFormatValidationResult => {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const normalized = normalizeBelowArticleAdConfig(config, false);
+
+  if (!normalized.enabled) {
+    return { isValid: true, errors, warnings };
+  }
+
+  if (!masterEnabled) {
+    warnings.push(
+      'Master Ads Switch is currently OFF — the Below-Article Banner will remain saved, but will NOT appear on articles until Master Ads is turned ON.'
+    );
+  }
+
+  if (normalized.desktopEnabled === false && normalized.mobileEnabled === false) {
+    errors.push('Select at least one device (Desktop and/or Mobile) for the Below-Article Banner.');
+  }
+
+  const format = normalized.adFormat || (normalized.type === 'banner' ? 'banner' : 'code');
+  if (format === 'banner') {
+    if (!isSafeAdAssetOrClickUrl(normalized.imageUrl)) {
+      errors.push('Enter a valid HTTPS Banner Image URL before enabling Image Banner mode.');
+    }
+  } else if (format === 'direct_link') {
+    const card = normalized.directLinkCard;
+    if (!card || !isSafeDirectLinkUrl(card.directLinkUrl)) {
+      errors.push('Enter a valid HTTPS Monetag Direct Link URL (e.g. https://uplcm.com/4/12329910).');
+    }
+    if (!card?.headline?.trim()) {
+      errors.push('Enter a Card Headline before enabling Direct Link Card mode.');
+    }
+    if (!card?.ctaText?.trim()) {
+      errors.push('Enter CTA Button Text (e.g. Learn More) before enabling Direct Link Card mode.');
+    }
+  } else {
+    const bareUrl = extractBareSafeDirectLinkUrl(config.code);
+    const analysis = analyzeAdCodeSnippet(config.code || '');
+    const hasZoneScript = Boolean(
+      normalized.scriptUrl && isSafeAdScriptUrl(normalized.scriptUrl)
+    );
+    if (bareUrl) {
+      errors.push(
+        `A bare link (${bareUrl}) cannot run in HTML/JS code mode — switch Format to "Direct Link Sponsored Card".`
+      );
+    } else if (!hasZoneScript && !hasRenderableAdCode(config.code)) {
+      errors.push(
+        'Enter either a valid HTTPS Monetag Script URL (+ Zone ID) or paste HTML/JS banner embed code.'
+      );
+    }
+    if (analysis.hasBareJavaScript) {
+      errors.push(
+        'Raw JavaScript detected without <script>...</script> tags. Wrap the snippet inside <script>...</script> so browsers execute it instead of printing text.'
+      );
+    }
+    if (analysis.hasUnsafeUrls) {
+      errors.push('Unsafe or non-HTTPS script/link URL detected.');
+    }
+    if (analysis.hasIntrusivePopunder) {
+      errors.push('OnClick/Popunder scripts (e.g. quge5.com) are blocked inside the Below-Article Banner.');
+    }
+    if (/(?:vignette\.min\.js|nap5k\.com\/tag\.min\.js)/i.test(config.code || '') ||
+        /(?:vignette\.min\.js|nap5k\.com\/tag\.min\.js)/i.test(normalized.scriptUrl || '')) {
+      warnings.push(
+        'This looks like a full-page Vignette or In-Page Push script. Place Vignette in Section 1 and In-Page Push in Section 2 so the Below-Article Banner stays container-friendly.'
+      );
+    }
+  }
+
+  return { isValid: errors.length === 0, errors, warnings };
+};
+
 export interface MisplacedMonetagDetection {
   hasVignetteTypo123226706: boolean;
   inPagePushInFooter: ExtractedMonetagTagInfo | null;
   inPagePushInHeader: ExtractedMonetagTagInfo | null;
   globalTagInHeader: boolean;
   incompleteInArticleSlots: InArticleAdSlotKey[];
+  incompleteBelowArticleBanner: boolean;
 }
 
 export const detectMisplacedMonetagAds = (params: {
   vignetteAd?: Partial<MonetagVignetteConfig> | null;
   inPagePushAd?: Partial<MonetagInPagePushConfig> | null;
   belowHeaderAd?: Partial<AdSlotConfig> | null;
+  belowArticleAd?: Partial<AdSlotConfig> | null;
   aboveFooterAd?: Partial<AdSlotConfig> | null;
   inArticleAds?: Partial<InArticleAdsSettings> | null;
 }): MisplacedMonetagDetection => {
@@ -1220,12 +1411,17 @@ export const detectMisplacedMonetagAds = (params: {
     ['slot1', 'slot2', 'slot3'] as const
   ).filter((key) => normalizedSlots[key].enabled && !isInArticleSlotRenderable(normalizedSlots[key]));
 
+  const normalizedBelowArticle = normalizeBelowArticleAdConfig(params.belowArticleAd, false);
+  const incompleteBelowArticleBanner =
+    normalizedBelowArticle.enabled && !isBelowArticleAdRenderable(normalizedBelowArticle);
+
   return {
     hasVignetteTypo123226706: vignetteZone === '123226706',
     inPagePushInFooter,
     inPagePushInHeader,
     globalTagInHeader,
-    incompleteInArticleSlots
+    incompleteInArticleSlots,
+    incompleteBelowArticleBanner
   };
 };
 
@@ -1233,6 +1429,7 @@ export const detectMisplacedMonetagAds = (params: {
 export type AdRuntimePlacementKey =
   | 'vignette'
   | 'inPagePush'
+  | 'below_article'
   | 'inArticle_slot1'
   | 'inArticle_slot2'
   | 'inArticle_slot3';
@@ -1256,6 +1453,9 @@ export interface AdRuntimeEntry {
   domFilled: boolean;
   zoneId?: string;
   scriptUrl?: string;
+  scriptCount?: number;
+  deviceScope?: 'mobile' | 'desktop';
+  format?: string;
   detail?: string;
   hostname?: string;
   updatedAt: string;
@@ -1333,6 +1533,9 @@ export const reportAdRuntimeState = (
     prev.domFilled === nextEntry.domFilled &&
     prev.zoneId === nextEntry.zoneId &&
     prev.scriptUrl === nextEntry.scriptUrl &&
+    prev.scriptCount === nextEntry.scriptCount &&
+    prev.deviceScope === nextEntry.deviceScope &&
+    prev.format === nextEntry.format &&
     prev.detail === nextEntry.detail
   ) {
     return;
