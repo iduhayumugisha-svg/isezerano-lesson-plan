@@ -509,11 +509,18 @@ export const InArticleAdSlot: React.FC<InArticleAdSlotProps> = ({
     const nextSignature = `${articleId}::${slotId}::${sanitizedCode}`;
     let cancelled = false;
     const snippetAnalysis = analyzeAdCodeSnippet(sanitizedCode);
+    let observedScriptStatus: 'loading' | 'loaded' | 'error' = 'loaded';
+    let observedScriptUrl: string | undefined;
 
     const scriptHooks = {
       onExternalLoad: (src: string) => {
         if (cancelled) return;
+        observedScriptStatus = 'loaded';
+        observedScriptUrl = src;
         const filled = hasVisibleAdContent(container);
+        if (filled) {
+          setAdFillState('filled');
+        }
         reportAdRuntimeState(placementKey, {
           scriptStatus: 'loaded',
           adRequestMade: true,
@@ -526,6 +533,8 @@ export const InArticleAdSlot: React.FC<InArticleAdSlotProps> = ({
       },
       onExternalError: (src: string) => {
         if (cancelled) return;
+        observedScriptStatus = 'error';
+        observedScriptUrl = src;
         const filled = hasVisibleAdContent(container);
         reportAdRuntimeState(placementKey, {
           scriptStatus: 'error',
@@ -566,6 +575,7 @@ export const InArticleAdSlot: React.FC<InArticleAdSlotProps> = ({
           ({ oldScript }) => Boolean(oldScript.getAttribute('src')?.trim())
         );
         if (hasExternalScript) {
+          observedScriptStatus = 'loading';
           reportAdRuntimeState(placementKey, {
             scriptStatus: 'loading',
             adRequestMade: true,
@@ -696,6 +706,16 @@ export const InArticleAdSlot: React.FC<InArticleAdSlotProps> = ({
       syncResponsiveEmbedLayout();
       if (hasVisibleAdContent(container)) {
         setAdFillState('filled');
+        reportAdRuntimeState(placementKey, {
+          scriptStatus: observedScriptStatus,
+          adRequestMade: true,
+          domFilled: true,
+          ...(observedScriptUrl ? { scriptUrl: observedScriptUrl } : {}),
+          detail:
+            observedScriptStatus === 'loaded'
+              ? 'In-article ad script loaded and container rendered content.'
+              : 'In-article ad container rendered visible content.'
+        });
       }
     };
 

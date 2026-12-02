@@ -8,8 +8,6 @@ import { JSDOM } from 'jsdom';
 import {
   AdsSettings,
   DEFAULT_ADS_SETTINGS,
-  DEFAULT_BELOW_ARTICLE_AD,
-  DEFAULT_BELOW_HEADER_AD,
   DEFAULT_IN_ARTICLE_ADS_SETTINGS,
   DEFAULT_MONETAG_IN_PAGE_PUSH_CONFIG,
   DEFAULT_MONETAG_ONCLICK_CONFIG,
@@ -35,16 +33,12 @@ import {
   extractLegacyVignetteFromSnippet,
   getAdRuntimeSnapshot,
   hasRenderableAdCode,
-  isBelowArticleAdRenderable,
-  isBelowHeaderAdRenderable,
   isInArticleSlotRenderable,
   isPlaceholderAdImageUrl,
   isSafeAdAssetOrClickUrl,
   isSafeAdScriptUrl,
   isSafeDirectLinkUrl,
   normalizeAdProvider,
-  normalizeBelowArticleAdConfig,
-  normalizeBelowHeaderAdConfig,
   normalizeGlobalAdScriptConfig,
   normalizeInArticleAdSlotConfig,
   normalizeInArticleAdsSettings,
@@ -58,8 +52,6 @@ import {
   sanitizeAdConfigText,
   sanitizeStaticAdElement,
   shouldExecuteThirdPartyAdScripts,
-  validateBelowArticleAdConfig,
-  validateBelowHeaderAdConfig,
   validateInArticleSlotConfig,
   validateInPagePushConfig,
   validateVignetteConfig
@@ -74,9 +66,7 @@ import {
   __resetAdsSettingsCacheForTests,
   getAdsSettings,
   getAdsSyncSource,
-  normalizeAdsSettingsPayload,
-  wasBelowArticleOverlayStripped,
-  wasBelowHeaderOverlayStripped
+  normalizeAdsSettingsPayload
 } from '../src/services/siteSettingsService';
 import { AdSlot } from '../src/components/AdSlot';
 import { updateBlogPostSeo } from '../src/services/seoService';
@@ -152,7 +142,7 @@ function testHilltopAdsCompletelyRemovedAndMonetagAssetsRestored(): void {
     )
   );
 
-  // Referrer meta preserved & App.tsx wires Monetag Vignette, GlobalAdScripts, below_header & above_footer
+  // Referrer meta preserved & App.tsx wires Monetag Vignette, GlobalAdScripts & above_footer without below_header
   assert.match(
     fs.readFileSync(path.resolve('index.html'), 'utf8'),
     /name="referrer"\s+content="no-referrer-when-downgrade"/
@@ -160,10 +150,10 @@ function testHilltopAdsCompletelyRemovedAndMonetagAssetsRestored(): void {
   const appSrc = fs.readFileSync(path.resolve('src/App.tsx'), 'utf8');
   assert.match(appSrc, /<MonetagVignetteBanner currentPage=\{currentPage\} \/>/);
   assert.match(appSrc, /<GlobalAdScripts currentPage=\{currentPage\} \/>/);
-  assert.match(appSrc, /<AdSlot placement="below_header"/);
+  assert.doesNotMatch(appSrc, /placement="below_header"/);
   assert.match(appSrc, /<AdSlot placement="above_footer"/);
 
-  console.log('✓ 1. HilltopAds & VAST completely removed; Monetag /sw.js, Vignette, GlobalScripts & below_header restored');
+  console.log('✓ 1. HilltopAds & VAST completely removed; Monetag /sw.js, Vignette, GlobalScripts & above_footer verified');
 }
 
 function testConfigNormalizationValidationAndSecurity(): void {
@@ -513,9 +503,9 @@ function testAdminControlsAndSecurityWiring(): void {
   assert.doesNotMatch(adsMgrSrc, /window\.(alert|confirm|open)/);
   assert.doesNotMatch(inArticleMgrSrc, /window\.(alert|confirm|open)/);
 
-  // Restored Monetag controls & numbered positions without HilltopAds
+  // Preserved Monetag controls & numbered positions without removed Header/Below-Article or HilltopAds
   assert.match(adsMgrSrc, /Monetag Vignette Banner/);
-  assert.match(adsMgrSrc, /1\. Header Advertising Area/);
+  assert.doesNotMatch(adsMgrSrc, /ads-below-header-manager|ads-below-article-manager|1\. Header Advertising Area/);
   assert.match(adsMgrSrc, /2\. Above Website Footer/);
   assert.match(inArticleMgrSrc, /3\. In-Article Ad Slot 1/);
   assert.match(inArticleMgrSrc, /4\. In-Article Ad Slot 2/);
@@ -530,9 +520,9 @@ function testAdminControlsAndSecurityWiring(): void {
   assert.match(blogViewSrc, /buildArticleRenderSegments/);
   assert.match(blogViewSrc, /<InArticleAdSlot/);
   assert.match(blogViewSrc, /updateBlogPostSeo\(activePost, branding\)/);
-  assert.doesNotMatch(blogViewSrc, /VastInArticleVideoAd|HilltopAdsArticleBanner/);
+  assert.doesNotMatch(blogViewSrc, /VastInArticleVideoAd|HilltopAdsArticleBanner|below_article/);
 
-  // Admin write protection & obsolete HilltopAds video field deletion on Firestore save
+  // Admin write protection & obsolete field deletion on Firestore save
   assert.match(siteSettingsSrc, /isAuthorizedAdminEmail/);
   assert.match(siteSettingsSrc, /normalizeInArticleAdsSettings/);
   assert.match(siteSettingsSrc, /normalizeGlobalAdScriptConfig/);
@@ -540,9 +530,11 @@ function testAdminControlsAndSecurityWiring(): void {
   assert.match(siteSettingsSrc, /normalizeInPagePushAdConfig/);
   assert.match(siteSettingsSrc, /normalizeOnclickAdConfig/);
   assert.match(siteSettingsSrc, /floatingVideoAd:\s*deleteField\(\)/);
+  assert.match(siteSettingsSrc, /belowHeaderAd:\s*deleteField\(\)/);
+  assert.match(siteSettingsSrc, /belowArticleAd:\s*deleteField\(\)/);
   assert.match(rulesSrc, /match \/appSettings\/ads[\s\S]*allow get:\s*if true;[\s\S]*allow list, write:\s*if isAdmin\(\);/);
 
-  console.log('✓ 5. Admin Dashboard Monetag panels, legacy video cleanup & Admin security verified');
+  console.log('✓ 5. Admin Dashboard Monetag panels, legacy cleanup & Admin security verified');
 }
 
 async function testGlobalAdScriptsVignetteAndPreviewSuppressionRuntime(): Promise<void> {
@@ -771,7 +763,7 @@ async function testGlobalAdScriptsVignetteAndPreviewSuppressionRuntime(): Promis
   console.log('✓ 6. Monetag Vignette, In-Page Push, <meta name="monetag">, /admin suppression & preview protection verified');
 }
 
-async function testHeaderFooterAndInArticleRuntimeExecution(): Promise<void> {
+async function testFooterAndInArticleRuntimeExecution(): Promise<void> {
   __resetAdsSettingsCacheForTests();
   __resetPopunderGuardAndOverlayCacheForTests();
   const dom = new JSDOM('<!doctype html><html><head></head><body><div id="root"></div></body></html>', {
@@ -790,12 +782,6 @@ async function testHeaderFooterAndInArticleRuntimeExecution(): Promise<void> {
   const seededSettings: AdsSettings = {
     ...DEFAULT_ADS_SETTINGS,
     masterEnabled: true,
-    belowHeaderAd: {
-      enabled: true,
-      type: 'code',
-      label: 'Header Partner',
-      code: '<div class="monetag-hdr"><script async src="https://cdn.example.com/header-zone.js" data-zone="111"></script></div>'
-    },
     aboveFooterAd: {
       enabled: true,
       type: 'code',
@@ -849,7 +835,6 @@ async function testHeaderFooterAndInArticleRuntimeExecution(): Promise<void> {
         React.Fragment,
         null,
         React.createElement(GlobalAdScripts, { currentPage: 'blog' }),
-        React.createElement(AdSlot, { placement: 'below_header' }),
         React.createElement(InArticleAdSlot, {
           slotId: 'slot1',
           articleId: 'post-nested',
@@ -882,13 +867,6 @@ async function testHeaderFooterAndInArticleRuntimeExecution(): Promise<void> {
 
     await new Promise((r) => setTimeout(r, 120));
 
-    // Restored below_header renders cleanly when enabled & executes nested script
-    const headerWrap = container.querySelector('[data-ad-placement="below_header"]');
-    assert.ok(headerWrap, 'Enabled below_header AdSlot must render cleanly');
-    const headerScript = headerWrap.querySelector('.monetag-hdr script') as HTMLScriptElement | null;
-    assert.ok(headerScript);
-    assert.equal(headerScript.getAttribute('data-zone'), '111');
-
     // In-Article Slot 1 rendered immediately & stays visible
     const inArticleSlot1 = container.querySelector('[data-testid="in-article-ad-slot1"]') as HTMLElement | null;
     assert.ok(inArticleSlot1, 'In-Article Slot 1 must mount when enabled and configured');
@@ -919,7 +897,7 @@ async function testHeaderFooterAndInArticleRuntimeExecution(): Promise<void> {
     (globalThis as any).cancelAnimationFrame = prevCAF;
   }
 
-  console.log('✓ 7. Restored below_header, above_footer & In-Article nested script DOM execution verified');
+  console.log('✓ 7. above_footer & In-Article nested script DOM execution verified');
 }
 
 async function testMonetagDirectLinkCardsAndLegacyMigration(): Promise<void> {
@@ -970,8 +948,11 @@ async function testMonetagDirectLinkCardsAndLegacyMigration(): Promise<void> {
     } as AdsSettings['inArticleAds']
   } as any);
 
-  assert.equal(migrated.belowHeaderAd?.enabled, true);
-  assert.match(migrated.belowHeaderAd?.code || '', /nap5k\.com\/tag\.min\.js/);
+  assert.equal('belowHeaderAd' in migrated, false, 'Removed belowHeaderAd must not be exposed on normalized AdsSettings');
+  assert.equal('belowArticleAd' in migrated, false, 'Removed belowArticleAd must not be exposed on normalized AdsSettings');
+  assert.equal(migrated.inPagePushAd?.enabled, true);
+  assert.equal(migrated.inPagePushAd?.zoneId, '12321969');
+  assert.equal(migrated.inPagePushAd?.scriptUrl, 'https://nap5k.com/tag.min.js');
   assert.equal(migrated.vignetteAd?.zoneId, '12322670');
   assert.equal(migrated.vignetteAd?.scriptUrl, 'https://n6wxm.com/vignette.min.js');
   assert.equal(migrated.globalScripts?.provider, 'monetag');
@@ -1183,12 +1164,6 @@ async function testAuditRepairsValidationMisplacementAndRuntimeReloads(): Promis
       mobileEnabled: true,
       desktopEnabled: true
     },
-    belowHeaderAd: {
-      enabled: true,
-      type: 'code',
-      label: 'Advertisement',
-      code: '<script src="https://5gvci.com/act/files/tag.min.js?z=12392779"></script>'
-    },
     aboveFooterAd: {
       enabled: true,
       type: 'code',
@@ -1216,7 +1191,6 @@ async function testAuditRepairsValidationMisplacementAndRuntimeReloads(): Promis
   assert.equal(misconfiguredDetection.hasVignetteTypo123226706, true);
   assert.equal(misconfiguredDetection.inPagePushInFooter?.zoneId, '12322744');
   assert.equal(misconfiguredDetection.inPagePushInFooter?.scriptUrl, 'https://nap5k.com/tag.min.js');
-  assert.equal(misconfiguredDetection.globalTagInHeader, true);
   assert.deepEqual(misconfiguredDetection.incompleteInArticleSlots, ['slot3']);
 
   // 3. Blockquote / list / figure nested <p> exclusion + short-article & duplicate target safety
@@ -1433,270 +1407,53 @@ async function testAuditRepairsValidationMisplacementAndRuntimeReloads(): Promis
   console.log('✓ 9. Snippet parsing, misconfiguration auto-detection, blockquote safety & runtime OFF->ON/error lock release verified');
 }
 
-async function testBelowArticleBannerAndTruthfulTelemetryRuntime(): Promise<void> {
-  // 1. Normalization, validation & popunder blocking
-  assert.equal(DEFAULT_BELOW_ARTICLE_AD.enabled, false);
-  const normalizedZoneBanner = normalizeBelowArticleAdConfig({
-    enabled: true,
-    provider: 'monetag',
-    adFormat: 'code',
-    zoneId: '12392779abc',
-    scriptUrl: 'https://cdn.example-partner.com/banner.js',
-    desktopEnabled: true,
-    mobileEnabled: false
-  });
-  assert.equal(normalizedZoneBanner.zoneId, '12392779');
-  assert.equal(normalizedZoneBanner.mobileEnabled, false);
-  assert.equal(isBelowArticleAdRenderable(normalizedZoneBanner), true);
-  assert.equal(validateBelowArticleAdConfig(normalizedZoneBanner, true).isValid, true);
-
-  const popunderBlockedValidation = validateBelowArticleAdConfig(
-    {
-      enabled: true,
-      type: 'code',
-      adFormat: 'code',
-      code: '<script src="https://quge5.com/88/tag.min.js" data-zone="313598"></script>'
-    },
-    true
-  );
-  assert.equal(popunderBlockedValidation.isValid, false);
-  assert.ok(popunderBlockedValidation.errors.some((e) => /Popunder/i.test(e)));
-
-  const misplacedBelowCheck = detectMisplacedMonetagAds({
-    belowArticleAd: { enabled: true, type: 'code', adFormat: 'code', code: '' }
-  });
-  assert.equal(misplacedBelowCheck.incompleteBelowArticleBanner, true);
-
-  // 2. Verify BlogView placement order (Action Bar -> AdSlot below_article -> ArticleCommentsSection)
+async function testRemovedHeaderAndBelowArticlePlacementsWithPreservedMonetag(): Promise<void> {
+  // 1. Verify complete removal of below_header & below_article across public layout, BlogView, AdSlot, AdsManager & types
+  const appSrc = fs.readFileSync(path.resolve('src/App.tsx'), 'utf8');
   const blogViewSrc = fs.readFileSync(path.resolve('src/views/BlogView.tsx'), 'utf8');
-  const actionBarIdx = blogViewSrc.indexOf('Write a Comment');
-  const belowArticleSlotIdx = blogViewSrc.indexOf('<AdSlot');
-  const commentsIdx = blogViewSrc.indexOf('<ArticleCommentsSection');
-  assert.ok(actionBarIdx > 0 && belowArticleSlotIdx > actionBarIdx && commentsIdx > belowArticleSlotIdx);
-  assert.match(blogViewSrc, /<AdSlot[\s\S]*placement="below_article"/);
-
-  // 3. Verify AdsManager has Format 4 + 4-stage diagnostics + honest Monetag video notice
+  const adSlotSrc = fs.readFileSync(path.resolve('src/components/AdSlot.tsx'), 'utf8');
   const adsMgrSrc = fs.readFileSync(path.resolve('src/components/AdsManager.tsx'), 'utf8');
-  assert.match(adsMgrSrc, /data-testid="ads-below-article-manager"/);
-  assert.match(adsMgrSrc, /data-testid="ads-below-article-diagnostics"/);
-  assert.match(adsMgrSrc, /About Video Ads on Monetag/);
-  assert.match(adsMgrSrc, /1\. Configuration Saved/);
-  assert.match(adsMgrSrc, /4\. Actual Advertisement Displayed/);
+  const inArticleMgrSrc = fs.readFileSync(path.resolve('src/components/InArticleAdManagerSection.tsx'), 'utf8');
+  const typesSrc = fs.readFileSync(path.resolve('src/types/platform.ts'), 'utf8');
+  const siteSettingsSrc = fs.readFileSync(path.resolve('src/services/siteSettingsService.ts'), 'utf8');
 
-  // 4. JSDOM Runtime: device targeting, deduplication & 4-stage truthful telemetry
-  __resetGlobalAdScriptsCacheForTests();
-  __resetMonetagVignetteCacheForTests();
-  __resetAdsSettingsCacheForTests();
-  __resetPopunderGuardAndOverlayCacheForTests();
-  __resetAdRuntimeStatusForTests();
-
-  const dom = new JSDOM('<!doctype html><html><head></head><body><div id="root"></div></body></html>', {
-    url: 'https://isezerano.online/blog/test-below-article-banner'
-  });
-  const prevWindow = (globalThis as any).window;
-  const prevDocument = (globalThis as any).document;
-  const prevMutationObserver = (globalThis as any).MutationObserver;
-  const prevResizeObserver = (globalThis as any).ResizeObserver;
-  const prevLocalStorage = (globalThis as any).localStorage;
-  const prevSessionStorage = (globalThis as any).sessionStorage;
-  const prevFetch = (globalThis as any).fetch;
-  const prevCSS = (globalThis as any).CSS;
-
-  let activeTestSettings: AdsSettings = {
-    ...DEFAULT_ADS_SETTINGS,
-    masterEnabled: true,
-    belowArticleAd: {
-      enabled: true,
-      type: 'code',
-      provider: 'monetag',
-      adFormat: 'code',
-      zoneId: '9876543',
-      scriptUrl: 'https://cdn.example-ads.test/banner.min.js',
-      code: '<script async src="https://cdn.example-ads.test/banner.min.js" data-zone="9876543"></script><script async src="https://cdn.example-ads.test/banner.min.js" data-zone="9876543"></script>',
-      desktopEnabled: true,
-      mobileEnabled: false,
-      label: 'Sponsored'
-    }
-  };
-
-  const toFirestoreRestFields = (val: any): any => {
-    if (val === null || val === undefined) return { nullValue: null };
-    if (typeof val === 'boolean') return { booleanValue: val };
-    if (typeof val === 'number') return Number.isInteger(val) ? { integerValue: String(val) } : { doubleValue: val };
-    if (typeof val === 'string') return { stringValue: val };
-    if (Array.isArray(val)) return { arrayValue: { values: val.map(toFirestoreRestFields) } };
-    if (typeof val === 'object') {
-      const fields: Record<string, any> = {};
-      for (const [k, v] of Object.entries(val)) {
-        if (v !== undefined) fields[k] = toFirestoreRestFields(v);
-      }
-      return { mapValue: { fields } };
-    }
-    return { stringValue: String(val) };
-  };
-
-  const memSession = new Map<string, string>();
-  (globalThis as any).window = dom.window;
-  (globalThis as any).document = dom.window.document;
-  (globalThis as any).MutationObserver = dom.window.MutationObserver;
-  (globalThis as any).ResizeObserver = undefined;
-  (globalThis as any).CSS = { escape: (v: string) => v };
-  (globalThis as any).localStorage = {
-    getItem: (key: string) =>
-      key === 'isezerano_ads_settings' ? JSON.stringify(activeTestSettings) : null,
-    setItem: () => undefined,
-    removeItem: () => undefined
-  };
-  (globalThis as any).sessionStorage = {
-    getItem: (k: string) => memSession.get(k) ?? null,
-    setItem: (k: string, v: string) => {
-      memSession.set(k, v);
-    },
-    removeItem: (k: string) => {
-      memSession.delete(k);
-    }
-  };
-  (globalThis as any).fetch = async () => ({
-    ok: true,
-    json: async () => ({ fields: toFirestoreRestFields(activeTestSettings).mapValue.fields })
-  });
-
-  const container = dom.window.document.getElementById('root')!;
-  const root = createRoot(container);
-
-  const pushUpdateAndRender = async (next: AdsSettings) => {
-    activeTestSettings = next;
-    await getAdsSettings(true);
-    await new Promise((r) => setTimeout(r, 70));
-  };
-
-  try {
-    // Desktop viewport (1280px): script mounts ONCE despite duplicate tags in snippet
-    (dom.window as any).innerWidth = 1280;
-    root.render(
-      React.createElement(AdSlot, { placement: 'below_article', articleKey: 'post-below-1' })
-    );
-    await new Promise((r) => setTimeout(r, 90));
-
-    const slotCard = container.querySelector('[data-testid="ad-slot-card-below_article"]');
-    assert.ok(slotCard, 'Below-Article AdSlot must mount on Desktop');
-
-    const injectedScripts = slotCard.querySelectorAll('script[src="https://cdn.example-ads.test/banner.min.js"]');
-    assert.equal(injectedScripts.length, 1, 'Duplicate external script tags in snippet must be deduplicated');
-
-    // Stage 2 & 3 vs Stage 4 Truthful Telemetry:
-    // Firing onload without creative markup marks scriptStatus='loaded' & adRequestMade=true, but keeps domFilled=false!
-    injectedScripts[0].dispatchEvent(new dom.window.Event('load'));
-    await new Promise((r) => setTimeout(r, 30));
-    const afterLoadOnly = getAdRuntimeSnapshot().below_article;
-    assert.equal(afterLoadOnly?.scriptStatus, 'loaded');
-    assert.equal(afterLoadOnly?.adRequestMade, true);
-    assert.equal(afterLoadOnly?.domFilled, false, 'Script load alone must NOT report visible creative displayed');
-
-    // Once creative DOM (e.g. iframe) actually renders inside the container, domFilled flips to true
-    const contentDiv = slotCard.querySelector('.ad-slot-content')!;
-    const creativeFrame = dom.window.document.createElement('iframe');
-    creativeFrame.setAttribute('width', '728');
-    creativeFrame.setAttribute('height', '90');
-    contentDiv.appendChild(creativeFrame);
-    await new Promise((r) => setTimeout(r, 40));
-    const afterCreative = getAdRuntimeSnapshot().below_article;
-    assert.equal(afterCreative?.domFilled, true, 'Rendered iframe must mark domFilled=true');
-
-    // Resize to Mobile (375px): mobileEnabled=false suppresses container cleanly
-    (dom.window as any).innerWidth = 375;
-    dom.window.dispatchEvent(new dom.window.Event('resize'));
-    await new Promise((r) => setTimeout(r, 70));
-    assert.equal(container.querySelector('[data-testid="ad-slot-card-below_article"]'), null);
-    assert.equal(getAdRuntimeSnapshot().below_article?.scriptStatus, 'suppressed_device');
-
-    // Switch to Direct Link Card with mobileEnabled=true -> renders Sponsored Card immediately
-    await pushUpdateAndRender({
-      ...activeTestSettings,
-      belowArticleAd: {
-        enabled: true,
-        type: 'code',
-        provider: 'monetag',
-        adFormat: 'direct_link',
-        code: '',
-        desktopEnabled: true,
-        mobileEnabled: true,
-        directLinkCard: {
-          directLinkUrl: VERIFIED_MONETAG_PRESETS.directLink.url,
-          headline: 'Sponsored Opportunity Below Article',
-          description: 'Clean responsive banner between article action bar and comments.',
-          ctaText: 'Visit Now',
-          disclosureLabel: 'Sponsored'
-        }
-      }
-    });
-    const directCardEl = container.querySelector('[data-testid="ad-slot-card-below_article"]');
-    assert.ok(directCardEl, 'Direct Link Card should render on Mobile when mobileEnabled=true');
-    assert.equal(directCardEl.getAttribute('data-ad-format'), 'direct_link');
-    assert.equal(getAdRuntimeSnapshot().below_article?.domFilled, true);
-  } finally {
-    root.unmount();
-    await new Promise((r) => setTimeout(r, 20));
-    (globalThis as any).window = prevWindow;
-    (globalThis as any).document = prevDocument;
-    (globalThis as any).MutationObserver = prevMutationObserver;
-    (globalThis as any).ResizeObserver = prevResizeObserver;
-    (globalThis as any).localStorage = prevLocalStorage;
-    (globalThis as any).sessionStorage = prevSessionStorage;
-    (globalThis as any).fetch = prevFetch;
-    (globalThis as any).CSS = prevCSS;
-  }
-
-  console.log('✓ 10. Below-Article Banner placement, validation, dedup, device targeting & 4-stage truthful telemetry verified');
-}
-
-async function testFinalAdsConfigurationAuditAndTelemetryRepairs(): Promise<void> {
-  // A & B. Vignette (12322670) & In-Page Push (12322744) preserved; Vignette stripped from Below-Article while keeping enabled
-  const vignetteInBelowCode =
-    '<script>(function(s){s.dataset.zone=\'12322670\',s.src=\'https://n6wxm.com/vignette.min.js\'})([document.documentElement, document.body].filter(Boolean).pop().appendChild(document.createElement(\'script\')))</script>';
-
-  const normalizedBelowCleaned = normalizeBelowArticleAdConfig({
-    enabled: true,
-    type: 'code',
-    provider: 'monetag',
-    adFormat: 'code',
-    zoneId: '12322670',
-    scriptUrl: 'https://n6wxm.com/vignette.min.js',
-    code: vignetteInBelowCode
-  });
-  assert.equal(normalizedBelowCleaned.enabled, true, 'Below-Article enabled flag stays preserved');
-  assert.equal(normalizedBelowCleaned.code, '', 'Vignette script must be stripped from Below-Article code');
-  assert.equal(normalizedBelowCleaned.zoneId, '', 'Vignette zone 12322670 must be cleared from Below-Article');
-  assert.equal(normalizedBelowCleaned.scriptUrl, '', 'Vignette scriptUrl must be cleared from Below-Article');
-  assert.equal(isBelowArticleAdRenderable(normalizedBelowCleaned), false);
-
-  const belowVignetteValidation = validateBelowArticleAdConfig(
-    {
-      enabled: true,
-      type: 'code',
-      provider: 'monetag',
-      adFormat: 'code',
-      code: vignetteInBelowCode
-    },
-    true
+  assert.doesNotMatch(appSrc, /below_header|belowHeaderAd/);
+  const headerIdx = appSrc.indexOf('<WebsiteHeader');
+  const mainIdx = appSrc.indexOf('<main ');
+  assert.ok(headerIdx > 0 && mainIdx > headerIdx);
+  assert.doesNotMatch(
+    appSrc.slice(headerIdx, mainIdx),
+    /<AdSlot/,
+    'No AdSlot or reserved ad space may sit between WebsiteHeader and <main>'
   );
-  assert.equal(belowVignetteValidation.isValid, false);
-  assert.ok(belowVignetteValidation.errors.some((e) => /Vignette and In-Page Push scripts cannot run/i.test(e)));
 
-  const belowPushValidation = validateBelowArticleAdConfig(
-    {
-      enabled: true,
-      type: 'code',
-      provider: 'monetag',
-      adFormat: 'code',
-      code: '<script src="https://nap5k.com/tag.min.js" data-zone="12322744"></script>'
-    },
-    true
+  assert.doesNotMatch(blogViewSrc, /<AdSlot\b|components\/AdSlot|below_article|belowArticleAd/);
+  const actionBarIdx = blogViewSrc.indexOf('Write a Comment');
+  const commentsIdx = blogViewSrc.indexOf('<ArticleCommentsSection');
+  assert.ok(actionBarIdx > 0 && commentsIdx > actionBarIdx);
+  assert.doesNotMatch(
+    blogViewSrc.slice(actionBarIdx, commentsIdx),
+    /<AdSlot\b|below_article/,
+    'Action bar must flow directly into ArticleCommentsSection with zero below-article ad container'
   );
-  assert.equal(belowPushValidation.isValid, false);
-  assert.ok(belowPushValidation.errors.some((e) => /Vignette and In-Page Push scripts cannot run/i.test(e)));
 
-  // Normalize full Firestore payload with Section 1 & Section 2 intact + Vignette in Below-Article + Header overlay vs ordinary header banner
+  assert.doesNotMatch(adSlotSrc, /below_header|below_article|belowHeaderAd|belowArticleAd/);
+  assert.doesNotMatch(
+    adsMgrSrc,
+    /ads-below-header-manager|ads-below-article-manager|belowHeaderAd|belowArticleAd|1\. Header Advertising Area/
+  );
+  assert.doesNotMatch(typesSrc, /belowHeaderAd|belowArticleAd|below_header|below_article/);
+  assert.match(siteSettingsSrc, /belowHeaderAd:\s*deleteField\(\)/);
+  assert.match(siteSettingsSrc, /belowArticleAd:\s*deleteField\(\)/);
+
+  // 2. Verify all 4 preserved Monetag integrations & Slot 3 auto-disable guard remain intact
+  assert.match(adsMgrSrc, /Format 1 · Monetag Vignette Integration/);
+  assert.match(adsMgrSrc, /sectionFilter="in_page_push"/);
+  assert.match(adsMgrSrc, /sectionFilter="in_article"/);
+  assert.match(adsMgrSrc, /sanitizeIncompleteInArticleSlots/);
+  assert.equal(/https:\/\/[^\s"']*example\.com/i.test(adsMgrSrc), false, 'AdsManager must not contain https://example.com placeholders');
+  assert.equal(/https:\/\/[^\s"']*example\.com/i.test(inArticleMgrSrc), false, 'InArticleAdManagerSection must not contain https://example.com placeholders');
+
   __resetAdsSettingsCacheForTests(true);
   const fullNormalized = normalizeAdsSettingsPayload({
     masterEnabled: true,
@@ -1714,42 +1471,49 @@ async function testFinalAdsConfigurationAuditAndTelemetryRepairs(): Promise<void
       mobileEnabled: true,
       desktopEnabled: true
     },
-    belowArticleAd: {
-      enabled: true,
-      type: 'code',
-      adFormat: 'code',
-      code: vignetteInBelowCode
-    },
-    belowHeaderAd: {
-      enabled: true,
-      type: 'code',
-      code: '<script async src="https://5gvci.com/act/files/tag.min.js?z=12392779" data-zone="12392779"></script>\n<script src="https://n6wxm.com/vignette.min.js" data-zone="12322670"></script>\n<script src="https://nap5k.com/tag.min.js" data-zone="12322744"></script>'
+    inArticleAds: {
+      slot1: {
+        ...DEFAULT_IN_ARTICLE_ADS_SETTINGS.slot1,
+        enabled: true,
+        adFormat: 'direct_link',
+        afterParagraph: 3,
+        directLinkCard: {
+          directLinkUrl: 'https://uplcm.com/4/12329910',
+          headline: 'Featured Offer 1',
+          ctaText: 'Learn More',
+          disclosureLabel: 'Sponsored'
+        }
+      },
+      slot2: {
+        ...DEFAULT_IN_ARTICLE_ADS_SETTINGS.slot2,
+        enabled: true,
+        adFormat: 'direct_link',
+        afterParagraph: 7,
+        directLinkCard: {
+          directLinkUrl: 'https://uplcm.com/4/12329910',
+          headline: 'Featured Offer 2',
+          ctaText: 'Visit Now',
+          disclosureLabel: 'Sponsored'
+        }
+      },
+      slot3: {
+        ...DEFAULT_IN_ARTICLE_ADS_SETTINGS.slot3,
+        enabled: false
+      }
     }
   });
+  assert.equal(fullNormalized.masterEnabled, true);
   assert.equal(fullNormalized.vignetteAd?.zoneId, '12322670');
   assert.equal(fullNormalized.vignetteAd?.scriptUrl, 'https://n6wxm.com/vignette.min.js');
-  assert.equal(fullNormalized.vignetteAd?.enabled, true);
   assert.equal(fullNormalized.inPagePushAd?.zoneId, '12322744');
   assert.equal(fullNormalized.inPagePushAd?.scriptUrl, 'https://nap5k.com/tag.min.js');
-  assert.equal(fullNormalized.inPagePushAd?.enabled, true);
-  assert.equal(fullNormalized.belowArticleAd?.enabled, true);
-  assert.equal(fullNormalized.belowArticleAd?.code, '');
-  assert.ok(
-    fullNormalized.belowHeaderAd?.code?.includes('https://5gvci.com/act/files/tag.min.js?z=12392779'),
-    'Ordinary header banner tag must be preserved'
-  );
-  assert.equal(
-    fullNormalized.belowHeaderAd?.code?.includes('vignette.min.js'),
-    false,
-    'Vignette in header must be removed when Section 1 Vignette is already configured'
-  );
-  assert.equal(
-    fullNormalized.belowHeaderAd?.code?.includes('nap5k.com/tag.min.js'),
-    false,
-    'In-Page Push in header must be removed when Section 2 In-Page Push is already configured'
-  );
+  assert.equal(fullNormalized.inArticleAds?.slot1.directLinkCard?.directLinkUrl, 'https://uplcm.com/4/12329910');
+  assert.equal(fullNormalized.inArticleAds?.slot2.directLinkCard?.directLinkUrl, 'https://uplcm.com/4/12329910');
+  assert.equal(fullNormalized.inArticleAds?.slot3.enabled, false);
+  assert.equal('belowHeaderAd' in fullNormalized, false);
+  assert.equal('belowArticleAd' in fullNormalized, false);
 
-  // D. Placeholder thumbnail rejection & clean Direct Link Cards + duplicate detection
+  // 3. Placeholder thumbnail rejection & clean Direct Link Cards + duplicate detection
   assert.equal(isPlaceholderAdImageUrl('https://cdn.example.com/thumb.jpg'), true);
   assert.equal(isPlaceholderAdImageUrl('https://example.com/banner.png'), true);
   assert.equal(isPlaceholderAdImageUrl('https://placehold.co/600x400'), true);
@@ -1789,7 +1553,6 @@ async function testFinalAdsConfigurationAuditAndTelemetryRepairs(): Promise<void
   assert.equal(cardSsrNoThumb.includes('<img'), false, 'Placeholder thumbnail must not render <img>');
 
   const dupDetection = detectMisplacedMonetagAds({
-    belowArticleAd: { enabled: true, adFormat: 'code', code: vignetteInBelowCode },
     inArticleAds: {
       ...DEFAULT_IN_ARTICLE_ADS_SETTINGS,
       slot1: {
@@ -1827,19 +1590,11 @@ async function testFinalAdsConfigurationAuditAndTelemetryRepairs(): Promise<void
       }
     }
   });
-  assert.equal(dupDetection.vignetteOrPushInBelowArticle, true);
   assert.deepEqual(dupDetection.incompleteInArticleSlots, ['slot3']);
   assert.equal(dupDetection.duplicateInArticleCards.length, 1);
   assert.deepEqual(dupDetection.duplicateInArticleCards[0].slots, ['slot1', 'slot2']);
 
-  // Verify AdsManager & InArticleAdManagerSection contain Slot 3 auto-disable guard & zero https://example.com placeholders
-  const adsMgrSrc = fs.readFileSync(path.resolve('src/components/AdsManager.tsx'), 'utf8');
-  const inArticleMgrSrc = fs.readFileSync(path.resolve('src/components/InArticleAdManagerSection.tsx'), 'utf8');
-  assert.match(adsMgrSrc, /sanitizeIncompleteInArticleSlots/);
-  assert.equal(/https:\/\/[^\s"']*example\.com/i.test(adsMgrSrc), false, 'AdsManager must not contain https://example.com placeholders');
-  assert.equal(/https:\/\/[^\s"']*example\.com/i.test(inArticleMgrSrc), false, 'InArticleAdManagerSection must not contain https://example.com placeholders');
-
-  // F. Truthful Stage 4 DOM visibility checks in JSDOM (ignore <script>, 1x1 pixels, display:none, broken <img>)
+  // 4. Truthful InArticleAdSlot Stage 4 DOM visibility telemetry in JSDOM
   __resetGlobalAdScriptsCacheForTests();
   __resetMonetagVignetteCacheForTests();
   __resetAdsSettingsCacheForTests(true);
@@ -1847,49 +1602,14 @@ async function testFinalAdsConfigurationAuditAndTelemetryRepairs(): Promise<void
   __resetAdRuntimeStatusForTests();
 
   const dom = new JSDOM('<!doctype html><html><head></head><body><div id="root"></div></body></html>', {
-    url: 'https://isezerano.online/blog/truthful-dom-check'
+    url: 'https://isezerano.online/blog/truthful-inarticle-dom-check'
   });
   const prevWindow = (globalThis as any).window;
   const prevDocument = (globalThis as any).document;
   const prevMutationObserver = (globalThis as any).MutationObserver;
   const prevResizeObserver = (globalThis as any).ResizeObserver;
-  const prevLocalStorage = (globalThis as any).localStorage;
   const prevSessionStorage = (globalThis as any).sessionStorage;
-  const prevFetch = (globalThis as any).fetch;
   const prevCSS = (globalThis as any).CSS;
-
-  let activeTestSettings: AdsSettings = {
-    ...DEFAULT_ADS_SETTINGS,
-    masterEnabled: true,
-    belowArticleAd: {
-      enabled: true,
-      type: 'code',
-      provider: 'monetag',
-      adFormat: 'code',
-      zoneId: '5555111',
-      scriptUrl: 'https://cdn.example-ads.test/container-banner.js',
-      code: '<script async src="https://cdn.example-ads.test/container-banner.js" data-zone="5555111"></script>',
-      desktopEnabled: true,
-      mobileEnabled: true,
-      label: 'Sponsored'
-    }
-  };
-
-  const toFirestoreRestFields = (val: any): any => {
-    if (val === null || val === undefined) return { nullValue: null };
-    if (typeof val === 'boolean') return { booleanValue: val };
-    if (typeof val === 'number') return Number.isInteger(val) ? { integerValue: String(val) } : { doubleValue: val };
-    if (typeof val === 'string') return { stringValue: val };
-    if (Array.isArray(val)) return { arrayValue: { values: val.map(toFirestoreRestFields) } };
-    if (typeof val === 'object') {
-      const fields: Record<string, any> = {};
-      for (const [k, v] of Object.entries(val)) {
-        if (v !== undefined) fields[k] = toFirestoreRestFields(v);
-      }
-      return { mapValue: { fields } };
-    }
-    return { stringValue: String(val) };
-  };
 
   const memSession = new Map<string, string>();
   (globalThis as any).window = dom.window;
@@ -1897,12 +1617,6 @@ async function testFinalAdsConfigurationAuditAndTelemetryRepairs(): Promise<void
   (globalThis as any).MutationObserver = dom.window.MutationObserver;
   (globalThis as any).ResizeObserver = undefined;
   (globalThis as any).CSS = { escape: (v: string) => v };
-  (globalThis as any).localStorage = {
-    getItem: (key: string) =>
-      key === 'isezerano_ads_settings' ? JSON.stringify(activeTestSettings) : null,
-    setItem: () => undefined,
-    removeItem: () => undefined
-  };
   (globalThis as any).sessionStorage = {
     getItem: (k: string) => memSession.get(k) ?? null,
     setItem: (k: string, v: string) => {
@@ -1912,431 +1626,86 @@ async function testFinalAdsConfigurationAuditAndTelemetryRepairs(): Promise<void
       memSession.delete(k);
     }
   };
-  (globalThis as any).fetch = async () => ({
-    ok: true,
-    json: async () => ({ fields: toFirestoreRestFields(activeTestSettings).mapValue.fields })
-  });
 
   const container = dom.window.document.getElementById('root')!;
   const root = createRoot(container);
 
   try {
     (dom.window as any).innerWidth = 1280;
-    // First simulate remote Firestore payload containing Vignette inside belowArticleAd.code
-    activeTestSettings = {
-      ...activeTestSettings,
-      belowArticleAd: {
-        ...activeTestSettings.belowArticleAd!,
-        code: vignetteInBelowCode
-      }
-    };
-    const syncedFromFirestore = await getAdsSettings(true);
-    assert.equal(getAdsSyncSource(), 'firestore');
-    assert.equal(wasBelowArticleOverlayStripped(), true);
-    assert.equal(syncedFromFirestore.belowArticleAd?.code, '');
-
-    // Restore valid container script in Below-Article and verify truthful DOM visibility rules
-    activeTestSettings = {
-      ...DEFAULT_ADS_SETTINGS,
-      masterEnabled: true,
-      belowArticleAd: {
-        enabled: true,
-        type: 'code',
-        provider: 'monetag',
-        adFormat: 'code',
-        zoneId: '5555111',
-        scriptUrl: 'https://cdn.example-ads.test/container-banner.js',
-        code: '<script async src="https://cdn.example-ads.test/container-banner.js" data-zone="5555111"></script>',
-        desktopEnabled: true,
-        mobileEnabled: true,
-        label: 'Sponsored'
-      }
-    };
-    await getAdsSettings(true);
-    assert.equal(wasBelowArticleOverlayStripped(), false);
-
-    root.render(React.createElement(AdSlot, { placement: 'below_article', articleKey: 'post-truth-check' }));
+    root.render(
+      React.createElement(InArticleAdSlot, {
+        slotId: 'slot1',
+        articleId: 'post-truth-check',
+        slotConfig: {
+          ...DEFAULT_IN_ARTICLE_ADS_SETTINGS.slot1,
+          enabled: true,
+          adFormat: 'code',
+          code: '<script async src="https://cdn.example-ads.test/inarticle-banner.js" data-zone="5555111"></script>',
+          desktopEnabled: true,
+          mobileEnabled: true,
+          label: 'Sponsored'
+        }
+      })
+    );
     await new Promise((r) => setTimeout(r, 90));
 
-    const slotCard = container.querySelector('[data-testid="ad-slot-card-below_article"]')!;
+    const slotCard = container.querySelector('[data-testid="in-article-ad-slot1"]')!;
     const contentDiv = slotCard.querySelector('.ad-slot-content')!;
+    const injectedScript = contentDiv.querySelector('script[src="https://cdn.example-ads.test/inarticle-banner.js"]')!;
+    injectedScript.dispatchEvent(new dom.window.Event('load'));
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(getAdRuntimeSnapshot().inArticle_slot1?.scriptStatus, 'loaded');
+    assert.equal(getAdRuntimeSnapshot().inArticle_slot1?.domFilled, false);
 
-    // 1. Inject inline <script> with long code text -> domFilled must remain false
-    const inlineScript = dom.window.document.createElement('script');
-    inlineScript.textContent = 'console.log("some long ad bootstrap code that is NOT visible text");';
-    contentDiv.appendChild(inlineScript);
-    await new Promise((r) => setTimeout(r, 40));
-    assert.equal(getAdRuntimeSnapshot().below_article?.domFilled, false, 'Script text alone must not set domFilled');
-
-    // 2. Inject 1x1 tracking pixel -> domFilled must remain false
+    // 1x1 tracking pixel and display:none wrapper must NOT flip domFilled
     const pixel = dom.window.document.createElement('img');
     pixel.setAttribute('src', 'https://cdn.isezerano.online/pixel.gif');
     pixel.setAttribute('width', '1');
     pixel.setAttribute('height', '1');
     contentDiv.appendChild(pixel);
-    await new Promise((r) => setTimeout(r, 40));
-    assert.equal(getAdRuntimeSnapshot().below_article?.domFilled, false, '1x1 tracking pixel must not set domFilled');
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(getAdRuntimeSnapshot().inArticle_slot1?.domFilled, false);
 
-    // 3. Inject display:none text wrapper -> domFilled must remain false
     const hiddenBox = dom.window.document.createElement('div');
     hiddenBox.setAttribute('style', 'display: none');
     hiddenBox.textContent = 'Hidden invisible creative text';
     contentDiv.appendChild(hiddenBox);
-    await new Promise((r) => setTimeout(r, 40));
-    assert.equal(getAdRuntimeSnapshot().below_article?.domFilled, false, 'display:none node must not set domFilled');
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(getAdRuntimeSnapshot().inArticle_slot1?.domFilled, false);
 
-    // 4. Inject visible creative card -> domFilled flips to true
+    // Visible creative flips domFilled=true
     const visibleAd = dom.window.document.createElement('div');
     visibleAd.textContent = 'Sponsored Creative Headline Visible';
     contentDiv.appendChild(visibleAd);
     await new Promise((r) => setTimeout(r, 40));
-    assert.equal(getAdRuntimeSnapshot().below_article?.domFilled, true, 'Visible creative node must flip domFilled=true');
+    assert.equal(getAdRuntimeSnapshot().inArticle_slot1?.domFilled, true);
 
-    // 5. Switch to local Direct Link Card with NO thumbnail -> zero external request (adRequestMade=false), domFilled=true, no <img>
-    activeTestSettings = {
-      ...DEFAULT_ADS_SETTINGS,
-      masterEnabled: true,
-      belowArticleAd: {
-        enabled: true,
-        type: 'code',
-        provider: 'monetag',
-        adFormat: 'direct_link',
-        code: '',
-        desktopEnabled: true,
-        mobileEnabled: true,
-        directLinkCard: {
-          directLinkUrl: 'https://uplcm.com/4/12329910',
-          headline: 'Clean Partner Banner',
-          description: 'No fake thumbnail or external ad request.',
-          thumbnailUrl: 'https://example.com/fake.jpg',
-          ctaText: 'Visit Partner',
-          disclosureLabel: 'Sponsored'
-        }
-      }
-    };
-    await getAdsSettings(true);
-    await new Promise((r) => setTimeout(r, 80));
-    const cardAfterSwitch = container.querySelector('[data-testid="ad-slot-card-below_article"]')!;
-    assert.equal(cardAfterSwitch.querySelectorAll('img').length, 0);
-    assert.equal(getAdRuntimeSnapshot().below_article?.adRequestMade, false);
-    assert.equal(getAdRuntimeSnapshot().below_article?.domFilled, true);
-  } finally {
-    root.unmount();
-    await new Promise((r) => setTimeout(r, 20));
-    (globalThis as any).window = prevWindow;
-    (globalThis as any).document = prevDocument;
-    (globalThis as any).MutationObserver = prevMutationObserver;
-    (globalThis as any).ResizeObserver = prevResizeObserver;
-    (globalThis as any).localStorage = prevLocalStorage;
-    (globalThis as any).sessionStorage = prevSessionStorage;
-    (globalThis as any).fetch = prevFetch;
-    (globalThis as any).CSS = prevCSS;
-  }
-
-  console.log('✓ 11. Final Ads audit (Vignette stripping from Below-Article, placeholder thumbnail rejection, duplicate detection, Slot 3 guard & truthful DOM telemetry) verified');
-}
-
-async function testHeaderBannerRestorationIsolationAndRuntime(): Promise<void> {
-  __resetAdsSettingsCacheForTests();
-  __resetAdRuntimeStatusForTests();
-  __resetPopunderGuardAndOverlayCacheForTests();
-  __resetGlobalAdScriptsCacheForTests();
-  __resetMonetagVignetteCacheForTests();
-
-  // 1. Verify Admin UI restored dedicated Header Banner section OUTSIDE collapsed drawer
-  const adsManagerSource = fs.readFileSync(path.resolve('src/components/AdsManager.tsx'), 'utf8');
-  const appSource = fs.readFileSync(path.resolve('src/App.tsx'), 'utf8');
-  assert.match(appSource, /<AdSlot\s+placement="below_header"/);
-
-  const headerManagerIdx = adsManagerSource.indexOf('data-testid="ads-below-header-manager"');
-  const additionalDrawerIdx = adsManagerSource.indexOf('{showAdditionalPlacements && (');
-  assert.ok(headerManagerIdx > 0, 'AdsManager must render dedicated Header Banner section');
-  assert.ok(additionalDrawerIdx > headerManagerIdx, 'Header Banner section must sit OUTSIDE showAdditionalPlacements drawer');
-  assert.match(adsManagerSource, /1\. Header Advertising Area/);
-  assert.match(adsManagerSource, /ads-below-header-enable-toggle/);
-  assert.match(adsManagerSource, /ads-below-header-provider/);
-  assert.match(adsManagerSource, /ads-below-header-format/);
-  assert.match(adsManagerSource, /ads-below-header-zone-input/);
-  assert.match(adsManagerSource, /ads-below-header-script-url-input/);
-  assert.match(adsManagerSource, /ads-below-header-code-input/);
-  assert.match(adsManagerSource, /ads-below-header-desktop-toggle/);
-  assert.match(adsManagerSource, /ads-below-header-mobile-toggle/);
-  assert.match(adsManagerSource, /ads-below-header-save/);
-  assert.match(adsManagerSource, /ads-below-header-diagnostics/);
-
-  // 2. Validate overlay / popunder isolation in Header Banner config
-  const vignetteInHeader = `<script>(function(s){s.dataset.zone='12322670',s.src='https://n6wxm.com/vignette.min.js'})([document.documentElement, document.body].filter(Boolean).pop().appendChild(document.createElement('script')))</script>`;
-  const pushInHeader = `<script>(function(s){s.dataset.zone='12322744',s.src='https://nap5k.com/tag.min.js'})([document.documentElement, document.body].filter(Boolean).pop().appendChild(document.createElement('script')))</script>`;
-  const popunderInHeader = `<script src="https://quge5.com/88/tag.min.js" data-zone="313598"></script>`;
-
-  const vignetteVal = validateBelowHeaderAdConfig(
-    { ...DEFAULT_BELOW_HEADER_AD, enabled: true, adFormat: 'code', code: vignetteInHeader },
-    true
-  );
-  assert.equal(vignetteVal.isValid, false);
-  assert.match(vignetteVal.errors.join(' '), /Vignette/i);
-
-  const pushVal = validateBelowHeaderAdConfig(
-    { ...DEFAULT_BELOW_HEADER_AD, enabled: true, adFormat: 'code', code: pushInHeader },
-    true
-  );
-  assert.equal(pushVal.isValid, false);
-  assert.match(pushVal.errors.join(' '), /In-Page Push/i);
-
-  const popunderVal = validateBelowHeaderAdConfig(
-    { ...DEFAULT_BELOW_HEADER_AD, enabled: true, adFormat: 'code', code: popunderInHeader },
-    true
-  );
-  assert.equal(popunderVal.isValid, false);
-  assert.match(popunderVal.errors.join(' '), /Popunder|OnClick/i);
-
-  const validVal = validateBelowHeaderAdConfig(
-    {
-      ...DEFAULT_BELOW_HEADER_AD,
-      enabled: true,
-      adFormat: 'code',
-      zoneId: '7771234',
-      scriptUrl: 'https://cdn.example-ads.test/header-banner.js',
-      code: '<script async src="https://cdn.example-ads.test/header-banner.js" data-zone="7771234"></script>',
-      desktopEnabled: true,
-      mobileEnabled: true
-    },
-    true
-  );
-  assert.equal(validVal.isValid, true);
-  assert.equal(validVal.errors.length, 0);
-
-  // Normalization strips site-wide scripts while preserving Vignette (12322670) & In-Page Push (12322744) in dedicated sections
-  const normalizedHeader = normalizeBelowHeaderAdConfig(
-    {
-      ...DEFAULT_BELOW_HEADER_AD,
-      enabled: true,
-      adFormat: 'code',
-      zoneId: '12322670',
-      scriptUrl: 'https://n6wxm.com/vignette.min.js',
-      code: vignetteInHeader
-    },
-    true
-  );
-  assert.equal(normalizedHeader.code, '');
-  assert.equal(normalizedHeader.zoneId, '');
-  assert.equal(normalizedHeader.scriptUrl, '');
-  assert.equal(isBelowHeaderAdRenderable(normalizedHeader), false);
-
-  const normalizedPayload = normalizeAdsSettingsPayload({
-    ...DEFAULT_ADS_SETTINGS,
-    masterEnabled: true,
-    vignetteAd: {
-      ...DEFAULT_MONETAG_VIGNETTE_CONFIG,
-      enabled: true,
-      zoneId: VERIFIED_MONETAG_PRESETS.vignette.zoneId,
-      scriptUrl: VERIFIED_MONETAG_PRESETS.vignette.scriptUrl
-    },
-    inPagePushAd: {
-      ...DEFAULT_MONETAG_IN_PAGE_PUSH_CONFIG,
-      enabled: true,
-      zoneId: VERIFIED_MONETAG_PRESETS.inPagePush.zoneId,
-      scriptUrl: VERIFIED_MONETAG_PRESETS.inPagePush.scriptUrl
-    },
-    belowHeaderAd: {
-      ...DEFAULT_BELOW_HEADER_AD,
-      enabled: true,
-      adFormat: 'code',
-      zoneId: '12322670',
-      scriptUrl: 'https://n6wxm.com/vignette.min.js',
-      code: vignetteInHeader
-    }
-  });
-  assert.equal(normalizedPayload.vignetteAd?.zoneId, '12322670');
-  assert.equal(normalizedPayload.inPagePushAd?.zoneId, '12322744');
-  assert.equal(normalizedPayload.belowHeaderAd?.code, '');
-
-  const misplacementDiag = detectMisplacedMonetagAds({
-    belowHeaderAd: {
-      ...DEFAULT_BELOW_HEADER_AD,
-      enabled: true,
-      adFormat: 'code',
-      code: pushInHeader
-    }
-  });
-  assert.equal(misplacementDiag.vignetteOrPushInBelowHeader, true);
-
-  // 3. JSDOM runtime verification: isolation, empty collapse, deduplication, desktop/mobile visibility, and coexistence
-  const dom = new JSDOM('<!doctype html><html><head></head><body><div id="root"></div></body></html>', {
-    url: 'https://isezerano.online/blog/sample-article',
-    runScripts: 'outside-only'
-  });
-
-  const prevWindow = (globalThis as any).window;
-  const prevDocument = (globalThis as any).document;
-  const prevMutationObserver = (globalThis as any).MutationObserver;
-  const prevResizeObserver = (globalThis as any).ResizeObserver;
-  const prevLocalStorage = (globalThis as any).localStorage;
-  const prevSessionStorage = (globalThis as any).sessionStorage;
-  const prevFetch = (globalThis as any).fetch;
-  const prevCSS = (globalThis as any).CSS;
-
-  let activeTestSettings: AdsSettings = {
-    ...DEFAULT_ADS_SETTINGS,
-    masterEnabled: true,
-    belowHeaderAd: {
-      ...DEFAULT_BELOW_HEADER_AD,
-      enabled: true,
-      adFormat: 'code',
-      zoneId: '12322670',
-      scriptUrl: 'https://n6wxm.com/vignette.min.js',
-      code: vignetteInHeader,
-      desktopEnabled: true,
-      mobileEnabled: true
-    }
-  };
-
-  const toFirestoreRestFields = (val: any): any => {
-    if (val === null || val === undefined) return { nullValue: null };
-    if (typeof val === 'boolean') return { booleanValue: val };
-    if (typeof val === 'number') return Number.isInteger(val) ? { integerValue: String(val) } : { doubleValue: val };
-    if (typeof val === 'string') return { stringValue: val };
-    if (Array.isArray(val)) return { arrayValue: { values: val.map(toFirestoreRestFields) } };
-    if (typeof val === 'object') {
-      const fields: Record<string, any> = {};
-      for (const [k, v] of Object.entries(val)) {
-        if (v !== undefined) fields[k] = toFirestoreRestFields(v);
-      }
-      return { mapValue: { fields } };
-    }
-    return { stringValue: String(val) };
-  };
-
-  const memSession = new Map<string, string>();
-  (globalThis as any).window = dom.window;
-  (globalThis as any).document = dom.window.document;
-  (globalThis as any).MutationObserver = dom.window.MutationObserver;
-  (globalThis as any).ResizeObserver = undefined;
-  (globalThis as any).CSS = { escape: (v: string) => v };
-  (globalThis as any).localStorage = {
-    getItem: (key: string) =>
-      key === 'isezerano_ads_settings' ? JSON.stringify(activeTestSettings) : null,
-    setItem: () => undefined,
-    removeItem: () => undefined
-  };
-  (globalThis as any).sessionStorage = {
-    getItem: (k: string) => memSession.get(k) ?? null,
-    setItem: (k: string, v: string) => {
-      memSession.set(k, v);
-    },
-    removeItem: (k: string) => {
-      memSession.delete(k);
-    }
-  };
-  (globalThis as any).fetch = async () => ({
-    ok: true,
-    json: async () => ({ fields: toFirestoreRestFields(activeTestSettings).mapValue.fields })
-  });
-
-  const container = dom.window.document.getElementById('root')!;
-  const root = createRoot(container);
-
-  try {
-    (dom.window as any).innerWidth = 1280;
-    const syncedLegacy = await getAdsSettings(true);
-    assert.equal(wasBelowHeaderOverlayStripped(), true);
-    assert.equal(syncedLegacy.belowHeaderAd?.code, '');
-
-    // Render valid header banner script + below_article Direct Link Card side by side
-    activeTestSettings = {
-      ...DEFAULT_ADS_SETTINGS,
-      masterEnabled: true,
-      belowHeaderAd: {
-        ...DEFAULT_BELOW_HEADER_AD,
-        enabled: true,
-        adFormat: 'code',
-        zoneId: '7778889',
-        scriptUrl: 'https://cdn.example-ads.test/header-zone.js',
-        code: '<script async src="https://cdn.example-ads.test/header-zone.js" data-zone="7778889"></script>',
-        desktopEnabled: true,
-        mobileEnabled: true,
-        label: 'Sponsored'
-      },
-      belowArticleAd: {
-        ...DEFAULT_BELOW_ARTICLE_AD,
-        enabled: true,
-        adFormat: 'direct_link',
-        desktopEnabled: true,
-        mobileEnabled: true,
-        directLinkCard: {
-          directLinkUrl: 'https://uplcm.com/4/12329910',
-          headline: 'Below Article Partner',
-          description: 'Independent from Header Banner.',
-          thumbnailUrl: '',
-          ctaText: 'Learn More',
-          disclosureLabel: 'Sponsored'
-        }
-      }
-    };
-    await getAdsSettings(true);
-    assert.equal(wasBelowHeaderOverlayStripped(), false);
-
+    // Direct Link Card with https://uplcm.com/4/12329910 renders cleanly without placeholder <img>
     root.render(
-      React.createElement(
-        React.Fragment,
-        null,
-        React.createElement(AdSlot, { placement: 'below_header' }),
-        React.createElement(AdSlot, { placement: 'below_article', articleKey: 'header-coexist-post' })
-      )
-    );
-    await new Promise((r) => setTimeout(r, 120));
-
-    // Must never inject vignette.min.js into header slot, and header script executes once (deduplicated)
-    const headerWrapper = container.querySelector('[data-ad-placement="below_header"]')!;
-    assert.ok(headerWrapper);
-    const headerScripts = dom.window.document.querySelectorAll('script[src="https://cdn.example-ads.test/header-zone.js"]');
-    assert.equal(headerScripts.length, 1, 'Header script must execute at most once');
-    assert.equal(dom.window.document.querySelectorAll('script[src*="vignette.min.js"]').length, 0);
-
-    // Dispatch error event on external banner script -> collapses cleanly with zero blank space & reports error telemetry
-    const headerScriptEl = headerScripts[0] as HTMLScriptElement;
-    headerScriptEl.dispatchEvent(new dom.window.Event('error'));
-    await new Promise((r) => setTimeout(r, 60));
-    assert.equal(headerWrapper.getAttribute('data-ad-fill'), 'empty');
-    assert.equal(
-      headerWrapper.classList.contains('hidden'),
-      true,
-      'Empty/errored Header Banner must collapse cleanly with zero blank space'
-    );
-    assert.equal(getAdRuntimeSnapshot().below_header?.scriptStatus, 'error');
-    assert.equal(getAdRuntimeSnapshot().below_header?.domFilled, false);
-    assert.equal(getAdRuntimeSnapshot().below_article?.domFilled, true, 'Below-Article Direct Link must stay intact');
-
-    // Switch Header Banner to Direct Link Card with desktopEnabled=true, mobileEnabled=false and verify viewport switch
-    activeTestSettings = {
-      ...activeTestSettings,
-      belowHeaderAd: {
-        ...DEFAULT_BELOW_HEADER_AD,
-        enabled: true,
-        adFormat: 'direct_link',
-        desktopEnabled: true,
-        mobileEnabled: false,
-        directLinkCard: {
-          directLinkUrl: 'https://uplcm.com/4/9876543',
-          headline: 'Header Sponsor Feature',
-          description: 'Responsive bounded header sponsored card.',
-          thumbnailUrl: '',
-          ctaText: 'Visit Sponsor',
-          disclosureLabel: 'Sponsored'
+      React.createElement(InArticleAdSlot, {
+        slotId: 'slot1',
+        articleId: 'post-truth-check',
+        slotConfig: {
+          ...DEFAULT_IN_ARTICLE_ADS_SETTINGS.slot1,
+          enabled: true,
+          adFormat: 'direct_link',
+          directLinkCard: {
+            directLinkUrl: 'https://uplcm.com/4/12329910',
+            headline: 'Clean Partner Banner',
+            description: 'No fake thumbnail or external ad request.',
+            thumbnailUrl: 'https://example.com/fake.jpg',
+            ctaText: 'Visit Now',
+            disclosureLabel: 'Sponsored'
+          }
         }
-      }
-    };
-    await getAdsSettings(true);
+      })
+    );
     await new Promise((r) => setTimeout(r, 80));
-    assert.ok(container.querySelector('[data-testid="ad-slot-card-below_header"]'));
-    assert.equal(getAdRuntimeSnapshot().below_header?.domFilled, true);
-
-    // Resize to mobile (375px): mobileEnabled=false must hide Header Banner while keeping Below-Article visible
-    (dom.window as any).innerWidth = 375;
-    dom.window.dispatchEvent(new dom.window.Event('resize'));
-    await new Promise((r) => setTimeout(r, 80));
-    assert.equal(container.querySelector('[data-testid="ad-slot-card-below_header"]'), null);
-    assert.ok(container.querySelector('[data-testid="ad-slot-card-below_article"]'));
+    const directCardEl = container.querySelector('[data-testid="in-article-ad-slot1"]')!;
+    assert.equal(directCardEl.getAttribute('data-ad-format'), 'direct_link');
+    assert.equal(directCardEl.querySelectorAll('img').length, 0);
+    assert.equal(getAdRuntimeSnapshot().inArticle_slot1?.adRequestMade, false);
+    assert.equal(getAdRuntimeSnapshot().inArticle_slot1?.domFilled, true);
   } finally {
     root.unmount();
     await new Promise((r) => setTimeout(r, 20));
@@ -2344,13 +1713,11 @@ async function testHeaderBannerRestorationIsolationAndRuntime(): Promise<void> {
     (globalThis as any).document = prevDocument;
     (globalThis as any).MutationObserver = prevMutationObserver;
     (globalThis as any).ResizeObserver = prevResizeObserver;
-    (globalThis as any).localStorage = prevLocalStorage;
     (globalThis as any).sessionStorage = prevSessionStorage;
-    (globalThis as any).fetch = prevFetch;
     (globalThis as any).CSS = prevCSS;
   }
 
-  console.log('✓ 12. Header Banner Admin restoration, overlay/popunder isolation, empty collapse, device targeting & telemetry verified');
+  console.log('✓ 10. Removed below_header & below_article verified; preserved Monetag Vignette/In-Page Push/In-Article & DOM telemetry passed');
 }
 
 async function runSuite(): Promise<void> {
@@ -2360,12 +1727,10 @@ async function runSuite(): Promise<void> {
   testSsrRenderingAndSeoNonMutation();
   testAdminControlsAndSecurityWiring();
   await testGlobalAdScriptsVignetteAndPreviewSuppressionRuntime();
-  await testHeaderFooterAndInArticleRuntimeExecution();
+  await testFooterAndInArticleRuntimeExecution();
   await testMonetagDirectLinkCardsAndLegacyMigration();
   await testAuditRepairsValidationMisplacementAndRuntimeReloads();
-  await testBelowArticleBannerAndTruthfulTelemetryRuntime();
-  await testFinalAdsConfigurationAuditAndTelemetryRepairs();
-  await testHeaderBannerRestorationIsolationAndRuntime();
+  await testRemovedHeaderAndBelowArticlePlacementsWithPreservedMonetag();
   console.log('\nALL MONETAG & IN-ARTICLE ADVERTISING TESTS PASSED!');
 }
 

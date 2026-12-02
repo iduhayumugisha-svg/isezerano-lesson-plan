@@ -65,7 +65,10 @@ function testAdsDisplayNormalization(): void {
   console.log('✓ 1. AdsDisplaySettings clamping and normalization verified');
 }
 
-async function testAdSlotBelowHeaderAndAboveFooterSizing(): Promise<void> {
+async function testAdSlotAboveFooterSizingAndHeaderRemoval(): Promise<void> {
+  const appSrc = fs.readFileSync(path.resolve('src/App.tsx'), 'utf8');
+  assert.doesNotMatch(appSrc, /placement="below_header"/, 'below_header AdSlot must be removed from App.tsx');
+
   const store = new Map<string, string>();
   const prevLocalStorage = (globalThis as any).localStorage;
   (globalThis as any).localStorage = {
@@ -77,7 +80,7 @@ async function testAdSlotBelowHeaderAndAboveFooterSizing(): Promise<void> {
   try {
     const { AdSlot } = await import('../src/components/AdSlot');
 
-    // 1. Disabled below_header collapses cleanly with zero layout footprint
+    // 1. Disabled above_footer collapses cleanly with zero layout footprint
     store.set(
       'isezerano_ads_settings',
       JSON.stringify({
@@ -90,19 +93,11 @@ async function testAdSlotBelowHeaderAndAboveFooterSizing(): Promise<void> {
           marginX: 24,
           paddingPx: 16
         },
-        belowHeaderAd: {
+        aboveFooterAd: {
           enabled: false,
           type: 'banner',
-          imageUrl: 'https://example.com/header-ad.png',
-          linkUrl: 'https://example.com/sponsor',
-          altText: 'Header Ad',
-          label: 'Sponsored Content'
-        },
-        aboveFooterAd: {
-          enabled: true,
-          type: 'banner',
-          imageUrl: 'https://example.com/footer-banner.png',
-          linkUrl: 'https://example.com/sponsor',
+          imageUrl: 'https://cdn.isezerano.online/ads/footer-banner.png',
+          linkUrl: 'https://uplcm.com/4/12329910',
           altText: 'Footer Banner',
           label: 'Sponsored Content'
         },
@@ -111,12 +106,12 @@ async function testAdSlotBelowHeaderAndAboveFooterSizing(): Promise<void> {
       })
     );
 
-    const disabledBelowHeaderHtml = renderToString(
-      React.createElement(AdSlot, { placement: 'below_header' })
+    const disabledAboveFooterHtml = renderToString(
+      React.createElement(AdSlot, { placement: 'above_footer' })
     );
-    assert.equal(disabledBelowHeaderHtml, '', 'disabled below_header placement must collapse cleanly');
+    assert.equal(disabledAboveFooterHtml, '', 'disabled above_footer placement must collapse cleanly');
 
-    // 2. Enabled below_header renders responsively with displaySettings
+    // 2. Enabled above_footer banner renders responsively with displaySettings
     store.set(
       'isezerano_ads_settings',
       JSON.stringify({
@@ -129,19 +124,11 @@ async function testAdSlotBelowHeaderAndAboveFooterSizing(): Promise<void> {
           marginX: 24,
           paddingPx: 16
         },
-        belowHeaderAd: {
-          enabled: true,
-          type: 'banner',
-          imageUrl: 'https://example.com/header-ad.png',
-          linkUrl: 'https://example.com/sponsor',
-          altText: 'Header Ad',
-          label: 'Sponsored Content'
-        },
         aboveFooterAd: {
           enabled: true,
           type: 'banner',
-          imageUrl: 'https://example.com/footer-banner.png',
-          linkUrl: 'https://example.com/sponsor',
+          imageUrl: 'https://cdn.isezerano.online/ads/footer-banner.png',
+          linkUrl: 'https://uplcm.com/4/12329910',
           altText: 'Footer Banner',
           label: 'Sponsored Content'
         },
@@ -149,16 +136,6 @@ async function testAdSlotBelowHeaderAndAboveFooterSizing(): Promise<void> {
         updatedBy: 'admin'
       })
     );
-
-    const enabledBelowHeaderHtml = renderToString(
-      React.createElement(AdSlot, { placement: 'below_header' })
-    );
-    assert.match(enabledBelowHeaderHtml, /data-ad-placement="below_header"[^>]*margin-top:20px;margin-bottom:20px/);
-    assert.match(
-      enabledBelowHeaderHtml,
-      /data-testid="ad-slot-sized-below_header"[^>]*width:78%;max-width:860px/
-    );
-    assert.match(enabledBelowHeaderHtml, /object-contain/);
 
     const aboveFooterBannerHtml = renderToString(
       React.createElement(AdSlot, { placement: 'above_footer' })
@@ -191,7 +168,7 @@ async function testAdSlotBelowHeaderAndAboveFooterSizing(): Promise<void> {
         aboveFooterAd: {
           enabled: true,
           type: 'code',
-          code: '<iframe width="728" height="90" src="https://example.com/ad.html"></iframe>',
+          code: '<iframe width="728" height="90" src="https://cdn.isezerano.online/ads/ad.html"></iframe>',
           label: 'Sponsored Content'
         },
         updatedAt: '2026-11-20T00:00:00.000Z',
@@ -211,7 +188,7 @@ async function testAdSlotBelowHeaderAndAboveFooterSizing(): Promise<void> {
     (globalThis as any).localStorage = prevLocalStorage;
   }
 
-  console.log('✓ 2. below_header (collapse + enabled render) & above_footer (banner + code) display sizing verified');
+  console.log('✓ 2. removed below_header & above_footer (collapse + banner + code) display sizing verified');
 }
 
 function testAdminControlsPersistenceAndSafetyWiring(): void {
@@ -246,7 +223,7 @@ function testAdminControlsPersistenceAndSafetyWiring(): void {
 
 async function runSuite(): Promise<void> {
   testAdsDisplayNormalization();
-  await testAdSlotBelowHeaderAndAboveFooterSizing();
+  await testAdSlotAboveFooterSizingAndHeaderRemoval();
   testAdminControlsPersistenceAndSafetyWiring();
   console.log('\nALL DISPLAY SIZE CONTROLS SUITE TESTS PASSED!');
 }

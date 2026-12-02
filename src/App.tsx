@@ -328,9 +328,6 @@ function AppContent() {
         />
       </div>
 
-      {/* Header Advertising Area (natural scroll flow below sticky header; collapses when disabled/empty) */}
-      <AdSlot placement="below_header" className="no-print" />
-
       {/* 2. Natural Document Flow Main Body */}
       <main className="flex-1 w-full min-w-0 relative z-0">
         {/* PUBLIC PAGE 1: Online Newspaper Homepage (Default opening page at /) */}

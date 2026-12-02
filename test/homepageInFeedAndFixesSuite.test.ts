@@ -199,12 +199,6 @@ async function testRuntimeMonetagExecutionAndContainerPopunderBlocking(): Promis
       mobileEnabled: true,
       desktopEnabled: true
     },
-    belowHeaderAd: {
-      enabled: true,
-      type: 'code',
-      label: 'Advertisement',
-      code: `<div class="monetag-hdr"><script src="https://cdn.example.com/header-native.js"></script></div>`
-    },
     aboveFooterAd: {
       enabled: true,
       type: 'code',
@@ -268,7 +262,6 @@ async function testRuntimeMonetagExecutionAndContainerPopunderBlocking(): Promis
         null,
         React.createElement(MonetagVignetteBanner, { currentPage: 'home' }),
         React.createElement(GlobalAdScripts, { currentPage: 'home' }),
-        React.createElement(AdSlot, { placement: 'below_header' }),
         React.createElement(AdSlot, { placement: 'above_footer' }),
         React.createElement(InArticleAdSlot, {
           slotId: 'slot1',
@@ -320,9 +313,8 @@ async function testRuntimeMonetagExecutionAndContainerPopunderBlocking(): Promis
       'Unauthorized quge5.com popunder must stay blocked when onclickAd is disabled'
     );
 
-    // Pure popunder In-Article slot collapses; Header, Above Footer & Homepage In-Feed render safe native banners
+    // Pure popunder In-Article slot collapses; Above Footer & Homepage In-Feed render safe native banners
     assert.equal(container.querySelector('[data-testid="in-article-ad-slot1"]'), null);
-    assert.ok(container.querySelector('[data-ad-placement="below_header"] .monetag-hdr script'));
     assert.ok(container.querySelector('[data-ad-placement="above_footer"] .safe-footer script[src="https://cdn.example.com/footer-native.js"]'));
     const feedSlot = container.querySelector('[data-testid="homepage-in-feed-ad-slot1"]');
     assert.ok(feedSlot);
@@ -549,7 +541,7 @@ function testAdminUiMonetagAndCommentRulesAudit(): void {
   assert.match(adminFeedHtml, /Advertisement/);
 
   const adsMgrSrc = fs.readFileSync(path.resolve('src/components/AdsManager.tsx'), 'utf8');
-  assert.match(adsMgrSrc, /1\. Header Advertising Area/);
+  assert.doesNotMatch(adsMgrSrc, /ads-below-header-manager|ads-below-article-manager|1\. Header Advertising Area/);
   assert.match(adsMgrSrc, /2\. Above Website Footer/);
   assert.match(adsMgrSrc, /Monetag Vignette Banner/);
   assert.match(adsMgrSrc, /<InArticleAdManagerSection/);
@@ -771,14 +763,12 @@ function testAdsManagerSaveReloadNormalizationWithMonetag(): void {
     monetagInPagePushTag
   );
 
-  // AdsManager normalizes Vignette, In-Page Push, Onclick, Header & Footer configs cleanly
+  // AdsManager normalizes Vignette, In-Page Push, Onclick & Footer configs cleanly
   const adsMgrSrc = fs.readFileSync(path.resolve('src/components/AdsManager.tsx'), 'utf8');
   assert.match(adsMgrSrc, /normalizeStandardAdSlotConfig\(/);
   assert.match(adsMgrSrc, /normalizeVignetteAdConfig\(/);
   assert.match(adsMgrSrc, /normalizeInPagePushAdConfig\(/);
   assert.match(adsMgrSrc, /normalizeOnclickAdConfig\(/);
-  const stdNormalizeCalls = adsMgrSrc.match(/normalizeStandardAdSlotConfig\(/g) || [];
-  assert.ok(stdNormalizeCalls.length >= 2);
 
   console.log('✓ 6. Monetag scripts preserved & AdsManager save/reload normalization verified');
 }

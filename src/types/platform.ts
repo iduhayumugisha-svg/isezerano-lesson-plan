@@ -85,7 +85,7 @@ export const normalizeAdsDisplaySettings = (
 };
 
 // ==================== ADS TYPES ====================
-export type AdPlacement = 'below_header' | 'below_article' | 'above_footer';
+export type AdPlacement = 'above_footer';
 export type AdType = 'code' | 'banner';
 export type AdProviderId = 'monetag' | 'other';
 export type InArticleAdSlotKey = 'slot1' | 'slot2' | 'slot3';
@@ -326,46 +326,8 @@ export const DEFAULT_MONETAG_ONCLICK_CONFIG: MonetagOnclickConfig = {
   desktopEnabled: true
 };
 
-export const DEFAULT_BELOW_HEADER_AD: AdSlotConfig = {
-  enabled: false,
-  type: 'code',
-  provider: 'monetag',
-  providerLabel: '',
-  adFormat: 'code',
-  zoneId: '',
-  scriptUrl: '',
-  code: '',
-  imageUrl: '',
-  linkUrl: '',
-  altText: 'Advertisement',
-  directLinkCard: createDefaultInArticleDirectLinkCardConfig(),
-  mobileEnabled: true,
-  desktopEnabled: true,
-  label: 'Advertisement'
-};
-
-export const DEFAULT_BELOW_ARTICLE_AD: AdSlotConfig = {
-  enabled: false,
-  type: 'code',
-  provider: 'monetag',
-  providerLabel: '',
-  adFormat: 'code',
-  zoneId: '',
-  scriptUrl: '',
-  code: '',
-  imageUrl: '',
-  linkUrl: '',
-  altText: 'Advertisement',
-  directLinkCard: createDefaultInArticleDirectLinkCardConfig(),
-  mobileEnabled: true,
-  desktopEnabled: true,
-  label: 'Advertisement'
-};
-
 export interface AdsSettings {
   masterEnabled: boolean; // Master toggle: false by default
-  belowHeaderAd?: AdSlotConfig;
-  belowArticleAd?: AdSlotConfig;
   aboveFooterAd: AdSlotConfig;
   vignetteAd?: MonetagVignetteConfig;
   inPagePushAd?: MonetagInPagePushConfig;
@@ -380,8 +342,6 @@ export interface AdsSettings {
 
 export const DEFAULT_ADS_SETTINGS: AdsSettings = {
   masterEnabled: false,
-  belowHeaderAd: DEFAULT_BELOW_HEADER_AD,
-  belowArticleAd: DEFAULT_BELOW_ARTICLE_AD,
   aboveFooterAd: {
     enabled: false,
     type: 'banner',
