@@ -322,7 +322,15 @@ export const updateBlogPostSeo = (
 
   const { fullTitle } = resolveSiteBrandingSeo(branding);
   const pageTitle = `${post.title} – ${fullTitle}`;
-  const postUrl = `${BASE_URL}/blog/${encodeURIComponent(post.slug || post.id)}`;
+  const rawPostSlugInput = String(post.slug || post.id || 'article')
+    .split('?')[0]
+    .split('#')[0]
+    .trim()
+    .replace(/^\/+|\/+$/g, '')
+    .replace(/^blog\//i, '')
+    .replace(/\.html$/i, '') || 'article';
+  const articleDisplayUrl = `isezerano.online/blog/${encodeURIComponent(rawPostSlugInput)}`;
+  const postUrl = `https://${articleDisplayUrl}`;
   const rawThumb = getSingleArticleThumbnailUrl(post, effectiveDisallowedUrls);
   const thumb =
     rawThumb &&
@@ -344,15 +352,12 @@ export const updateBlogPostSeo = (
   const isPngDataUri = thumb.startsWith('data:image/png');
   const dataUriExt = isPngDataUri ? 'png' : 'jpg';
   const normalizedHttpsThumb = isValidHttpsImageUrl(thumb) ? normalizePublicImageUrl(thumb) : '';
-  const isHttpsWebp =
-    Boolean(normalizedHttpsThumb) &&
-    normalizedHttpsThumb.split('?')[0].split('#')[0].toLowerCase().endsWith('.webp');
+  const cleanHttpsPath = normalizedHttpsThumb.split('?')[0].split('#')[0].toLowerCase();
+  const httpsOutExt = cleanHttpsPath.endsWith('.png') ? 'png' : 'jpg';
   const candidateArticleImage = normalizedHttpsThumb
-    ? isHttpsWebp
-      ? `${BASE_URL}/og-blog/${encodeURIComponent(
-          `${rawSlug}-${computeSocialOgUint8ArrayHash8(new TextEncoder().encode(normalizedHttpsThumb))}.jpg`
-        )}`
-      : normalizedHttpsThumb
+    ? `${BASE_URL}/og-blog/${encodeURIComponent(
+        `${rawSlug}-${computeSocialOgUint8ArrayHash8(new TextEncoder().encode(normalizedHttpsThumb))}.${httpsOutExt}`
+      )}`
     : thumb.startsWith('data:image/') && !thumb.startsWith('data:image/svg+xml')
     ? `${BASE_URL}/og-blog/${encodeURIComponent(
         `${rawSlug}-${computeSocialOgDataUriHash8(thumb)}.${dataUriExt}`
@@ -368,7 +373,9 @@ export const updateBlogPostSeo = (
       : '';
   const isNeutralFallback = !resolvedArticleImage;
   const ogHttpsImage = isNeutralFallback
-    ? `${BASE_URL}/og-blog/article-neutral-fallback.png`
+    ? `${BASE_URL}/og-blog/${encodeURIComponent(
+        `${rawSlug}-${computeSocialOgUint8ArrayHash8(new TextEncoder().encode(articleDisplayUrl))}.png`
+      )}`
     : resolvedArticleImage;
 
   const inferMime = (url: string, rawThumbVal: string): string => {
@@ -376,7 +383,9 @@ export const updateBlogPostSeo = (
     if (rawThumbVal.startsWith('data:image/')) {
       return rawThumbVal.startsWith('data:image/png') ? 'image/png' : 'image/jpeg';
     }
-    if (isHttpsWebp) return 'image/jpeg';
+    if (normalizedHttpsThumb) {
+      return httpsOutExt === 'png' ? 'image/png' : 'image/jpeg';
+    }
     const clean = url.split('?')[0].split('#')[0].toLowerCase();
     if (clean.endsWith('.jpg') || clean.endsWith('.jpeg')) return 'image/jpeg';
     if (clean.endsWith('.png')) return 'image/png';

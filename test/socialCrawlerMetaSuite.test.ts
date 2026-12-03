@@ -11,7 +11,12 @@ import { JSDOM } from 'jsdom';
 import { createServerApp } from '../server.ts';
 import { prerenderStaticBlogDist } from '../scripts/prerenderBlogMeta.ts';
 import {
+  buildArticleOgDisplayUrl,
+  buildBottomUrlStripSvg,
+  buildNeutralArticleCardWithUrl,
+  buildOptimizedSocialImageAsset,
   clearOgMetaCache,
+  computeSocialOgHash8,
   fetchPublishedBlogPostsFromFirestore,
   fetchSinglePublishedPostBySlugFromFirestore,
   findPublishedPostBySlugOrId,
@@ -477,15 +482,18 @@ async function testCanonicalDomainEnforcementAcrossShareCopySeoAndSsr(): Promise
         assert.equal(canonicalEl?.getAttribute('href'), expectedUrl);
         assert.equal(ogUrlEl?.getAttribute('content'), expectedUrl);
         if (post.thumbnailUrl) {
-          assert.ok(ogImageEl?.getAttribute('content')?.startsWith('https://'));
+          assert.ok(ogImageEl?.getAttribute('content')?.startsWith('https://isezerano.online/og-blog/'));
           assert.equal(ogImageEl?.getAttribute('content')?.includes('firebaseapp.com'), false);
           assert.equal(ogImageEl?.getAttribute('content')?.includes('web.app'), false);
           assert.equal(ogImageEl?.getAttribute('content')?.includes('og-default.jpg'), false);
         } else {
+          const expectedNeutralHash = computeSocialOgHash8(
+            new TextEncoder().encode(buildArticleOgDisplayUrl(post, 'https://isezerano.online'))
+          );
           assert.equal(
             ogImageEl?.getAttribute('content'),
-            'https://isezerano.online/og-blog/article-neutral-fallback.png',
-            'Image-free article must use the deliberate neutral fallback PNG rather than generic banner'
+            `https://isezerano.online/og-blog/${post.slug}-${expectedNeutralHash}.png`,
+            'Image-free article must use a per-article URL-stamped neutral PNG card rather than generic banner'
           );
         }
         assert.ok(jsonLdEl?.textContent?.includes(expectedUrl));
@@ -715,17 +723,20 @@ async function testBrandingIsolationAndArticleSafety(): Promise<void> {
     'https://isezerano.online',
     null
   );
+  const expectedOnlyGenericNeutralUrl = `https://isezerano.online/og-blog/breaking-update-without-photo-${computeSocialOgHash8(
+    new TextEncoder().encode('isezerano.online/blog/breaking-update-without-photo')
+  )}.png`;
   assert.equal(
     extractMeta(renderedCleanHtml, 'property', 'og:image'),
-    'https://isezerano.online/og-blog/article-neutral-fallback.png'
+    expectedOnlyGenericNeutralUrl
   );
   assert.equal(
     extractMeta(renderedCleanHtml, 'property', 'og:image:secure_url'),
-    'https://isezerano.online/og-blog/article-neutral-fallback.png'
+    expectedOnlyGenericNeutralUrl
   );
   assert.equal(
     extractMeta(renderedCleanHtml, 'name', 'twitter:image'),
-    'https://isezerano.online/og-blog/article-neutral-fallback.png'
+    expectedOnlyGenericNeutralUrl
   );
 
   // 3. Homepage MAY use its valid HTTPS branding image, while Blog index / articles MUST NEVER inherit it
@@ -790,40 +801,49 @@ async function testBrandingIsolationAndArticleSafety(): Promise<void> {
       status: 'published'
     };
     updateBlogPostSeo(imageFreeOrSiteLogoArticle);
+    const expectedSiteLogoNeutralUrl = `https://isezerano.online/og-blog/article-must-not-inherit-site-logo-${computeSocialOgHash8(
+      new TextEncoder().encode('isezerano.online/blog/article-must-not-inherit-site-logo')
+    )}.png`;
     assert.equal(dom.window.document.querySelectorAll('meta[property="og:image"]').length, 1);
     assert.equal(
       dom.window.document.querySelector('meta[property="og:image"]')?.getAttribute('content'),
-      'https://isezerano.online/og-blog/article-neutral-fallback.png'
+      expectedSiteLogoNeutralUrl
     );
     assert.equal(
       dom.window.document.querySelector('meta[name="twitter:image"]')?.getAttribute('content'),
-      'https://isezerano.online/og-blog/article-neutral-fallback.png'
+      expectedSiteLogoNeutralUrl
     );
 
-    // Navigating to an article with an SVG image also falls back to neutral PNG, never SVG
+    // Navigating to an article with an SVG image also falls back to per-article URL-stamped neutral PNG, never SVG
     updateBlogPostSeo({
       ...imageFreeOrSiteLogoArticle,
       id: 'art_svg',
       slug: 'art-svg',
       thumbnailUrl: 'https://isezerano.online/icon.svg'
     });
+    const expectedSvgNeutralUrl = `https://isezerano.online/og-blog/art-svg-${computeSocialOgHash8(
+      new TextEncoder().encode('isezerano.online/blog/art-svg')
+    )}.png`;
     assert.equal(dom.window.document.querySelectorAll('meta[property="og:image"]').length, 1);
     assert.equal(
       dom.window.document.querySelector('meta[property="og:image"]')?.getAttribute('content'),
-      'https://isezerano.online/og-blog/article-neutral-fallback.png'
+      expectedSvgNeutralUrl
     );
 
-    // Navigating to an article with a real photo sets ONLY that article's image
+    // Navigating to an article with a real HTTPS photo routes it through its own /og-blog/<slug>-<hash8>.jpg 1200x630 URL-stamped card
     updateBlogPostSeo({
       ...imageFreeOrSiteLogoArticle,
       id: 'art_real',
       slug: 'art-real',
       thumbnailUrl: 'https://cdn.example.org/real-news-photo.jpg'
     });
+    const expectedRealHttpsOgUrl = `https://isezerano.online/og-blog/art-real-${computeSocialOgHash8(
+      new TextEncoder().encode('https://cdn.example.org/real-news-photo.jpg')
+    )}.jpg`;
     assert.equal(dom.window.document.querySelectorAll('meta[property="og:image"]').length, 1);
     assert.equal(
       dom.window.document.querySelector('meta[property="og:image"]')?.getAttribute('content'),
-      'https://cdn.example.org/real-news-photo.jpg'
+      expectedRealHttpsOgUrl
     );
   } finally {
     setRegisteredWebsiteLogoUrl('');
@@ -943,13 +963,16 @@ async function testGlobalSeoReliabilityAndProtection(): Promise<void> {
   assert.equal(isGenericBrandingAssetUrl(homepageResolved.publicUrl), true);
 
   const missingImgHtml = renderBlogArticleHtml(templateHtml, missingImagePost, 'https://isezerano.online', null);
+  const expectedMissingNeutralUrl = `https://isezerano.online/og-blog/public-advisory-without-image-${computeSocialOgHash8(
+    new TextEncoder().encode('isezerano.online/blog/public-advisory-without-image')
+  )}.png`;
   assert.equal(
     extractMeta(missingImgHtml, 'property', 'og:image'),
-    'https://isezerano.online/og-blog/article-neutral-fallback.png'
+    expectedMissingNeutralUrl
   );
   assert.equal(
     extractMeta(missingImgHtml, 'name', 'twitter:image'),
-    'https://isezerano.online/og-blog/article-neutral-fallback.png'
+    expectedMissingNeutralUrl
   );
 
   // 4. Static prerender includes old + new + site-logo, writes slug + id + _docId HTML, and refreshes on update
@@ -1164,21 +1187,24 @@ async function testGenericArticleDescriptionAndImagePermanentRemoval(): Promise<
   const cleanEmptyHtml = renderBlogArticleHtml(templateHtml, emptyDescNoImgPost, 'https://isezerano.online', null, {
     disallowedUrls: [realSiteLogo.dataUri]
   });
+  const expectedEmptyNeutralUrl = `https://isezerano.online/og-blog/headline-only-notice-${computeSocialOgHash8(
+    new TextEncoder().encode('isezerano.online/blog/headline-only-notice')
+  )}.png`;
   assert.equal(extractMeta(cleanEmptyHtml, 'name', 'description'), null);
   assert.equal(extractMeta(cleanEmptyHtml, 'property', 'og:description'), null);
   assert.equal(extractMeta(cleanEmptyHtml, 'name', 'twitter:description'), null);
   assert.equal(
     extractMeta(cleanEmptyHtml, 'property', 'og:image'),
-    'https://isezerano.online/og-blog/article-neutral-fallback.png'
+    expectedEmptyNeutralUrl
   );
   assert.equal(
     extractMeta(cleanEmptyHtml, 'name', 'twitter:image'),
-    'https://isezerano.online/og-blog/article-neutral-fallback.png'
+    expectedEmptyNeutralUrl
   );
   assert.equal(cleanEmptyHtml.includes('Independent digital news'), false);
   assert.equal(cleanEmptyHtml.includes('site-logo-'), false);
 
-  // 3. Client updateBlogPostSeo removes stale/duplicate generic description & replaces stale image with neutral fallback
+  // 3. Client updateBlogPostSeo removes stale/duplicate generic description & replaces stale image with per-article URL-stamped neutral card
   const dom = new JSDOM(
     '<!doctype html><html><head>' +
       `<meta name="description" content="${unprefixedGenericDesc}" />` +
@@ -1202,15 +1228,15 @@ async function testGenericArticleDescriptionAndImagePermanentRemoval(): Promise<
     assert.equal(dom.window.document.querySelectorAll('meta[property="og:image"]').length, 1);
     assert.equal(
       dom.window.document.querySelector('meta[property="og:image"]')?.getAttribute('content'),
-      'https://isezerano.online/og-blog/article-neutral-fallback.png'
+      expectedEmptyNeutralUrl
     );
     assert.equal(
       dom.window.document.querySelector('meta[name="twitter:image"]')?.getAttribute('content'),
-      'https://isezerano.online/og-blog/article-neutral-fallback.png'
+      expectedEmptyNeutralUrl
     );
     const jsonLd = JSON.parse(dom.window.document.getElementById('blog-post-schema-jsonld')?.textContent || '{}');
     assert.equal(jsonLd.description, undefined);
-    assert.deepEqual(jsonLd.image, ['https://isezerano.online/og-blog/article-neutral-fallback.png']);
+    assert.deepEqual(jsonLd.image, [expectedEmptyNeutralUrl]);
   } finally {
     setRegisteredWebsiteLogoUrl('');
     dom.window.close();
@@ -1332,17 +1358,20 @@ async function testOldBannerAndPhraseCannotLeakIntoArticles(): Promise<void> {
     { platformTitle: 'ISEZERANO', websiteDescription: 'Independent Digital News and Updates' },
     { disallowedUrls: [currentLogo.dataUri] }
   );
+  const expectedNoticeNeutralUrl = `https://isezerano.online/og-blog/official-community-notice-${computeSocialOgHash8(
+    new TextEncoder().encode('isezerano.online/blog/official-community-notice')
+  )}.png`;
   assert.equal(
     extractMeta(ssrNoImgHtml, 'property', 'og:image'),
-    'https://isezerano.online/og-blog/article-neutral-fallback.png'
+    expectedNoticeNeutralUrl
   );
   assert.equal(
     extractMeta(ssrNoImgHtml, 'property', 'og:image:secure_url'),
-    'https://isezerano.online/og-blog/article-neutral-fallback.png'
+    expectedNoticeNeutralUrl
   );
   assert.equal(
     extractMeta(ssrNoImgHtml, 'name', 'twitter:image'),
-    'https://isezerano.online/og-blog/article-neutral-fallback.png'
+    expectedNoticeNeutralUrl
   );
   assert.equal(ssrNoImgHtml.includes('ISEZERANO%20Online'), false);
   assert.equal(ssrNoImgHtml.includes('Independent Digital News and Updates'), false);
@@ -1780,28 +1809,44 @@ async function testWebpTranscodeSmallAndPortraitSocialCards(): Promise<void> {
       assert.equal(sniffImageMimeFromBuffer(imgBuf)?.mimeType, 'image/jpeg');
       assert.deepEqual(readImageDimensionsFromBuffer(imgBuf, 'image/jpeg'), { width: 1200, height: 630 });
 
-      // Specifically inspect the 255x197 framed card center vs outer blurred background:
-      // Center pixel (600, 315) must remain the preserved bright yellow marker, and top frame bar (600, 210) must be crisp white matte (#f8fafc)
+      // Specifically inspect the 255x197 framed card center, matte frame, outer backdrop, and bottom URL strip:
+      // With a 56px bottom strip, usableH = 574; frameTop = 171, imgTop = 189..386
       if (p.id === 'real_255_webp_reb') {
         const { data: pxData, info } = await sharp(imgBuf).raw().toBuffer({ resolveWithObject: true });
         assert.equal(info.width, 1200);
         assert.equal(info.height, 630);
-        const centerIdx = (315 * 1200 + 600) * 3;
+        const centerIdx = (285 * 1200 + 600) * 3;
         assert.ok(pxData[centerIdx] > 200 && pxData[centerIdx + 1] > 170 && pxData[centerIdx + 2] < 80, 'Center 255x197 content must remain crisp');
-        // Just outside the 197px tall image (at y = 315 - 104 = 211) lies the crisp light frame matte (#f8fafc)
-        const matteIdx = (211 * 1200 + 600) * 3;
+        // Just above the 197px tall image (at y = 178 inside y=171..188) lies the crisp light frame matte (#f8fafc)
+        const matteIdx = (178 * 1200 + 600) * 3;
         assert.ok(pxData[matteIdx] > 220 && pxData[matteIdx + 1] > 220 && pxData[matteIdx + 2] > 220, '255x197 image must sit in a crisp unstretched matte frame');
         // Far outer corner (50, 50) lies on the darkened blurred backdrop (dark green/slate, never white)
         const bgIdx = (50 * 1200 + 50) * 3;
         assert.ok(pxData[bgIdx] < 100 && pxData[bgIdx + 1] < 120, 'Outer backdrop must be darkened atmospheric blur');
+        // Bottom URL strip bar is dark & contains bright legible URL text pixels
+        const stripEdgeIdx = (624 * 1200 + 50) * 3;
+        assert.ok(pxData[stripEdgeIdx] < 45 && pxData[stripEdgeIdx + 1] < 45 && pxData[stripEdgeIdx + 2] < 55, 'Bottom strip background must be dark');
+        let brightTextPixels = 0;
+        for (let y = 582; y <= 622; y++) {
+          for (let x = 250; x < 950; x++) {
+            const idx = (y * 1200 + x) * 3;
+            if (pxData[idx] > 190 && pxData[idx + 1] > 190 && pxData[idx + 2] > 190) {
+              brightTextPixels++;
+            }
+          }
+        }
+        assert.ok(brightTextPixels > 120, `Expected crisp rendered URL text pixels in bottom strip, saw ${brightTextPixels}`);
       }
 
-      // Specifically verify portrait 953x1200 keeps top red stripe intact inside frame instead of cropping head
+      // Specifically verify portrait 953x1200 keeps top red stripe intact inside frame instead of cropping head,
+      // and sits cleanly above the dark bottom URL strip
       if (p.id === 'real_portrait_jpg') {
         const { data: pxData } = await sharp(imgBuf).raw().toBuffer({ resolveWithObject: true });
-        // Scaled portrait is ~442x556 centered at y = 37..593; top stripe inside portrait appears near y = 55
+        // Scaled portrait fits cleanly above 56px bottom strip (frameTop=23, imgTop=35); top stripe appears near y=55
         const topStripeIdx = (55 * 1200 + 600) * 3;
         assert.ok(pxData[topStripeIdx] > 160 && pxData[topStripeIdx + 1] < 90, 'Portrait top subject must not be cropped off');
+        const stripCornerIdx = (624 * 1200 + 40) * 3;
+        assert.ok(pxData[stripCornerIdx] < 45 && pxData[stripCornerIdx + 1] < 45 && pxData[stripCornerIdx + 2] < 55, 'Portrait card must include dark bottom URL strip');
       }
     }
 
@@ -1963,6 +2008,198 @@ async function testLiveSlugFallbackAndSyncWorkflow(): Promise<void> {
   console.log('✓ 12. Verified live Firestore slug fallback on stale cache & sync-blog-og workflow integrity');
 }
 
+async function testArticleUrlBottomStripOnSocialThumbnails(): Promise<void> {
+  // 1. Canonical article display URL construction (clean domain, no tracking params, no generic homepage fallback)
+  assert.equal(
+    buildArticleOgDisplayUrl({ slug: 'example-article', id: 'id_1' }),
+    'isezerano.online/blog/example-article'
+  );
+  assert.equal(
+    buildArticleOgDisplayUrl('https://isezerano-news.firebaseapp.com/blog/example-article?utm_source=wa&fbclid=123#comments'),
+    'isezerano.online/blog/example-article'
+  );
+  assert.equal(
+    buildArticleOgDisplayUrl({ slug: 'inkuru-y-uburezi mu rwanda', id: 'id_2' }),
+    'isezerano.online/blog/inkuru-y-uburezi%20mu%20rwanda'
+  );
+
+  const longRwandanSlug =
+    'bizajya-batwara-igihe-kingana-iki-kugira-ngo-umuntu-wahinduye-umuyoboro-witumanaho-agaruke-ku-wo-yahozeho-mu-rwanda';
+  const longDisplayUrl = buildArticleOgDisplayUrl({ slug: longRwandanSlug, id: 'id_long' });
+  assert.equal(longDisplayUrl, `isezerano.online/blog/${longRwandanSlug}`);
+  assert.ok(longDisplayUrl.length > 125);
+
+  // 2. Bottom URL strip SVG sizing: 1 line for short/medium URLs, 2 balanced lines for 105+ char slugs
+  const shortStrip = buildBottomUrlStripSvg('isezerano.online/blog/example-article', 1200, 630);
+  assert.equal(shortStrip.stripHeight, 56);
+  const shortSvgStr = shortStrip.svgBuffer.toString('utf8');
+  assert.equal((shortSvgStr.match(/<text\b/g) || []).length, 1);
+  assert.equal(shortSvgStr.includes('isezerano.online/blog/example-article'), true);
+
+  const longStrip = buildBottomUrlStripSvg(longDisplayUrl, 1200, 630);
+  assert.equal(longStrip.stripHeight, 76);
+  const longSvgStr = longStrip.svgBuffer.toString('utf8');
+  assert.equal((longSvgStr.match(/<text\b/g) || []).length, 2);
+  const textParts = Array.from(longSvgStr.matchAll(/<text\b[^>]*>([^<]+)<\/text>/g)).map((m) => m[1]);
+  assert.equal(textParts.join(''), longDisplayUrl);
+
+  // 3. Two distinct articles sharing the EXACT same source image must emit unique URLs & visibly distinct 1200x630 buffers
+  const sharedLandscape = await sharp({
+    create: { width: 1200, height: 630, channels: 3, background: { r: 226, g: 232, b: 240 } }
+  })
+    .jpeg({ quality: 88 })
+    .toBuffer();
+  const sharedSquare = await sharp({
+    create: { width: 640, height: 640, channels: 3, background: { r: 30, g: 64, b: 175 } }
+  })
+    .png()
+    .toBuffer();
+
+  const sharedJpgUri = `data:image/jpeg;base64,${sharedLandscape.toString('base64')}`;
+  const sharedPngUri = `data:image/png;base64,${sharedSquare.toString('base64')}`;
+
+  const postA: BlogPost = {
+    id: 'same_img_a',
+    slug: 'example-article',
+    title: 'Example Article Alpha',
+    excerpt: 'Alpha article sharing stock photo.',
+    content: '<p>Alpha body.</p>',
+    thumbnailUrl: sharedJpgUri,
+    category: 'National',
+    author: { name: 'Editor', role: 'Admin' },
+    publishedAt: '2026-11-27T08:00:00Z',
+    status: 'published'
+  };
+  const postB: BlogPost = {
+    ...postA,
+    id: 'same_img_b',
+    slug: longRwandanSlug,
+    title: 'Second Article With Long Kinyarwanda Slug'
+  };
+  const postSquare: BlogPost = {
+    ...postA,
+    id: 'square_img_c',
+    slug: 'square-social-card-article',
+    title: 'Square Photo Article',
+    thumbnailUrl: sharedPngUri
+  };
+  const postNoImg1: BlogPost = {
+    ...postA,
+    id: 'no_img_1',
+    slug: 'text-notice-alpha',
+    thumbnailUrl: ''
+  };
+  const postNoImg2: BlogPost = {
+    ...postA,
+    id: 'no_img_2',
+    slug: 'text-notice-beta',
+    thumbnailUrl: ''
+  };
+
+  const countBrightBottomPixels = async (buf: Buffer, stripTopY: number): Promise<{ darkEdge: boolean; textPixels: number }> => {
+    const { data, info } = await sharp(buf).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    assert.equal(info.width, 1200);
+    assert.equal(info.height, 630);
+    const edgeIdx = (624 * 1200 + 24) * 3;
+    const darkEdge = data[edgeIdx] < 75 && data[edgeIdx + 1] < 80 && data[edgeIdx + 2] < 90;
+    let textPixels = 0;
+    for (let y = stripTopY + 6; y < 626; y++) {
+      for (let x = 80; x < 1120; x++) {
+        const idx = (y * 1200 + x) * 3;
+        if (data[idx] > 180 && data[idx + 1] > 180 && data[idx + 2] > 180) {
+          textPixels++;
+        }
+      }
+    }
+    return { darkEdge, textPixels };
+  };
+
+  // Direct image generator verification (landscape + long slug + 1:1 square + neutral)
+  const assetA = await buildOptimizedSocialImageAsset(sharedLandscape, 'image/jpeg', {
+    articleDisplayUrl: buildArticleOgDisplayUrl(postA)
+  });
+  const assetB = await buildOptimizedSocialImageAsset(sharedLandscape, 'image/jpeg', {
+    articleDisplayUrl: buildArticleOgDisplayUrl(postB)
+  });
+  assert.equal(assetA.width, 1200);
+  assert.equal(assetA.height, 630);
+  assert.equal(assetB.width, 1200);
+  assert.equal(assetB.height, 630);
+  assert.equal(assetA.buffer.equals(assetB.buffer), false, 'Distinct slugs must produce distinct URL-stamped image buffers even for identical source photos');
+
+  const statsA = await countBrightBottomPixels(assetA.buffer, 574);
+  const statsB = await countBrightBottomPixels(assetB.buffer, 554);
+  assert.equal(statsA.darkEdge, true);
+  assert.equal(statsB.darkEdge, true);
+  assert.ok(statsA.textPixels > 150, `Expected crisp single-line URL text pixels, got ${statsA.textPixels}`);
+  assert.ok(statsB.textPixels > 250, `Expected crisp two-line URL text pixels for long slug, got ${statsB.textPixels}`);
+
+  const assetSquare = await buildOptimizedSocialImageAsset(sharedSquare, 'image/png', {
+    articleDisplayUrl: buildArticleOgDisplayUrl(postSquare)
+  });
+  const statsSquare = await countBrightBottomPixels(assetSquare.buffer, 574);
+  assert.equal(statsSquare.darkEdge, true);
+  assert.ok(statsSquare.textPixels > 120);
+
+  const neutral1 = await buildNeutralArticleCardWithUrl(buildArticleOgDisplayUrl(postNoImg1));
+  const neutral2 = await buildNeutralArticleCardWithUrl(buildArticleOgDisplayUrl(postNoImg2));
+  assert.equal(neutral1.buffer.equals(neutral2.buffer), false);
+  const statsNeutral1 = await countBrightBottomPixels(neutral1.buffer, 574);
+  assert.equal(statsNeutral1.darkEdge, true);
+  assert.ok(statsNeutral1.textPixels > 120);
+
+  // Express SSR + Static Prerender end-to-end check across same-image & text-only posts
+  const app = createServerApp({
+    isProd: false,
+    providers: {
+      fetchPosts: async () => [postA, postB, postSquare, postNoImg1, postNoImg2],
+      fetchBranding: async () => ({ platformTitle: 'ISEZERANO' })
+    }
+  });
+  const srv = http.createServer(app);
+  await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
+
+  const tempDist = fs.mkdtempSync(path.join(os.tmpdir(), 'isezerano-url-strip-'));
+  try {
+    const htmlA = await (await fetch(`${baseUrl}/blog/${postA.slug}`, { headers: { 'User-Agent': 'WhatsApp/2.23.20.0' } })).text();
+    const htmlB = await (await fetch(`${baseUrl}/blog/${postB.slug}`, { headers: { 'User-Agent': 'WhatsApp/2.23.20.0' } })).text();
+    const htmlNoImg1 = await (await fetch(`${baseUrl}/blog/${postNoImg1.slug}`, { headers: { 'User-Agent': 'WhatsApp/2.23.20.0' } })).text();
+    const htmlNoImg2 = await (await fetch(`${baseUrl}/blog/${postNoImg2.slug}`, { headers: { 'User-Agent': 'WhatsApp/2.23.20.0' } })).text();
+
+    const ogImgA = extractMeta(htmlA, 'property', 'og:image')!;
+    const ogImgB = extractMeta(htmlB, 'property', 'og:image')!;
+    const ogImgNo1 = extractMeta(htmlNoImg1, 'property', 'og:image')!;
+    const ogImgNo2 = extractMeta(htmlNoImg2, 'property', 'og:image')!;
+
+    assert.notEqual(ogImgA, ogImgB);
+    assert.notEqual(ogImgNo1, ogImgNo2);
+
+    const servedA = Buffer.from(await (await fetch(`${baseUrl}${new URL(ogImgA).pathname}`)).arrayBuffer());
+    const servedB = Buffer.from(await (await fetch(`${baseUrl}${new URL(ogImgB).pathname}`)).arrayBuffer());
+    assert.equal(servedA.equals(servedB), false);
+
+    // Prerender static dist check
+    fs.writeFileSync(path.join(tempDist, 'index.html'), fs.readFileSync('index.html', 'utf8'), 'utf8');
+    await prerenderStaticBlogDist({
+      distDir: tempDist,
+      origin: 'https://isezerano.online',
+      posts: [postA, postB, postSquare, postNoImg1, postNoImg2],
+      branding: { platformTitle: 'ISEZERANO' }
+    });
+    const distFileA = fs.readFileSync(path.join(tempDist, decodeURIComponent(new URL(ogImgA).pathname).replace(/^\/+/, '')));
+    const distFileB = fs.readFileSync(path.join(tempDist, decodeURIComponent(new URL(ogImgB).pathname).replace(/^\/+/, '')));
+    assert.equal(distFileA.equals(distFileB), false);
+    assert.deepEqual(readImageDimensionsFromBuffer(distFileA, 'image/jpeg'), { width: 1200, height: 630 });
+    assert.deepEqual(readImageDimensionsFromBuffer(distFileB, 'image/jpeg'), { width: 1200, height: 630 });
+  } finally {
+    fs.rmSync(tempDist, { recursive: true, force: true });
+    await new Promise<void>((resolve, reject) => srv.close((err) => (err ? reject(err) : resolve())));
+  }
+
+  console.log('✓ 13. Verified article-specific URL bottom strip across landscape, square, neutral & long-slug 1200x630 OG images');
+}
+
 async function run(): Promise<void> {
   testHtmlAndFirebaseConfig();
   await testThreeDistinctArticlesWithCrawlerUserAgents();
@@ -1974,6 +2211,7 @@ async function run(): Promise<void> {
   await testAllFiveSocialPlatformsAndMetadataIntegrity();
   await testWebpTranscodeSmallAndPortraitSocialCards();
   await testLiveSlugFallbackAndSyncWorkflow();
+  await testArticleUrlBottomStripOnSocialThumbnails();
   console.log('\nALL SOCIAL CRAWLER METADATA TESTS PASSED!');
 }
 

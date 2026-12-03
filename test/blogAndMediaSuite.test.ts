@@ -728,10 +728,11 @@ function testDynamicSeoMetadataUpdates() {
       },
       customBranding
     );
+    const expectedSummitOg = `https://isezerano.online/og-blog/national-summit-opens-${computeSocialOgHash8(new TextEncoder().encode('isezerano.online/blog/national-summit-opens'))}.png`;
     assert.equal(mockDocument.title, 'National Summit Opens – ISEZERANO NEWS PORTAL – DIGITAL DESK');
     assert.equal(metaMap.get('name=description')?.attrs.content, 'Delegates gather in Kigali.');
-    assert.equal(metaMap.get('property=og:image')?.attrs.content, 'https://isezerano.online/og-blog/article-neutral-fallback.png');
-    assert.equal(metaMap.get('name=twitter:image')?.attrs.content, 'https://isezerano.online/og-blog/article-neutral-fallback.png');
+    assert.equal(metaMap.get('property=og:image')?.attrs.content, expectedSummitOg);
+    assert.equal(metaMap.get('name=twitter:image')?.attrs.content, expectedSummitOg);
     assert.equal(metaMap.get('property=og:image:width')?.attrs.content, '1200');
     assert.equal(metaMap.get('property=og:image:height')?.attrs.content, '630');
     assert.equal(metaMap.get('name=twitter:card')?.attrs.content, 'summary_large_image');
@@ -751,9 +752,10 @@ function testDynamicSeoMetadataUpdates() {
       },
       customBranding
     );
-    assert.equal(metaMap.get('property=og:image')?.attrs.content, 'https://cdn.example.org/fair.jpg');
-    assert.equal(metaMap.get('property=og:image:secure_url')?.attrs.content, 'https://cdn.example.org/fair.jpg');
-    assert.equal(metaMap.get('name=twitter:image')?.attrs.content, 'https://cdn.example.org/fair.jpg');
+    const expectedFairOg = `https://isezerano.online/og-blog/innovation-expo-gallery-${computeSocialOgHash8(new TextEncoder().encode('https://cdn.example.org/fair.jpg'))}.jpg`;
+    assert.equal(metaMap.get('property=og:image')?.attrs.content, expectedFairOg);
+    assert.equal(metaMap.get('property=og:image:secure_url')?.attrs.content, expectedFairOg);
+    assert.equal(metaMap.get('name=twitter:image')?.attrs.content, expectedFairOg);
     assert.equal(metaMap.get('name=twitter:card')?.attrs.content, 'summary_large_image');
   } finally {
     if (prevDoc === undefined) delete (globalThis as any).document;
@@ -1321,33 +1323,39 @@ async function testSocialCrawlersAndAllPostThumbnails(): Promise<void> {
     assert.equal(imgBBuf.equals(jpgB.rawBuffer), true);
     assert.equal(imgABuf.equals(imgBBuf), false);
 
-    // 5. Article C coverImage, Article D custom override, Article E image-free omission
+    // 5. Article C coverImage, Article D custom override, Article E image-free per-article URL card
     const articleCHtml = await (await fetch(`${baseUrl}/blog/external-https-thumbnail-article`)).text();
-    assert.equal(articleCHtml.includes('<meta property="og:image" content="https://cdn.example.org/school-science-1200x630.jpg" />'), true);
+    const expectedFileC = `external-https-thumbnail-article-${computeSocialOgHash8(
+      new TextEncoder().encode('https://cdn.example.org/school-science-1200x630.jpg')
+    )}.jpg`;
+    assert.equal(articleCHtml.includes(`<meta property="og:image" content="https://isezerano.online/og-blog/${expectedFileC}" />`), true);
 
     const articleDHtml = await (await fetch(`${baseUrl}/blog/custom-cover-article`)).text();
     assert.equal(articleDHtml.includes(`<meta property="og:image" content="https://isezerano.online/og-blog/${fileD}" />`), true);
 
     const articleEHtml = await (await fetch(`${baseUrl}/blog/text-only-educational-notice`)).text();
+    const expectedFileE = `text-only-educational-notice-${computeSocialOgHash8(
+      new TextEncoder().encode('isezerano.online/blog/text-only-educational-notice')
+    )}.png`;
     assert.equal(articleEHtml.includes('og-isezerano-online.jpg'), false);
     assert.equal(articleEHtml.includes('og-default.jpg'), false);
     assert.equal(articleEHtml.includes('site-logo-'), false);
     assert.equal(
-      articleEHtml.includes('<meta property="og:image" content="https://isezerano.online/og-blog/article-neutral-fallback.png" />'),
+      articleEHtml.includes(`<meta property="og:image" content="https://isezerano.online/og-blog/${expectedFileE}" />`),
       true
     );
     assert.equal(
-      articleEHtml.includes('<meta property="og:image:secure_url" content="https://isezerano.online/og-blog/article-neutral-fallback.png" />'),
+      articleEHtml.includes(`<meta property="og:image:secure_url" content="https://isezerano.online/og-blog/${expectedFileE}" />`),
       true
     );
     assert.equal(
-      articleEHtml.includes('<meta name="twitter:image" content="https://isezerano.online/og-blog/article-neutral-fallback.png" />'),
+      articleEHtml.includes(`<meta name="twitter:image" content="https://isezerano.online/og-blog/${expectedFileE}" />`),
       true
     );
     assert.equal(articleEHtml.includes('<meta property="og:image:width" content="1200" />'), true);
     assert.equal(articleEHtml.includes('<meta property="og:image:height" content="630" />'), true);
     assert.equal(articleEHtml.includes('<meta name="twitter:card" content="summary_large_image" />'), true);
-    const neutralRes = await fetch(`${baseUrl}/og-blog/text-only-educational-notice.jpg`);
+    const neutralRes = await fetch(`${baseUrl}/og-blog/${expectedFileE}`);
     assert.equal(neutralRes.status, 200);
     assert.equal(neutralRes.headers.get('content-type'), 'image/png');
     const deletedDefaultRes = await fetch(`${baseUrl}/og-default.jpg`);

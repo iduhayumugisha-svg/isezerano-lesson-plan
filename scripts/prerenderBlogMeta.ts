@@ -10,13 +10,14 @@ import {
   NEUTRAL_ARTICLE_FALLBACK_FILENAME,
   NEUTRAL_ARTICLE_FALLBACK_HEIGHT,
   NEUTRAL_ARTICLE_FALLBACK_WIDTH,
+  buildArticleOgDisplayUrl,
+  buildNeutralArticleCardWithUrl,
   buildNeutralArticleFallbackPngBuffer,
   buildOptimizedSocialImageAsset,
   computeSocialOgHash8,
   decodeImageDataUri,
   fetchPublishedBlogPostsFromFirestore,
   fetchWebsiteDesignMetadataFromFirestore,
-  getNeutralArticleFallbackImageUrl,
   inferImageMimeFromUrl,
   isGenericBrandingAssetUrl,
   isPublicHttpsImageUrl,
@@ -281,6 +282,7 @@ export async function prerenderStaticBlogDist(
     const rawSlug = (post.slug || post.id || '').trim();
     if (!rawSlug || rawSlug.includes('..') || rawSlug.includes('/') || rawSlug.includes('\\')) continue;
     const fileSlug = safeFileSlug(rawSlug);
+    const articleDisplayUrl = buildArticleOgDisplayUrl(post, origin);
 
     const thumbSrc = resolvePostThumbnailSource(post, disallowedBrandingUrls);
     let staticImageUrl = '';
@@ -293,7 +295,9 @@ export async function prerenderStaticBlogDist(
       const decoded = decodeImageDataUri(thumbSrc);
       if (decoded) {
         fs.mkdirSync(ogImagesDir, { recursive: true });
-        const optimized = await buildOptimizedSocialImageAsset(decoded.buffer, decoded.mimeType);
+        const optimized = await buildOptimizedSocialImageAsset(decoded.buffer, decoded.mimeType, {
+          articleDisplayUrl
+        });
         const hash8 = computeSocialOgHash8(decoded.buffer);
         const fileName = `${fileSlug}-${hash8}.${optimized.ext}`;
         writtenImagePath = path.join(ogImagesDir, fileName);
@@ -311,7 +315,9 @@ export async function prerenderStaticBlogDist(
       const downloaded = await downloadExternalImageToBuffer(thumbSrc);
       if (downloaded) {
         fs.mkdirSync(ogImagesDir, { recursive: true });
-        const optimized = await buildOptimizedSocialImageAsset(downloaded.buffer, downloaded.mimeType);
+        const optimized = await buildOptimizedSocialImageAsset(downloaded.buffer, downloaded.mimeType, {
+          articleDisplayUrl
+        });
         const hash8 = computeSocialOgHash8(downloaded.buffer);
         const fileName = `${fileSlug}-${hash8}.${optimized.ext}`;
         writtenImagePath = path.join(ogImagesDir, fileName);
@@ -336,11 +342,16 @@ export async function prerenderStaticBlogDist(
     }
 
     if (!staticImageUrl) {
-      staticImageUrl = getNeutralArticleFallbackImageUrl(origin);
-      writtenImagePath = neutralFallbackPath;
-      imageWidth = NEUTRAL_ARTICLE_FALLBACK_WIDTH;
-      imageHeight = NEUTRAL_ARTICLE_FALLBACK_HEIGHT;
-      imageMimeType = 'image/png';
+      fs.mkdirSync(ogImagesDir, { recursive: true });
+      const neutralCard = await buildNeutralArticleCardWithUrl(articleDisplayUrl);
+      const neutralHash = computeSocialOgHash8(new TextEncoder().encode(articleDisplayUrl));
+      const neutralFileName = `${fileSlug}-${neutralHash}.${neutralCard.ext}`;
+      writtenImagePath = path.join(ogImagesDir, neutralFileName);
+      fs.writeFileSync(writtenImagePath, neutralCard.buffer);
+      staticImageUrl = `${origin}/og-blog/${encodeURIComponent(neutralFileName)}`;
+      imageWidth = neutralCard.width || NEUTRAL_ARTICLE_FALLBACK_WIDTH;
+      imageHeight = neutralCard.height || NEUTRAL_ARTICLE_FALLBACK_HEIGHT;
+      imageMimeType = neutralCard.mimeType;
     }
 
     const articleHtml = renderBlogArticleHtml(templateHtml, post, origin, branding, {
