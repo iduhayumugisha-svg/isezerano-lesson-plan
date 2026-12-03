@@ -17,7 +17,7 @@ export const NEUTRAL_ARTICLE_FALLBACK_WIDTH = 1200;
 export const NEUTRAL_ARTICLE_FALLBACK_HEIGHT = 630;
 export const SOCIAL_OG_IMAGE_WIDTH = 1200;
 export const SOCIAL_OG_IMAGE_HEIGHT = 630;
-export const SOCIAL_OG_IMAGE_VARIANT_TAG = '|og1200-v2-url';
+export const SOCIAL_OG_IMAGE_VARIANT_TAG = '|og1200-v3-url';
 
 let cachedNeutralFallbackPng: Buffer | null = null;
 const optimizedSocialImageCache = new Map<string, DecodedImageAsset>();
@@ -758,12 +758,12 @@ export function buildBottomUrlStripSvg(
   if (!needsTwoLines) {
     const stripHeight = 56;
     const stripTop = canvasH - stripHeight;
-    const estSize = Math.floor(maxTextWidth / Math.max(1, cleanUrl.length * 0.56));
-    const fontSize = Math.max(17, Math.min(25, estSize));
+    const estSize = Math.floor(maxTextWidth / Math.max(1, cleanUrl.length * 0.58));
+    const fontSize = Math.max(15, Math.min(25, estSize));
     const textY = Math.round(stripTop + stripHeight / 2 + fontSize * 0.35);
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${canvasW}" height="${canvasH}" viewBox="0 0 ${canvasW} ${canvasH}">
-      <rect x="0" y="${stripTop}" width="${canvasW}" height="${stripHeight}" fill="#090e1a" fill-opacity="0.78" />
-      <rect x="0" y="${stripTop}" width="${canvasW}" height="1" fill="#ffffff" fill-opacity="0.16" />
+      <rect x="0" y="${stripTop}" width="${canvasW}" height="${stripHeight}" fill="#090e1a" fill-opacity="0.84" />
+      <rect x="0" y="${stripTop}" width="${canvasW}" height="1" fill="#ffffff" fill-opacity="0.18" />
       <text x="${Math.round(canvasW / 2)}" y="${textY}" text-anchor="middle" fill="#f8fafc" font-family="'Noto Sans', 'Liberation Sans', 'DejaVu Sans', Arial, sans-serif" font-size="${fontSize}" font-weight="600" letter-spacing="0.2">${escapeHtml(cleanUrl)}</text>
     </svg>`;
     return { svgBuffer: Buffer.from(svg, 'utf-8'), stripHeight };
@@ -771,8 +771,8 @@ export function buildBottomUrlStripSvg(
 
   const [line1, line2] = splitDisplayUrlIntoTwoBalancedLines(cleanUrl);
   const longestLine = Math.max(line1.length, line2.length, 1);
-  const estSize = Math.floor(maxTextWidth / (longestLine * 0.56));
-  const fontSize = Math.max(13, Math.min(20, estSize));
+  const estSize = Math.floor(maxTextWidth / (longestLine * 0.58));
+  const fontSize = Math.max(12, Math.min(20, estSize));
   const stripHeight = 76;
   const stripTop = canvasH - stripHeight;
   const lineGap = Math.round(fontSize * 1.32);
@@ -780,8 +780,8 @@ export function buildBottomUrlStripSvg(
   const line2Y = line1Y + lineGap;
 
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${canvasW}" height="${canvasH}" viewBox="0 0 ${canvasW} ${canvasH}">
-    <rect x="0" y="${stripTop}" width="${canvasW}" height="${stripHeight}" fill="#090e1a" fill-opacity="0.80" />
-    <rect x="0" y="${stripTop}" width="${canvasW}" height="1" fill="#ffffff" fill-opacity="0.16" />
+    <rect x="0" y="${stripTop}" width="${canvasW}" height="${stripHeight}" fill="#090e1a" fill-opacity="0.85" />
+    <rect x="0" y="${stripTop}" width="${canvasW}" height="1" fill="#ffffff" fill-opacity="0.18" />
     <text x="${Math.round(canvasW / 2)}" y="${line1Y}" text-anchor="middle" fill="#f8fafc" font-family="'Noto Sans', 'Liberation Sans', 'DejaVu Sans', Arial, sans-serif" font-size="${fontSize}" font-weight="600" letter-spacing="0.15">${escapeHtml(line1)}</text>
     <text x="${Math.round(canvasW / 2)}" y="${line2Y}" text-anchor="middle" fill="#f8fafc" font-family="'Noto Sans', 'Liberation Sans', 'DejaVu Sans', Arial, sans-serif" font-size="${fontSize}" font-weight="600" letter-spacing="0.15">${escapeHtml(line2)}</text>
   </svg>`;
@@ -861,9 +861,11 @@ export async function buildNeutralArticleCardWithUrl(
 export async function buildOptimizedSocialImageAsset(
   sourceBuffer: Buffer,
   sourceMimeType: string,
-  options?: { articleDisplayUrl?: string }
+  options?: { articleDisplayUrl?: string; forceJpeg?: boolean }
 ): Promise<DecodedImageAsset> {
-  const target = resolveSocialOutputFormat(sourceMimeType);
+  const target = options?.forceJpeg
+    ? ({ mimeType: 'image/jpeg', ext: 'jpg' } as const)
+    : resolveSocialOutputFormat(sourceMimeType);
   const articleDisplayUrl = (options?.articleDisplayUrl || '').trim();
   const cacheKey = `${computeSocialOgHash8(sourceBuffer)}:${target.mimeType}:${articleDisplayUrl}`;
   const cached = optimizedSocialImageCache.get(cacheKey);
@@ -886,7 +888,8 @@ export async function buildOptimizedSocialImageAsset(
     const canvasW = SOCIAL_OG_IMAGE_WIDTH;
     const canvasH = SOCIAL_OG_IMAGE_HEIGHT;
     const isSmallLowRes = origW < 500 || origH < 320;
-    const isPortraitOrTall = origH > origW * 0.95;
+    // Preserve 3:2, 4:3, square, and portrait photos uncropped in a clean frame so faces/heads are never sliced off
+    const isPortraitOrTall = origH > origW * 0.62;
 
     const urlStrip = articleDisplayUrl
       ? buildBottomUrlStripSvg(articleDisplayUrl, canvasW, canvasH)
@@ -896,7 +899,7 @@ export async function buildOptimizedSocialImageAsset(
     let composedPipeline: Sharp;
 
     if (isSmallLowRes || isPortraitOrTall) {
-      // Preserve small images at native resolution (no blurry upscaling) or scale tall portraits down safely
+      // Preserve small images at native resolution (no blurry upscaling) or scale tall/4:3/3:2 images safely
       // Keep the entire framed photograph cleanly above the bottom URL strip so nothing is covered.
       const usableH = canvasH - stripHeight;
       const maxFgW = isSmallLowRes ? 1040 : 1060;
@@ -948,10 +951,11 @@ export async function buildOptimizedSocialImageAsset(
         .modulate({ brightness: 0.38, saturation: 1.08 })
         .composite(composites);
     } else {
-      // Standard landscape photo: crisp 1200x630 smart cover crop + subtle bottom URL strip
+      // Wide landscape photo (16:9 / 1.91:1): keep upper subjects/faces safe with north/centre gravity + bottom URL strip
+      const cropPosition = origH > origW * 0.54 ? 'north' : 'centre';
       let pipeline = sharp(rotatedPngBuf).resize(canvasW, canvasH, {
         fit: 'cover',
-        position: 'attention',
+        position: cropPosition,
         kernel: sharp.kernel.lanczos3
       });
       if (origW < 950) {
@@ -1925,7 +1929,7 @@ export async function handleBlogOgImageRequest(
   req: Request,
   res: Response,
   providers: OgDataProviders = {},
-  handlerOptions: { articleOnly?: boolean } = {}
+  handlerOptions: { articleOnly?: boolean; forceJpeg?: boolean } = {}
 ): Promise<void> {
   const rawParam = String(req.params.slugOrFile || '');
   const decodedParam = safeDecodeURIComponent(rawParam).trim();
@@ -2034,7 +2038,8 @@ export async function handleBlogOgImageRequest(
     const decoded = decodeImageDataUri(thumbSrc);
     if (decoded) {
       const optimized = await buildOptimizedSocialImageAsset(decoded.buffer, decoded.mimeType, {
-        articleDisplayUrl
+        articleDisplayUrl,
+        forceJpeg: handlerOptions.forceJpeg
       });
       res.status(200);
       res.setHeader('Content-Type', optimized.mimeType);
@@ -2071,7 +2076,8 @@ export async function handleBlogOgImageRequest(
           : sniffed?.mimeType || '';
         if (contentType && buf.length > 0) {
           const optimized = await buildOptimizedSocialImageAsset(buf, contentType, {
-            articleDisplayUrl
+            articleDisplayUrl,
+            forceJpeg: handlerOptions.forceJpeg
           });
           res.status(200);
           res.setHeader('Content-Type', optimized.mimeType);
@@ -2098,15 +2104,28 @@ export async function handleBlogOgImageRequest(
 
   // Case 3: Published article has no valid featured or inline image -> serve 1200x630 neutral card with article URL
   const neutralCard = await buildNeutralArticleCardWithUrl(articleDisplayUrl);
+  let finalBuf = neutralCard.buffer;
+  let finalMime = neutralCard.mimeType;
+  if (handlerOptions.forceJpeg) {
+    try {
+      finalBuf = await sharp(neutralCard.buffer)
+        .flatten({ background: '#0f172a' })
+        .jpeg({ quality: 86, mozjpeg: true, chromaSubsampling: '4:2:0' })
+        .toBuffer();
+      finalMime = 'image/jpeg';
+    } catch {
+      // Keep PNG buffer if conversion fails
+    }
+  }
   res.status(200);
-  res.setHeader('Content-Type', neutralCard.mimeType);
-  res.setHeader('Content-Length', String(neutralCard.buffer.length));
+  res.setHeader('Content-Type', finalMime);
+  res.setHeader('Content-Length', String(finalBuf.length));
   res.setHeader('Cache-Control', imageCacheControl);
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   if (req.method === 'HEAD') {
     res.end();
   } else {
-    res.send(neutralCard.buffer);
+    res.send(finalBuf);
   }
 }

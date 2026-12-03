@@ -143,6 +143,23 @@ export function createServerApp(options: ServerAppOptions = {}): Express {
     }
   });
 
+  app.all(
+    ['/blog/:slugOrFile/__og-image.jpg', '/blog/:slugOrFile/__og-image.jpeg', '/blog/:slugOrFile/__og-image.png', '/blog/:slugOrFile/__og-image'],
+    async (req: Request, res: Response, next: NextFunction) => {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        res.status(405).type('text/plain').send('Method Not Allowed');
+        return;
+      }
+      try {
+        const lowerPath = (req.path || '').toLowerCase();
+        const forceJpeg = lowerPath.endsWith('.jpg') || lowerPath.endsWith('.jpeg');
+        await handleBlogOgImageRequest(req, res, providers, { articleOnly: true, forceJpeg });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
   // 1b. Trusted Comment & Discussion API (HttpOnly signed author sessions + Admin JWT)
   mountCommentsApi(app, options.commentsApiOptions);
 
@@ -197,6 +214,7 @@ export function createServerApp(options: ServerAppOptions = {}): Express {
       reqPath.startsWith('/assets/') ||
       reqPath.startsWith('/og-blog/') ||
       reqPath.startsWith('/og-image/') ||
+      reqPath.endsWith('/__og-image') ||
       /\.[a-zA-Z0-9]{1,8}$/.test(reqPath);
 
     if (isAssetOrInternal) {

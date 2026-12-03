@@ -445,7 +445,7 @@ export function getSingleArticleThumbnailUrl(
  * Used identically by client SEO metadata and static build pre-rendering so filenames
  * and metadata URLs always bind to the exact image bytes and bust stale CDN caches.
  */
-export const SOCIAL_OG_IMAGE_VARIANT_TAG = '|og1200-v2-url';
+export const SOCIAL_OG_IMAGE_VARIANT_TAG = '|og1200-v3-url';
 
 export function computeUint8ArrayHash8(bytes: Uint8Array): string {
   let hash = 0x811c9dc5;

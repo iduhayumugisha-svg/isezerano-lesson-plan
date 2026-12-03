@@ -3,6 +3,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { Buffer } from 'node:buffer';
 import { fileURLToPath } from 'node:url';
+import sharp from 'sharp';
 import type { BlogPost } from '../src/types/blog.ts';
 import type { WebsiteBrandingSettings } from '../src/types/websiteDesign.ts';
 import {
@@ -372,6 +373,25 @@ export async function prerenderStaticBlogDist(
     fs.writeFileSync(articleHtmlPath, articleHtml, 'utf-8');
     fs.writeFileSync(cleanHtmlPath, articleHtml, 'utf-8');
 
+    // Also emit URL-stamped 1200x630 __og-image.jpg inside dist/blog/<slug>/ so both /og-blog/ and /blog/<slug>/__og-image.jpg serve the URL-printed image
+    let workerAlignedJpegBuffer: Buffer | null = null;
+    if (writtenImagePath && fs.existsSync(writtenImagePath)) {
+      const generatedBytes = fs.readFileSync(writtenImagePath);
+      if (imageMimeType === 'image/jpeg') {
+        workerAlignedJpegBuffer = generatedBytes;
+      } else {
+        try {
+          workerAlignedJpegBuffer = await sharp(generatedBytes)
+            .flatten({ background: '#0f172a' })
+            .jpeg({ quality: 86, mozjpeg: true, chromaSubsampling: '4:2:0' })
+            .toBuffer();
+        } catch {
+          workerAlignedJpegBuffer = generatedBytes;
+        }
+      }
+      fs.writeFileSync(path.join(articleDir, '__og-image.jpg'), workerAlignedJpegBuffer);
+    }
+
     // Also pre-render by post.id and Firestore _docId if distinct from post.slug so ID links resolve statically
     const idCandidates = [
       (post.id || '').trim(),
@@ -390,6 +410,9 @@ export async function prerenderStaticBlogDist(
         fs.mkdirSync(idDir, { recursive: true });
         fs.writeFileSync(path.join(idDir, 'index.html'), articleHtml, 'utf-8');
         fs.writeFileSync(path.join(blogOutDir, `${rawId}.html`), articleHtml, 'utf-8');
+        if (workerAlignedJpegBuffer) {
+          fs.writeFileSync(path.join(idDir, '__og-image.jpg'), workerAlignedJpegBuffer);
+        }
       }
     }
 

@@ -10,6 +10,7 @@ import { createRoot } from 'react-dom/client';
 import { JSDOM } from 'jsdom';
 import { createServerApp } from '../server.ts';
 import { prerenderStaticBlogDist } from '../scripts/prerenderBlogMeta.ts';
+import { handleOgWorkerRequest } from '../cloudflare/isezerano-og-preview-rw-2026/worker.js';
 import {
   buildArticleOgDisplayUrl,
   buildBottomUrlStripSvg,
@@ -2200,6 +2201,215 @@ async function testArticleUrlBottomStripOnSocialThumbnails(): Promise<void> {
   console.log('✓ 13. Verified article-specific URL bottom strip across landscape, square, neutral & long-slug 1200x630 OG images');
 }
 
+async function testCloudflareWorkerAndThreeRealArticlePreviews(): Promise<void> {
+  // Article 1: 1200x833 (4:3) with distinct top face/head marker (red top band y=20..120) so head-safe framing is proved
+  const raw1200x833 = Buffer.alloc(1200 * 833 * 3);
+  for (let y = 0; y < 833; y++) {
+    for (let x = 0; x < 1200; x++) {
+      const idx = (y * 1200 + x) * 3;
+      const isHeadBand = y >= 20 && y < 120 && x >= 450 && x < 750;
+      raw1200x833[idx] = isHeadBand ? 225 : 34;
+      raw1200x833[idx + 1] = isHeadBand ? 45 : 139;
+      raw1200x833[idx + 2] = isHeadBand ? 45 : 34;
+    }
+  }
+  const jpg4x3 = await sharp(raw1200x833, { raw: { width: 1200, height: 833, channels: 3 } })
+    .jpeg({ quality: 86 })
+    .toBuffer();
+
+  // Article 2: 1200x675 (16:9) with long Rwandan slug sharing a distinct teal backdrop
+  const jpg16x9 = await sharp({
+    create: { width: 1200, height: 675, channels: 3, background: { r: 15, g: 118, b: 110 } }
+  })
+    .jpeg({ quality: 86 })
+    .toBuffer();
+
+  const threePosts: BlogPost[] = [
+    {
+      id: 'cf_art_1',
+      slug: 'umugani-wa-ngundaigice-cya-mbere',
+      title: 'Umugani wa Ngunda: Igice cya Mbere',
+      excerpt: 'Umugani mugari wa Ngunda n’ibikorwa bye.',
+      content: '<p>Igice cya mbere.</p>',
+      thumbnailUrl: `data:image/jpeg;base64,${jpg4x3.toString('base64')}`,
+      category: 'Culture & Sports',
+      author: { name: 'Editor', role: 'Admin' },
+      publishedAt: '2026-12-01T10:00:00Z',
+      updatedAt: '2026-12-02T10:00:00Z',
+      status: 'published'
+    },
+    {
+      id: 'cf_art_2',
+      slug: 'perezida-kagame-na-madamu-jeannette-kagame-bakiriwe-numwami-wa-cambodia',
+      title: 'Perezida Kagame na Madamu Jeannette Kagame Bakiriwe',
+      excerpt: 'Uruzinduko rw’akazi rurangwa n’ubutwererane.',
+      content: '<p>Uruzinduko rwagenze neza.</p>',
+      thumbnailUrl: `data:image/jpeg;base64,${jpg16x9.toString('base64')}`,
+      category: 'National',
+      author: { name: 'Editor', role: 'Admin' },
+      publishedAt: '2026-12-02T10:00:00Z',
+      updatedAt: '2026-12-02T12:00:00Z',
+      status: 'published'
+    },
+    {
+      id: 'cf_art_3',
+      slug: 'itangazo-rya-minisiteri-yuburezi',
+      title: 'Itangazo rya Minisiteri y’Uburezi',
+      excerpt: 'Itangazo rireba abanyeshuri n’ababyeyi.',
+      content: '<p>Itangazo rikubiyemo amabwiriza mashya.</p>',
+      thumbnailUrl: '',
+      category: 'Announcements',
+      author: { name: 'Editor', role: 'Admin' },
+      publishedAt: '2026-12-03T06:00:00Z',
+      updatedAt: '2026-12-03T06:00:00Z',
+      status: 'published'
+    }
+  ];
+
+  // Mount SSR server acting as origin / dynamic OG renderer
+  const app = createServerApp({
+    isProd: false,
+    providers: {
+      fetchPosts: async () => threePosts,
+      fetchBranding: async () => ({ platformTitle: 'ISEZERANO ONLINE' })
+    }
+  });
+  const srv = http.createServer(app);
+  await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  const rendererBase = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
+
+  // Mount static pre-rendered Firebase Hosting simulation
+  const staticDistDir = fs.mkdtempSync(path.join(os.tmpdir(), 'isezerano-cf-worker-'));
+  let staticSrv: http.Server | null = null;
+
+  try {
+    fs.writeFileSync(path.join(staticDistDir, 'index.html'), fs.readFileSync('index.html', 'utf8'), 'utf8');
+    await prerenderStaticBlogDist({
+      distDir: staticDistDir,
+      origin: 'https://isezerano.online',
+      posts: threePosts,
+      branding: { platformTitle: 'ISEZERANO ONLINE' }
+    });
+
+    staticSrv = http.createServer((req, res) => {
+      const pathname = decodeURIComponent((req.url || '/').split('?')[0]);
+      const rel = pathname.replace(/^\/+/, '');
+      const candidates = [
+        path.join(staticDistDir, rel),
+        path.join(staticDistDir, rel, 'index.html')
+      ];
+      const matched = candidates.find((p) => fs.existsSync(p) && fs.statSync(p).isFile());
+      if (!matched) {
+        res.statusCode = 404;
+        res.end('Not found');
+        return;
+      }
+      const ext = path.extname(matched).toLowerCase();
+      res.statusCode = 200;
+      res.setHeader(
+        'Content-Type',
+        ext === '.html' ? 'text/html; charset=utf-8' : ext === '.png' ? 'image/png' : 'image/jpeg'
+      );
+      res.end(fs.readFileSync(matched));
+    });
+    await new Promise<void>((resolve) => staticSrv!.listen(0, '127.0.0.1', resolve));
+    const hostingBase = `http://127.0.0.1:${(staticSrv.address() as AddressInfo).port}`;
+
+    // Verify 4:3 (1200x833) preserves top head marker inside frame instead of cropping face off
+    const ngundaDirectRes = await fetch(`${rendererBase}/blog/${threePosts[0].slug}/__og-image.jpg`);
+    assert.equal(ngundaDirectRes.status, 200);
+    assert.equal(ngundaDirectRes.headers.get('content-type'), 'image/jpeg');
+    const ngundaDirectBuf = Buffer.from(await ngundaDirectRes.arrayBuffer());
+    const ngundaPixels = await sharp(ngundaDirectBuf).raw().toBuffer({ resolveWithObject: true });
+    assert.equal(ngundaPixels.info.width, 1200);
+    assert.equal(ngundaPixels.info.height, 630);
+    // Top red head marker in 1200x833 framed card sits near y = 75, x = 600
+    const headIdx = (75 * 1200 + 600) * 3;
+    assert.ok(
+      ngundaPixels.data[headIdx] > 170 && ngundaPixels.data[headIdx + 1] < 80,
+      '4:3 photo top head/subject must remain uncropped inside 1200x630 social card'
+    );
+
+    // Simulate Cloudflare Worker cache storage & test all 3 distinct article URLs under WhatsApp UA
+    const cfCache = new Map<string, Response>();
+    const fakeCacheStorage = {
+      match: async (req: Request) => cfCache.get(req.url)?.clone() || undefined,
+      put: async (req: Request, res: Response) => {
+        cfCache.set(req.url, res.clone());
+      }
+    };
+
+    const collectedWorkerImages = new Set<string>();
+    const workerBuffers: Buffer[] = [];
+
+    for (const post of threePosts) {
+      // 1. WhatsApp hits https://isezerano.online/blog/<slug> via Cloudflare Worker
+      const pageReq = new Request(`https://isezerano.online/blog/${post.slug}`, {
+        headers: { 'User-Agent': 'WhatsApp/2.23.20.0' }
+      });
+      const pageRes = await handleOgWorkerRequest(
+        pageReq,
+        { FIREBASE_HOSTING_ORIGIN: hostingBase, OG_RENDERER_ORIGIN: rendererBase },
+        null,
+        { cache: fakeCacheStorage }
+      );
+      assert.equal(pageRes.status, 200);
+      const html = await pageRes.text();
+      const ogImg = extractMeta(html, 'property', 'og:image') || '';
+      assert.ok(ogImg.startsWith(`https://isezerano.online/og-blog/${post.slug}-`));
+      assert.equal(collectedWorkerImages.has(ogImg), false);
+      collectedWorkerImages.add(ogImg);
+
+      // 2. Worker /blog/<slug>/__og-image.jpg ALSO serves URL-stamped 1200x630 JPEG (never raw un-stamped Firestore image)
+      const workerImgReq = new Request(`https://isezerano.online/blog/${post.slug}/__og-image.jpg`, {
+        headers: { 'User-Agent': 'WhatsApp/2.23.20.0' }
+      });
+      const workerImgRes = await handleOgWorkerRequest(
+        workerImgReq,
+        { FIREBASE_HOSTING_ORIGIN: hostingBase, OG_RENDERER_ORIGIN: rendererBase },
+        null,
+        { cache: fakeCacheStorage }
+      );
+      assert.equal(workerImgRes.status, 200);
+      assert.equal(workerImgRes.headers.get('content-type'), 'image/jpeg');
+      assert.equal(workerImgRes.headers.get('x-og-article-slug'), post.slug);
+
+      const buf = Buffer.from(await workerImgRes.arrayBuffer());
+      assert.deepEqual(readImageDimensionsFromBuffer(buf, 'image/jpeg'), { width: 1200, height: 630 });
+
+      const { data } = await sharp(buf).raw().toBuffer({ resolveWithObject: true });
+      let stripTextPixels = 0;
+      for (let y = 578; y < 626; y++) {
+        for (let x = 100; x < 1100; x++) {
+          const i = (y * 1200 + x) * 3;
+          if (data[i] > 185 && data[i + 1] > 185 && data[i + 2] > 185) {
+            stripTextPixels++;
+          }
+        }
+      }
+      assert.ok(stripTextPixels > 150, `Expected visible rendered URL text inside Worker image for ${post.slug}`);
+
+      // Also verify static pre-render emitted dist/blog/<slug>/__og-image.jpg cleanly
+      assert.equal(fs.existsSync(path.join(staticDistDir, 'blog', post.slug, '__og-image.jpg')), true);
+
+      workerBuffers.push(buf);
+    }
+
+    assert.equal(cfCache.size, 3, 'Each of the 3 articles must use its own isolated Cloudflare cache entry');
+    assert.equal(workerBuffers[0].equals(workerBuffers[1]), false);
+    assert.equal(workerBuffers[1].equals(workerBuffers[2]), false);
+    assert.equal(workerBuffers[0].equals(workerBuffers[2]), false);
+  } finally {
+    fs.rmSync(staticDistDir, { recursive: true, force: true });
+    if (staticSrv) {
+      await new Promise<void>((resolve, reject) => staticSrv!.close((err) => (err ? reject(err) : resolve())));
+    }
+    await new Promise<void>((resolve, reject) => srv.close((err) => (err ? reject(err) : resolve())));
+  }
+
+  console.log('✓ 14. Verified Cloudflare Worker isezerano-og-preview-rw-2026 compatibility, /__og-image.jpg rendering & head-safe 4:3 framing across 3 articles');
+}
+
 async function run(): Promise<void> {
   testHtmlAndFirebaseConfig();
   await testThreeDistinctArticlesWithCrawlerUserAgents();
@@ -2212,6 +2422,7 @@ async function run(): Promise<void> {
   await testWebpTranscodeSmallAndPortraitSocialCards();
   await testLiveSlugFallbackAndSyncWorkflow();
   await testArticleUrlBottomStripOnSocialThumbnails();
+  await testCloudflareWorkerAndThreeRealArticlePreviews();
   console.log('\nALL SOCIAL CRAWLER METADATA TESTS PASSED!');
 }
 

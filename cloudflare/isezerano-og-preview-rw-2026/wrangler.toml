@@ -1,0 +1,10 @@
+name = "isezerano-og-preview-rw-2026"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+FIREBASE_HOSTING_ORIGIN = "https://isezerano-news.web.app"
+# Optional: set OG_RENDERER_ORIGIN to a hosted Node server running `server.ts`
+# so brand-new posts shared within seconds of publishing also render `1200x630`
+# URL-stamped images dynamically before the 5-minute Hosting sync finishes.
+OG_RENDERER_ORIGIN = ""
