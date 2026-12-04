@@ -45,6 +45,8 @@ interface HomeViewProps {
   isNewsLoading?: boolean;
   selectedCategory?: string;
   onSelectCategory?: (category: string) => void;
+  searchQuery?: string;
+  onSearchQueryChange?: (query: string) => void;
   onOpenArticle?: (post: BlogPost) => void;
   onOpenArticleComments?: (post: BlogPost) => void;
 }
@@ -60,6 +62,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
   isNewsLoading: externalLoading,
   selectedCategory: externalSelectedCategory,
   onSelectCategory,
+  searchQuery: externalSearchQuery,
+  onSearchQueryChange,
   onOpenArticle,
   onOpenArticleComments
 }) => {
@@ -80,7 +84,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [internalCommentCounts, setInternalCommentCounts] = useState<Record<string, number>>({});
   const [internalLoading, setInternalLoading] = useState(true);
   const [internalSelectedCategory, setInternalSelectedCategory] = useState('All Categories');
-  const [searchQuery, setSearchQuery] = useState('');
+  const [internalSearchQuery, setInternalSearchQuery] = useState('');
+  const searchQuery = externalSearchQuery !== undefined ? externalSearchQuery : internalSearchQuery;
+  const setSearchQuery = (val: string) => {
+    setInternalSearchQuery(val);
+    onSearchQueryChange?.(val);
+  };
   const [adsSettings, setAdsSettings] = useState<AdsSettings>(() => getCachedAdsSettingsSync());
   const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth < 768 : false

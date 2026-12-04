@@ -350,6 +350,147 @@ export interface PageColumnLayoutConfig {
 
 export type WebsitePageColumnLayouts = Record<LayoutBuilderPageId, PageColumnLayoutConfig>;
 
+// ==================== VISUAL DRAG-AND-DROP HEADER DESIGNER ====================
+export type HeaderDeviceViewport = 'desktop' | 'tablet' | 'mobile';
+
+export type HeaderElementType =
+  | 'hamburger_menu'
+  | 'logo'
+  | 'site_title'
+  | 'category_nav'
+  | 'notification_bell'
+  | 'language_selector'
+  | 'search'
+  | 'nav_link'
+  | 'menu'
+  | 'text'
+  | 'heading'
+  | 'button'
+  | 'image'
+  | 'icon'
+  | 'container'
+  | 'spacer'
+  | 'divider'
+  | 'background'
+  | 'ad_placeholder';
+
+export interface HeaderElementResponsiveLayout {
+  xPercent: number;
+  yPercent: number;
+  widthPercent: number;
+  heightPx: number;
+  visible: boolean;
+}
+
+export interface HeaderElementStyle {
+  backgroundColor: string;
+  textColor: string;
+  fontSizePx: number;
+  fontWeight: '400' | '500' | '600' | '700' | '800';
+  textAlign: 'left' | 'center' | 'right';
+  borderWidthPx: number;
+  borderColor: string;
+  borderRadiusPx: number;
+  paddingPx: number;
+  marginPx: number;
+  opacity: number;
+  shadow: 'none' | 'sm' | 'md';
+}
+
+export interface HeaderMenuLinkEntry {
+  id: string;
+  label: string;
+  href: string;
+  openInNewTab?: boolean;
+}
+
+export interface HeaderElementProps {
+  text?: string;
+  subtitle?: string;
+  href?: string;
+  openInNewTab?: boolean;
+  iconName?: string;
+  imageUrl?: string;
+  imageAlt?: string;
+  imageFit?: 'cover' | 'contain';
+  placeholderText?: string;
+  dividerOrientation?: 'horizontal' | 'vertical';
+  menuLinks?: HeaderMenuLinkEntry[];
+  showSubtitle?: boolean;
+  showDescription?: boolean;
+  showLanguageFlags?: boolean;
+  adLabel?: string;
+  buttonVariant?: 'primary' | 'secondary' | 'outline';
+}
+
+export interface HeaderDesignerElement {
+  id: string;
+  name: string;
+  type: HeaderElementType;
+  rowId: string;
+  columnId: string;
+  parentId?: string;
+  locked: boolean;
+  zIndex: number;
+  lockAspectRatio: boolean;
+  minWidthPercent: number;
+  maxWidthPercent: number;
+  minHeightPx: number;
+  maxHeightPx: number;
+  layout: Record<HeaderDeviceViewport, HeaderElementResponsiveLayout>;
+  style: HeaderElementStyle;
+  props: HeaderElementProps;
+}
+
+export interface HeaderDesignerColumn {
+  id: string;
+  name: string;
+  widthPercent: number;
+  minHeightPx: number;
+  backgroundColor: string;
+  paddingPx: number;
+  borderRadiusPx: number;
+}
+
+export interface HeaderDesignerRow {
+  id: string;
+  name: string;
+  enabled: boolean;
+  backgroundColor: string;
+  borderBottomColor: string;
+  borderBottomWidthPx: number;
+  columnGapPx: number;
+  stackOnMobile: boolean;
+  paddingX: Record<HeaderDeviceViewport, number>;
+  paddingY: Record<HeaderDeviceViewport, number>;
+  heightPx: Record<HeaderDeviceViewport, number>;
+  visible: Record<HeaderDeviceViewport, boolean>;
+  columns: HeaderDesignerColumn[];
+}
+
+export interface HeaderCanvasBreakpointConfig {
+  widthMode: 'full' | 'boxed' | 'custom';
+  maxWidthValue: number;
+  maxWidthUnit: 'px' | '%';
+  paddingX: number;
+  paddingY: number;
+}
+
+export interface VisualHeaderDesignConfig {
+  enabled: boolean;
+  sticky: boolean;
+  snapToGrid: boolean;
+  gridStepPercent: number;
+  backgroundColor: string;
+  borderBottomColor: string;
+  borderBottomWidthPx: number;
+  canvas: Record<HeaderDeviceViewport, HeaderCanvasBreakpointConfig>;
+  rows: HeaderDesignerRow[];
+  elements: HeaderDesignerElement[];
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
 export interface WebsiteDesignSettings {
   branding: WebsiteBrandingSettings;
   colors: WebsiteColorSettings;
@@ -363,6 +504,7 @@ export interface WebsiteDesignSettings {
   footerSettings?: WebsiteFooterSettings;
   layoutWidthSettings?: WebsiteLayoutWidthSettings;
   pageColumnLayouts?: WebsitePageColumnLayouts;
+  headerDesigner?: VisualHeaderDesignConfig;
   versionHistory?: WebsiteDesignVersion[];
   updatedAt: string;
   updatedBy: string;

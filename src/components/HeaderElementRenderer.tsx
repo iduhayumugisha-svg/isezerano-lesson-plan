@@ -1,0 +1,899 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Bell,
+  Bookmark,
+  Calendar,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  ExternalLink,
+  Globe,
+  Image as ImageIcon,
+  Info,
+  LogOut,
+  Mail,
+  MapPin,
+  Menu,
+  Newspaper,
+  Phone,
+  Radio,
+  Search,
+  Shield,
+  ShieldCheck,
+  Sparkles,
+  Star,
+  User,
+  X
+} from 'lucide-react';
+import {
+  HeaderDesignerElement,
+  HeaderDeviceViewport
+} from '../types/websiteDesign';
+import { BlogCategory } from '../types/blog';
+import { PushAnnouncement } from '../types/platform';
+import { useLanguage, Language } from '../i18n/LanguageContext';
+import { useAuth } from '../context/AuthContext';
+import { useWebsiteDesign } from '../context/WebsiteDesignContext';
+import { NotificationBell } from './NotificationBell';
+import {
+  resolveAllNewsLabel,
+  resolveCategoryNavItemStyle
+} from '../utils/websiteDesignUtils';
+import { sanitizeSafeColumnUrl } from '../utils/layoutBuilderUtils';
+import type { WebsitePage } from './WebsiteHeader';
+
+const INTERNAL_PAGES = new Set<string>([
+  'home',
+  'blog',
+  'about',
+  'contact',
+  'privacy',
+  'terms',
+  'admin'
+]);
+
+const ICON_MAP: Record<string, React.ComponentType<{ className?: string; style?: React.CSSProperties }>> = {
+  Newspaper,
+  Globe,
+  Bell,
+  Search,
+  Menu,
+  Mail,
+  Phone,
+  Calendar,
+  MapPin,
+  Shield,
+  Star,
+  Sparkles,
+  Radio,
+  Bookmark,
+  ExternalLink,
+  User
+};
+
+export interface HeaderElementRendererProps {
+  element: HeaderDesignerElement;
+  viewport: HeaderDeviceViewport;
+  isEditorMode?: boolean;
+  childElements?: HeaderDesignerElement[];
+  renderChildWrapper?: (child: HeaderDesignerElement) => React.ReactNode;
+  currentPage?: string;
+  onNavigate?: (page: WebsitePage) => void;
+  onSelectAnnouncement?: (announcement: PushAnnouncement) => void;
+  newsCategories?: BlogCategory[];
+  selectedCategory?: string;
+  onSelectCategory?: (category: string) => void;
+  searchQuery?: string;
+  onSearchQueryChange?: (query: string) => void;
+}
+
+export const HeaderElementRenderer: React.FC<HeaderElementRendererProps> = ({
+  element,
+  viewport,
+  isEditorMode = false,
+  childElements = [],
+  renderChildWrapper,
+  currentPage = 'home',
+  onNavigate,
+  onSelectAnnouncement,
+  newsCategories = [],
+  selectedCategory = 'All Categories',
+  onSelectCategory,
+  searchQuery = '',
+  onSearchQueryChange
+}) => {
+  const { language, setLanguage, t } = useLanguage();
+  const { user, isAdmin, signOutUser } = useAuth();
+  const { logoUrl, logoSettings, colors, typography, branding, categoryNav } = useWebsiteDesign();
+  const [logoError, setLogoError] = useState(false);
+  const [imgError, setImgError] = useState(false);
+
+  // Interactive Hamburger Menu state (active on public site)
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const [isLangDropdownOpen, setIsLangDropdownOpen] = useState(false);
+  const [isStandaloneLangOpen, setIsStandaloneLangOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const standaloneLangRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setLogoError(false);
+  }, [logoUrl, element.props.imageUrl]);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [element.props.imageUrl]);
+
+  useEffect(() => {
+    if (isEditorMode) return;
+    if (!isMenuOpen && !isLangDropdownOpen && !isStandaloneLangOpen) return;
+
+    const handleOutside = (e: MouseEvent | TouchEvent) => {
+      const target = e.target as Node;
+      if (menuRef.current && !menuRef.current.contains(target)) {
+        setIsLangDropdownOpen(false);
+        setIsMenuOpen(false);
+      }
+      if (standaloneLangRef.current && !standaloneLangRef.current.contains(target)) {
+        setIsStandaloneLangOpen(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsMenuOpen(false);
+        setIsLangDropdownOpen(false);
+        setIsStandaloneLangOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('touchstart', handleOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('touchstart', handleOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [isEditorMode, isMenuOpen, isLangDropdownOpen, isStandaloneLangOpen]);
+
+  const bpLayout = element.layout[viewport];
+  const { style, props, type } = element;
+  const allNewsLabel = resolveAllNewsLabel(branding);
+  const isNewsFeedPage = currentPage === 'home' || currentPage === 'blog';
+
+  const languageOptions: { code: Language; short: string; label: string; flag: string }[] = [
+    { code: 'en', short: 'EN', label: 'English', flag: '🇺🇸' },
+    { code: 'rw', short: 'RW', label: 'Kinyarwanda', flag: '🇷🇼' },
+    { code: 'fr', short: 'FR', label: 'Français', flag: '🇫🇷' }
+  ];
+  const activeLanguageOption =
+    languageOptions.find((opt) => opt.code === language) || languageOptions[0];
+
+  const handleLinkAction = (href?: string, openInNewTab?: boolean) => {
+    if (isEditorMode) return;
+    const clean = sanitizeSafeColumnUrl(href || '', false);
+    if (!clean) return;
+    const lowered = clean.toLowerCase();
+    if (INTERNAL_PAGES.has(lowered)) {
+      if (lowered === 'home') {
+        onSelectCategory?.('All Categories');
+      }
+      onNavigate?.(lowered as WebsitePage);
+      return;
+    }
+    if (clean.startsWith('http://') || clean.startsWith('https://')) {
+      if (openInNewTab) {
+        window.open(clean, '_blank', 'noopener,noreferrer');
+      } else {
+        window.location.assign(clean);
+      }
+      return;
+    }
+    if (clean.startsWith('/') || clean.startsWith('mailto:') || clean.startsWith('tel:') || clean.startsWith('#')) {
+      window.location.assign(clean);
+    }
+  };
+
+  const baseBoxStyle: React.CSSProperties = {
+    backgroundColor: style.backgroundColor,
+    color: style.textColor,
+    fontSize: `${style.fontSizePx}px`,
+    fontWeight: Number(style.fontWeight) || 600,
+    textAlign: style.textAlign,
+    borderWidth: `${style.borderWidthPx}px`,
+    borderStyle: style.borderWidthPx > 0 ? 'solid' : 'none',
+    borderColor: style.borderColor,
+    borderRadius: `${style.borderRadiusPx}px`,
+    padding: `${style.paddingPx}px`,
+    margin: `${style.marginPx}px`,
+    opacity: style.opacity,
+    boxShadow:
+      style.shadow === 'md'
+        ? '0 4px 12px rgba(15, 23, 42, 0.12)'
+        : style.shadow === 'sm'
+        ? '0 1px 3px rgba(15, 23, 42, 0.08)'
+        : undefined
+  };
+
+  switch (type) {
+    case 'hamburger_menu':
+      return (
+        <div ref={menuRef} className="relative w-full h-full flex items-center justify-center">
+          <button
+            type="button"
+            disabled={isEditorMode}
+            onClick={() => {
+              if (!isEditorMode) setIsMenuOpen((p) => !p);
+            }}
+            aria-label="More sections menu"
+            aria-haspopup="menu"
+            aria-expanded={isMenuOpen}
+            style={{
+              ...baseBoxStyle,
+              backgroundColor: isMenuOpen ? 'var(--app-primary)' : style.backgroundColor || 'var(--app-card-bg)',
+              color: isMenuOpen ? 'var(--app-primary-btn-text)' : style.textColor || 'var(--app-header-text)'
+            }}
+            className={`w-full h-full flex items-center justify-center gap-1.5 transition-all ${
+              isEditorMode ? 'pointer-events-none' : 'cursor-pointer hover:opacity-90'
+            }`}
+          >
+            <Menu className="w-5 h-5 shrink-0" aria-hidden="true" />
+            {isAdmin && (
+              <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+            )}
+          </button>
+
+          {!isEditorMode && isMenuOpen && (
+            <div
+              className="absolute left-0 top-full mt-2 w-72 sm:w-80 max-w-[calc(100vw-2rem)] max-h-[calc(100dvh-5.5rem)] overflow-y-auto shadow-2xl border py-2 z-50"
+              style={{
+                backgroundColor: 'var(--app-card-bg)',
+                borderColor: 'var(--app-border-color)',
+                color: 'var(--app-body-text)',
+                borderRadius: 'var(--app-radius-card)'
+              }}
+              role="menu"
+            >
+              {isAdmin && user && (
+                <div className="px-4 py-2.5 border-b border-slate-100 bg-slate-50/70 mb-1">
+                  <div className="flex items-center space-x-2.5">
+                    <div className="w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs shrink-0 border bg-amber-100 text-amber-900 border-amber-300">
+                      {user.displayName ? user.displayName.charAt(0).toUpperCase() : 'A'}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center space-x-1.5">
+                        <p className="text-xs font-bold text-slate-900 truncate">
+                          {user.displayName || user.email?.split('@')[0] || 'Administrator'}
+                        </p>
+                        <span className="text-[10px] px-1.5 rounded font-extrabold uppercase bg-amber-100 text-amber-900">
+                          Admin
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-500 truncate font-mono">{user.email}</p>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div className="px-4 pt-2 pb-1">
+                <p className="text-[10px] font-bold uppercase tracking-widest" style={{ color: 'var(--app-muted-text)' }}>
+                  Sections &amp; Pages
+                </p>
+              </div>
+              <div className="px-1.5 py-0.5 space-y-0.5">
+                {(['home', 'about', 'contact'] as WebsitePage[]).map((pg) => {
+                  const IconComp = pg === 'home' ? Newspaper : pg === 'about' ? Info : Mail;
+                  const label =
+                    pg === 'home'
+                      ? `${allNewsLabel} (Front Page)`
+                      : pg === 'about'
+                      ? t.navAbout || 'About Us'
+                      : t.navContact || 'Contact Us';
+                  return (
+                    <button
+                      key={pg}
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setIsMenuOpen(false);
+                        if (pg === 'home') onSelectCategory?.('All Categories');
+                        onNavigate?.(pg);
+                      }}
+                      style={
+                        currentPage === pg
+                          ? { backgroundColor: 'var(--app-primary-soft)', color: 'var(--app-primary)', borderRadius: 'var(--app-radius-btn)' }
+                          : { color: 'var(--app-body-text)', borderRadius: 'var(--app-radius-btn)' }
+                      }
+                      className="w-full flex items-center justify-between px-3.5 py-2 text-xs font-bold text-left cursor-pointer hover:opacity-85"
+                    >
+                      <span className="flex items-center space-x-3">
+                        <IconComp className="w-4 h-4 shrink-0" style={{ color: pg === 'home' ? 'var(--app-primary)' : 'var(--app-muted-text)' }} />
+                        <span>{label}</span>
+                      </span>
+                      <ChevronRight className="w-3.5 h-3.5 opacity-60" />
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="my-1.5 border-t" style={{ borderColor: 'var(--app-border-color)' }} />
+              <div className="px-3.5 py-2 space-y-2">
+                <p className="text-[10px] font-bold uppercase tracking-widest" style={{ color: 'var(--app-muted-text)' }}>
+                  Language / Ururimi
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setIsLangDropdownOpen((p) => !p)}
+                  style={{
+                    backgroundColor: 'var(--app-body-bg)',
+                    borderColor: 'var(--app-border-color)',
+                    color: 'var(--app-body-text)',
+                    borderRadius: 'var(--app-radius-btn)'
+                  }}
+                  className="w-full min-h-[40px] px-3 py-2 border text-left flex items-center justify-between gap-2.5 cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <span className="text-[16px] leading-none">{activeLanguageOption.flag}</span>
+                    <span className="text-xs font-bold">{activeLanguageOption.label}</span>
+                  </span>
+                  <ChevronDown className={`w-4 h-4 transition-transform ${isLangDropdownOpen ? 'rotate-180' : ''}`} />
+                </button>
+                {isLangDropdownOpen && (
+                  <div className="border shadow-lg overflow-hidden divide-y rounded-lg" style={{ borderColor: 'var(--app-border-color)' }}>
+                    {languageOptions.map((opt) => (
+                      <button
+                        key={opt.code}
+                        type="button"
+                        onClick={() => {
+                          setLanguage(opt.code);
+                          setIsLangDropdownOpen(false);
+                        }}
+                        className="w-full px-3 py-2 text-xs flex items-center justify-between text-left cursor-pointer hover:opacity-90"
+                        style={{
+                          backgroundColor: language === opt.code ? 'var(--app-primary-soft)' : 'var(--app-card-bg)',
+                          color: language === opt.code ? 'var(--app-primary)' : 'var(--app-body-text)'
+                        }}
+                      >
+                        <span className="flex items-center gap-2">
+                          <span>{opt.flag}</span>
+                          <span className="font-semibold">{opt.label}</span>
+                        </span>
+                        {language === opt.code && <Check className="w-4 h-4" />}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="my-1.5 border-t" style={{ borderColor: 'var(--app-border-color)' }} />
+              <div className="px-1.5 py-0.5 space-y-0.5">
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setIsMenuOpen(false);
+                    onNavigate?.('admin');
+                  }}
+                  className="w-full flex items-center justify-between px-3.5 py-2.5 text-xs font-bold text-left cursor-pointer hover:opacity-85"
+                >
+                  <span className="flex items-center space-x-3">
+                    <ShieldCheck className="w-4 h-4 shrink-0" style={{ color: 'var(--app-primary)' }} />
+                    <span>{isAdmin ? 'Admin Dashboard' : 'Admin Portal'}</span>
+                  </span>
+                  <ChevronRight className="w-3.5 h-3.5 opacity-60" />
+                </button>
+                {isAdmin && user && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={async () => {
+                      setIsMenuOpen(false);
+                      await signOutUser();
+                      onNavigate?.('home');
+                    }}
+                    className="w-full flex items-center space-x-3 px-3.5 py-2 text-xs font-semibold text-rose-600 text-left cursor-pointer"
+                  >
+                    <LogOut className="w-4 h-4 text-rose-600" />
+                    <span>Sign Out</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      );
+
+    case 'logo': {
+      const effectiveLogoUrl = sanitizeSafeColumnUrl(props.imageUrl || logoUrl, true);
+      return (
+        <div
+          onClick={() => !isEditorMode && handleLinkAction(props.href || 'home', props.openInNewTab)}
+          style={baseBoxStyle}
+          className={`w-full h-full flex items-center justify-center overflow-hidden ${
+            isEditorMode ? 'pointer-events-none' : 'cursor-pointer'
+          }`}
+          title={props.imageAlt || branding?.platformTitle || 'Website Logo'}
+        >
+          {effectiveLogoUrl && !logoError ? (
+            <img
+              src={effectiveLogoUrl}
+              alt={props.imageAlt || logoSettings?.altText || branding?.platformTitle || 'Website Logo'}
+              className={`w-full h-full ${props.imageFit === 'contain' ? 'object-contain' : 'object-cover'}`}
+              referrerPolicy="no-referrer"
+              onError={() => setLogoError(true)}
+            />
+          ) : (
+            <div className="w-full h-full flex items-center justify-center bg-teal-50 text-teal-700 font-serif font-extrabold text-sm">
+              IO
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    case 'site_title': {
+      const websiteNameFont =
+        typography?.websiteNameFontFamily || "'Times New Roman', Times, Baskerville, Georgia, serif";
+      return (
+        <div
+          onClick={() => !isEditorMode && handleLinkAction(props.href || 'home')}
+          style={{
+            ...baseBoxStyle,
+            justifyContent: 'center'
+          }}
+          className={`w-full h-full flex flex-col overflow-hidden select-none ${
+            isEditorMode ? 'pointer-events-none' : 'cursor-pointer'
+          }`}
+        >
+          {branding?.showWebsiteName !== false && (
+            <span
+              className="font-extrabold tracking-tight leading-tight truncate block"
+              style={{
+                fontFamily: websiteNameFont,
+                fontSize: `${style.fontSizePx || 24}px`,
+                fontWeight: Number(style.fontWeight) || 800,
+                color: style.textColor || colors.headerText || '#0f172a',
+                textAlign: style.textAlign
+              }}
+            >
+              {props.text || branding?.platformTitle || 'ISEZERANO ONLINE'}
+            </span>
+          )}
+          {props.showSubtitle !== false && (props.subtitle || branding?.platformSubtitle) && (
+            <span
+              className="font-semibold tracking-wider uppercase leading-none mt-0.5 text-[11px] truncate block"
+              style={{
+                color: 'var(--app-nav-link-active)',
+                textAlign: style.textAlign
+              }}
+            >
+              {props.subtitle || branding.platformSubtitle}
+            </span>
+          )}
+          {props.showDescription !== false &&
+            branding?.showWebsiteDescription !== false &&
+            branding?.websiteDescription?.trim() && (
+              <span
+                className="text-[11px] leading-snug truncate block mt-0.5"
+                style={{
+                  color: 'var(--app-muted-text)',
+                  textAlign: style.textAlign
+                }}
+              >
+                {branding.websiteDescription}
+              </span>
+            )}
+        </div>
+      );
+    }
+
+    case 'category_nav':
+      return (
+        <div
+          style={baseBoxStyle}
+          className={`w-full h-full flex items-center overflow-x-auto no-scrollbar ${
+            isEditorMode ? 'pointer-events-none' : ''
+          }`}
+        >
+          <nav aria-label="News categories" className="flex items-center gap-2 sm:gap-3 min-w-max">
+            <button
+              type="button"
+              disabled={isEditorMode}
+              onClick={() => {
+                if (isEditorMode) return;
+                onSelectCategory?.('All Categories');
+                if (currentPage !== 'home') onNavigate?.('home');
+              }}
+              style={resolveCategoryNavItemStyle(
+                'All Categories',
+                categoryNav,
+                isNewsFeedPage && selectedCategory === 'All Categories'
+              )}
+              className="px-2.5 sm:px-3 py-1 rounded-lg border-b-2 transition-all cursor-pointer inline-flex items-center whitespace-nowrap shrink-0"
+            >
+              {allNewsLabel}
+            </button>
+            {newsCategories.map((category) => {
+              const isCurrent = isNewsFeedPage && selectedCategory === category.name;
+              return (
+                <button
+                  key={category.id || category.name}
+                  type="button"
+                  disabled={isEditorMode}
+                  onClick={() => {
+                    if (isEditorMode) return;
+                    onSelectCategory?.(category.name);
+                    if (currentPage !== 'home') onNavigate?.('home');
+                  }}
+                  style={resolveCategoryNavItemStyle(category.name, categoryNav, isCurrent)}
+                  className="px-2.5 sm:px-3 py-1 rounded-lg border-b-2 transition-all cursor-pointer inline-flex items-center whitespace-nowrap shrink-0"
+                >
+                  {category.name}
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+      );
+
+    case 'notification_bell':
+      return (
+        <div
+          style={baseBoxStyle}
+          className={`w-full h-full flex items-center justify-end ${
+            isEditorMode ? 'pointer-events-none' : ''
+          }`}
+        >
+          <NotificationBell onSelectAnnouncement={onSelectAnnouncement} />
+        </div>
+      );
+
+    case 'language_selector':
+      return (
+        <div ref={standaloneLangRef} className="relative w-full h-full flex items-center">
+          <button
+            type="button"
+            disabled={isEditorMode}
+            onClick={() => {
+              if (!isEditorMode) setIsStandaloneLangOpen((p) => !p);
+            }}
+            style={baseBoxStyle}
+            className={`w-full h-full flex items-center justify-between gap-1.5 px-2.5 truncate ${
+              isEditorMode ? 'pointer-events-none' : 'cursor-pointer hover:opacity-90'
+            }`}
+          >
+            <span className="flex items-center gap-1.5 truncate">
+              {props.showLanguageFlags !== false && <span>{activeLanguageOption.flag}</span>}
+              <span className="truncate">{activeLanguageOption.short}</span>
+            </span>
+            <ChevronDown className="w-3.5 h-3.5 shrink-0 opacity-70" />
+          </button>
+
+          {!isEditorMode && isStandaloneLangOpen && (
+            <div
+              className="absolute right-0 top-full mt-1.5 w-40 border shadow-xl rounded-lg overflow-hidden z-50 divide-y"
+              style={{
+                backgroundColor: 'var(--app-card-bg)',
+                borderColor: 'var(--app-border-color)'
+              }}
+            >
+              {languageOptions.map((opt) => (
+                <button
+                  key={opt.code}
+                  type="button"
+                  onClick={() => {
+                    setLanguage(opt.code);
+                    setIsStandaloneLangOpen(false);
+                  }}
+                  className="w-full px-3 py-2 text-xs flex items-center justify-between text-left cursor-pointer hover:opacity-85"
+                  style={{
+                    color: language === opt.code ? 'var(--app-primary)' : 'var(--app-body-text)',
+                    fontWeight: language === opt.code ? 700 : 500
+                  }}
+                >
+                  <span className="flex items-center gap-2">
+                    <span>{opt.flag}</span>
+                    <span>{opt.label}</span>
+                  </span>
+                  {language === opt.code && <Check className="w-3.5 h-3.5" />}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      );
+
+    case 'search':
+      return (
+        <div
+          style={baseBoxStyle}
+          className={`w-full h-full flex items-center relative ${
+            isEditorMode ? 'pointer-events-none' : ''
+          }`}
+        >
+          <Search
+            className="w-4 h-4 shrink-0 mr-2 opacity-60"
+            style={{ color: style.textColor }}
+            aria-hidden="true"
+          />
+          <input
+            type="text"
+            readOnly={isEditorMode}
+            value={isEditorMode ? '' : searchQuery}
+            onChange={(e) => {
+              if (isEditorMode) return;
+              onSearchQueryChange?.(e.target.value);
+              if (currentPage !== 'home') {
+                onNavigate?.('home');
+              }
+            }}
+            placeholder={props.placeholderText || 'Search news...'}
+            aria-label="Search news from header"
+            className="w-full bg-transparent outline-none text-inherit placeholder:opacity-60 min-w-0"
+          />
+          {!isEditorMode && searchQuery && (
+            <button
+              type="button"
+              onClick={() => onSearchQueryChange?.('')}
+              aria-label="Clear header search"
+              className="ml-1 opacity-60 hover:opacity-100 cursor-pointer shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      );
+
+    case 'nav_link':
+      return (
+        <button
+          type="button"
+          disabled={isEditorMode}
+          onClick={() => handleLinkAction(props.href || 'home', props.openInNewTab)}
+          style={baseBoxStyle}
+          className={`w-full h-full flex items-center truncate ${
+            style.textAlign === 'center'
+              ? 'justify-center'
+              : style.textAlign === 'right'
+              ? 'justify-end'
+              : 'justify-start'
+          } ${isEditorMode ? 'pointer-events-none' : 'cursor-pointer hover:underline'}`}
+        >
+          <span className="truncate">{props.text || 'Navigation Link'}</span>
+        </button>
+      );
+
+    case 'menu':
+      return (
+        <nav
+          aria-label={element.name}
+          style={baseBoxStyle}
+          className={`w-full h-full flex items-center gap-3 overflow-x-auto no-scrollbar ${
+            style.textAlign === 'center'
+              ? 'justify-center'
+              : style.textAlign === 'right'
+              ? 'justify-end'
+              : 'justify-start'
+          } ${isEditorMode ? 'pointer-events-none' : ''}`}
+        >
+          {(props.menuLinks || []).map((lnk) => (
+            <button
+              key={lnk.id}
+              type="button"
+              disabled={isEditorMode}
+              onClick={() => handleLinkAction(lnk.href, lnk.openInNewTab)}
+              className="whitespace-nowrap hover:underline cursor-pointer shrink-0"
+            >
+              {lnk.label}
+            </button>
+          ))}
+        </nav>
+      );
+
+    case 'heading':
+    case 'text': {
+      const Tag = type === 'heading' ? 'h2' : 'span';
+      const clickable = Boolean(props.href) && !isEditorMode;
+      return (
+        <div
+          onClick={() => clickable && handleLinkAction(props.href, props.openInNewTab)}
+          style={baseBoxStyle}
+          className={`w-full h-full flex items-center overflow-hidden ${
+            style.textAlign === 'center'
+              ? 'justify-center'
+              : style.textAlign === 'right'
+              ? 'justify-end'
+              : 'justify-start'
+          } ${clickable ? 'cursor-pointer hover:opacity-85' : isEditorMode ? 'pointer-events-none' : ''}`}
+        >
+          <Tag className="truncate w-full leading-tight" style={{ fontWeight: Number(style.fontWeight) || 600 }}>
+            {props.text || (type === 'heading' ? 'Heading Text' : 'Text Label')}
+          </Tag>
+        </div>
+      );
+    }
+
+    case 'button':
+      return (
+        <button
+          type="button"
+          disabled={isEditorMode}
+          onClick={() => handleLinkAction(props.href || 'contact', props.openInNewTab)}
+          style={baseBoxStyle}
+          className={`w-full h-full flex items-center justify-center truncate transition-opacity ${
+            isEditorMode ? 'pointer-events-none' : 'cursor-pointer hover:opacity-90'
+          }`}
+        >
+          <span className="truncate">{props.text || 'Button'}</span>
+        </button>
+      );
+
+    case 'image': {
+      const src = sanitizeSafeColumnUrl(props.imageUrl || '', true);
+      if (!src || imgError) {
+        if (!isEditorMode) return null;
+        return (
+          <div
+            style={baseBoxStyle}
+            className="w-full h-full flex items-center justify-center gap-1.5 text-[11px] text-slate-500 pointer-events-none"
+          >
+            <ImageIcon className="w-4 h-4 shrink-0" />
+            <span className="truncate">Image</span>
+          </div>
+        );
+      }
+      return (
+        <div
+          onClick={() => !isEditorMode && props.href && handleLinkAction(props.href, props.openInNewTab)}
+          style={baseBoxStyle}
+          className={`w-full h-full overflow-hidden flex items-center justify-center ${
+            isEditorMode ? 'pointer-events-none' : props.href ? 'cursor-pointer' : ''
+          }`}
+        >
+          <img
+            src={src}
+            alt={props.imageAlt || element.name}
+            className={`w-full h-full ${props.imageFit === 'contain' ? 'object-contain' : 'object-cover'}`}
+            referrerPolicy="no-referrer"
+            onError={() => setImgError(true)}
+          />
+        </div>
+      );
+    }
+
+    case 'icon': {
+      const IconComp = ICON_MAP[props.iconName || 'Newspaper'] || Newspaper;
+      const iconPx = Math.max(14, Math.min(48, Math.round(bpLayout.heightPx * 0.6)));
+      return (
+        <button
+          type="button"
+          disabled={isEditorMode || !props.href}
+          onClick={() => !isEditorMode && props.href && handleLinkAction(props.href, props.openInNewTab)}
+          style={baseBoxStyle}
+          className={`w-full h-full flex items-center justify-center ${
+            isEditorMode ? 'pointer-events-none' : props.href ? 'cursor-pointer hover:opacity-85' : ''
+          }`}
+          aria-label={element.name}
+        >
+          <IconComp style={{ width: `${iconPx}px`, height: `${iconPx}px`, color: style.textColor }} />
+        </button>
+      );
+    }
+
+    case 'container':
+      return (
+        <div
+          style={baseBoxStyle}
+          className="w-full h-full relative overflow-hidden"
+        >
+          {isEditorMode && childElements.length === 0 && (
+            <div className="absolute inset-0 flex items-center justify-center text-[10px] font-medium text-slate-400 pointer-events-none">
+              Container ({element.name})
+            </div>
+          )}
+          {childElements
+            .filter((child) => child.layout[viewport]?.visible !== false)
+            .sort((a, b) => a.zIndex - b.zIndex)
+            .map((child) => {
+              if (renderChildWrapper) {
+                return renderChildWrapper(child);
+              }
+              const cl = child.layout[viewport];
+              return (
+                <div
+                  key={child.id}
+                  style={{
+                    position: 'absolute',
+                    left: `${cl.xPercent}%`,
+                    top: `${cl.yPercent}%`,
+                    width: `${cl.widthPercent}%`,
+                    height: `${cl.heightPx}px`,
+                    zIndex: child.zIndex
+                  }}
+                >
+                  <HeaderElementRenderer
+                    element={child}
+                    viewport={viewport}
+                    isEditorMode={isEditorMode}
+                    currentPage={currentPage}
+                    onNavigate={onNavigate}
+                    onSelectAnnouncement={onSelectAnnouncement}
+                    newsCategories={newsCategories}
+                    selectedCategory={selectedCategory}
+                    onSelectCategory={onSelectCategory}
+                    searchQuery={searchQuery}
+                    onSearchQueryChange={onSearchQueryChange}
+                  />
+                </div>
+              );
+            })}
+        </div>
+      );
+
+    case 'spacer':
+      return (
+        <div
+          style={baseBoxStyle}
+          className={`w-full h-full ${
+            isEditorMode ? 'border border-dashed border-slate-300/80 bg-slate-100/30 pointer-events-none' : ''
+          }`}
+          aria-hidden="true"
+        />
+      );
+
+    case 'divider':
+      return (
+        <div className="w-full h-full flex items-center justify-center pointer-events-none">
+          <div
+            style={{
+              backgroundColor: style.backgroundColor === 'transparent' ? '#cbd5e1' : style.backgroundColor,
+              opacity: style.opacity,
+              borderRadius: `${style.borderRadiusPx}px`,
+              width: props.dividerOrientation === 'horizontal' ? '100%' : '2px',
+              height: props.dividerOrientation === 'horizontal' ? '2px' : '100%'
+            }}
+          />
+        </div>
+      );
+
+    case 'background':
+      return (
+        <div
+          style={baseBoxStyle}
+          className="w-full h-full pointer-events-none"
+          aria-hidden="true"
+        />
+      );
+
+    case 'ad_placeholder': {
+      const adImg = sanitizeSafeColumnUrl(props.imageUrl || '', true);
+      return (
+        <div
+          onClick={() => !isEditorMode && props.href && handleLinkAction(props.href, props.openInNewTab)}
+          style={baseBoxStyle}
+          className={`w-full h-full flex items-center justify-center overflow-hidden ${
+            isEditorMode ? 'pointer-events-none' : props.href ? 'cursor-pointer hover:opacity-95' : ''
+          }`}
+          data-testid={`header-ad-placeholder-${element.id}`}
+        >
+          {adImg ? (
+            <img
+              src={adImg}
+              alt={props.imageAlt || props.adLabel || 'Sponsor Banner'}
+              className="w-full h-full object-cover"
+              referrerPolicy="no-referrer"
+            />
+          ) : (
+            <div className="flex items-center gap-2 px-2 truncate">
+              <span className="px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded bg-slate-200 text-slate-700 shrink-0">
+                {props.adLabel || 'Sponsor'}
+              </span>
+              <span className="truncate">{props.text || 'Header Banner Placeholder'}</span>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    default:
+      return null;
+  }
+};

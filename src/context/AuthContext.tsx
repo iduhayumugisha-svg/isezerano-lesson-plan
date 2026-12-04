@@ -389,7 +389,7 @@ export const sendPasswordReset = async (email: string): Promise<{ success: boole
   return { success: false, error: 'Firebase Auth is not connected yet.' };
 };
 
-interface AuthContextType {
+export interface AuthContextType {
   user: UserProfile | null;
   isAdmin: boolean;
   isLoading: boolean;
@@ -401,7 +401,7 @@ interface AuthContextType {
   ensureAuthSession: () => void;
 }
 
-const AuthContext = createContext<AuthContextType | undefined>(undefined);
+export const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<UserProfile | null>(null);

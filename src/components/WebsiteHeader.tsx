@@ -25,6 +25,9 @@ import {
   resolveCategoryNavItemStyle,
   scrollMainContentToTop
 } from '../utils/websiteDesignUtils';
+import { resolveHeaderCanvasContainerStyle } from '../utils/headerDesignerUtils';
+import { HeaderDeviceViewport } from '../types/websiteDesign';
+import { HeaderElementRenderer } from './HeaderElementRenderer';
 
 export type WebsitePage =
   | 'home'
@@ -42,6 +45,8 @@ interface WebsiteHeaderProps {
   newsCategories?: BlogCategory[];
   selectedCategory?: string;
   onSelectCategory?: (category: string) => void;
+  searchQuery?: string;
+  onSearchQueryChange?: (query: string) => void;
 }
 
 export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
@@ -50,13 +55,32 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
   onSelectAnnouncement,
   newsCategories,
   selectedCategory = 'All Categories',
-  onSelectCategory
+  onSelectCategory,
+  searchQuery = '',
+  onSearchQueryChange
 }) => {
   const { language, setLanguage, t } = useLanguage();
   const { user, isAdmin, signOutUser } = useAuth();
-  const { logoUrl, logoSettings, colors, typography, branding, categoryNav } = useWebsiteDesign();
+  const { logoUrl, logoSettings, colors, typography, branding, categoryNav, headerDesigner } = useWebsiteDesign();
   const [logoLoadError, setLogoLoadError] = useState(false);
+  const [activeViewport, setActiveViewport] = useState<HeaderDeviceViewport>(() => {
+    if (typeof window === 'undefined') return 'desktop';
+    if (window.innerWidth < 640) return 'mobile';
+    if (window.innerWidth < 1024) return 'tablet';
+    return 'desktop';
+  });
   const allNewsLabel = resolveAllNewsLabel(branding);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onResize = () => {
+      if (window.innerWidth < 640) setActiveViewport('mobile');
+      else if (window.innerWidth < 1024) setActiveViewport('tablet');
+      else setActiveViewport('desktop');
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   // Fallback live subscription when WebsiteHeader is rendered without newsCategories prop
   const [fallbackRawCategories, setFallbackRawCategories] = useState<BlogCategory[]>(
@@ -173,6 +197,121 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
   ];
   const activeLanguageOption =
     languageOptions.find((opt) => opt.code === language) || languageOptions[0];
+
+  if (headerDesigner?.enabled && Array.isArray(headerDesigner.rows) && headerDesigner.rows.length > 0) {
+    const validElementIds = new Set(headerDesigner.elements.map((e) => e.id));
+    return (
+      <header
+        data-testid="website-custom-visual-header"
+        className={`no-print ${headerDesigner.sticky ? 'sticky top-0' : 'relative'} z-40 shadow-2xs transition-colors backdrop-blur-md`}
+        style={{
+          backgroundColor: headerDesigner.backgroundColor || 'var(--app-header-bg)',
+          borderBottom: `${headerDesigner.borderBottomWidthPx ?? 1}px solid ${
+            headerDesigner.borderBottomColor || 'var(--app-header-border)'
+          }`,
+          color: 'var(--app-header-text)'
+        }}
+      >
+        <div
+          className="isezerano-container-header w-full"
+          style={resolveHeaderCanvasContainerStyle(headerDesigner, activeViewport)}
+        >
+          {headerDesigner.rows.map((row) => {
+            if (!row.enabled || row.visible[activeViewport] === false) return null;
+            const rowHeight = row.heightPx[activeViewport] ?? 78;
+            return (
+              <div
+                key={row.id}
+                style={{
+                  backgroundColor: row.backgroundColor,
+                  borderBottom: `${row.borderBottomWidthPx}px solid ${row.borderBottomColor}`,
+                  paddingLeft: `${row.paddingX[activeViewport]}px`,
+                  paddingRight: `${row.paddingX[activeViewport]}px`,
+                  paddingTop: `${row.paddingY[activeViewport]}px`,
+                  paddingBottom: `${row.paddingY[activeViewport]}px`,
+                  minHeight: `${rowHeight}px`
+                }}
+                className="w-full relative"
+              >
+                <div
+                  className={`w-full flex ${
+                    activeViewport === 'mobile' && row.stackOnMobile ? 'flex-col' : 'flex-row'
+                  } items-stretch`}
+                  style={{ gap: `${row.columnGapPx}px`, minHeight: `${rowHeight}px` }}
+                >
+                  {row.columns.map((col) => {
+                    const topElements = headerDesigner.elements
+                      .filter(
+                        (el) =>
+                          el.rowId === row.id &&
+                          el.columnId === col.id &&
+                          (!el.parentId || !validElementIds.has(el.parentId)) &&
+                          el.layout[activeViewport]?.visible !== false
+                      )
+                      .sort((a, b) => a.zIndex - b.zIndex);
+
+                    return (
+                      <div
+                        key={col.id}
+                        style={{
+                          width:
+                            activeViewport === 'mobile' && row.stackOnMobile
+                              ? '100%'
+                              : `${col.widthPercent}%`,
+                          minHeight: `${rowHeight}px`,
+                          backgroundColor: col.backgroundColor,
+                          padding: `${col.paddingPx}px`,
+                          borderRadius: `${col.borderRadiusPx}px`
+                        }}
+                        className="relative"
+                      >
+                        {topElements.map((el) => {
+                          const bp = el.layout[activeViewport];
+                          const children =
+                            el.type === 'container'
+                              ? headerDesigner.elements.filter((c) => c.parentId === el.id)
+                              : [];
+                          return (
+                            <div
+                              key={el.id}
+                              data-testid={`public-header-el-${el.id}`}
+                              style={{
+                                position: 'absolute',
+                                left: `${bp.xPercent}%`,
+                                top: `${bp.yPercent}%`,
+                                width: `${bp.widthPercent}%`,
+                                height: `${bp.heightPx}px`,
+                                zIndex: el.zIndex
+                              }}
+                            >
+                              <HeaderElementRenderer
+                                element={el}
+                                viewport={activeViewport}
+                                isEditorMode={false}
+                                childElements={children}
+                                currentPage={currentPage}
+                                onNavigate={onNavigate}
+                                onSelectAnnouncement={onSelectAnnouncement}
+                                newsCategories={resolvedCategories}
+                                selectedCategory={selectedCategory}
+                                onSelectCategory={onSelectCategory}
+                                searchQuery={searchQuery}
+                                onSearchQueryChange={onSearchQueryChange}
+                              />
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </header>
+    );
+  }
 
   return (
     <header

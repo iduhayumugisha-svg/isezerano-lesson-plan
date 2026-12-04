@@ -19,6 +19,7 @@ import {
   normalizePageColumnLayouts,
   normalizeWebsiteLayoutWidthSettings
 } from '../utils/layoutBuilderUtils';
+import { normalizeVisualHeaderDesignConfig } from '../utils/headerDesignerUtils';
 import {
   BORDER_RADIUS_MAP,
   SPACING_DENSITY_MAP,
@@ -201,6 +202,7 @@ export const getCachedWebsiteDesignSettingsSync = (): WebsiteDesignSettings => {
         footerSettings: normalizeFooterSettings(parsed.footerSettings),
         layoutWidthSettings: normalizeWebsiteLayoutWidthSettings(parsed.layoutWidthSettings),
         pageColumnLayouts: normalizePageColumnLayouts(parsed.pageColumnLayouts),
+        headerDesigner: normalizeVisualHeaderDesignConfig(parsed.headerDesigner, parsed),
         versionHistory: parsed.versionHistory || [],
         updatedAt: parsed.updatedAt || DEFAULT_WEBSITE_DESIGN.updatedAt,
         updatedBy: parsed.updatedBy || 'local'
@@ -238,7 +240,7 @@ export const DESIGN_PUBLIC_REST_URL =
   '?mask.fieldPaths=branding&mask.fieldPaths=colors&mask.fieldPaths=appearance&mask.fieldPaths=typography' +
   '&mask.fieldPaths=logo&mask.fieldPaths=categoryNav&mask.fieldPaths=homepageSections' +
   '&mask.fieldPaths=navigationMenus&mask.fieldPaths=whatsappContact&mask.fieldPaths=footerSettings' +
-  '&mask.fieldPaths=layoutWidthSettings&mask.fieldPaths=pageColumnLayouts' +
+  '&mask.fieldPaths=layoutWidthSettings&mask.fieldPaths=pageColumnLayouts&mask.fieldPaths=headerDesigner' +
   '&mask.fieldPaths=updatedAt&mask.fieldPaths=updatedBy';
 
 export const normalizeWebsiteDesignPayload = (
@@ -261,6 +263,7 @@ export const normalizeWebsiteDesignPayload = (
   footerSettings: normalizeFooterSettings(data.footerSettings),
   layoutWidthSettings: normalizeWebsiteLayoutWidthSettings(data.layoutWidthSettings),
   pageColumnLayouts: normalizePageColumnLayouts(data.pageColumnLayouts),
+  headerDesigner: normalizeVisualHeaderDesignConfig(data.headerDesigner, data),
   versionHistory: data.versionHistory || fallbackHistory,
   updatedAt: data.updatedAt || new Date().toISOString(),
   updatedBy: data.updatedBy || 'admin'
@@ -427,6 +430,7 @@ export const saveWebsiteDesignSettings = async (
     footerSettings: normalizeFooterSettings(settings.footerSettings),
     layoutWidthSettings: normalizeWebsiteLayoutWidthSettings(settings.layoutWidthSettings),
     pageColumnLayouts: normalizePageColumnLayouts(settings.pageColumnLayouts),
+    headerDesigner: normalizeVisualHeaderDesignConfig(settings.headerDesigner, settings),
     updatedAt: new Date().toISOString(),
     updatedBy: adminUid
   };
@@ -456,6 +460,7 @@ export const saveWebsiteDesignSettings = async (
       footerSettings: rawSnapshot.footerSettings,
       layoutWidthSettings: rawSnapshot.layoutWidthSettings,
       pageColumnLayouts: rawSnapshot.pageColumnLayouts,
+      headerDesigner: rawSnapshot.headerDesigner,
       versionHistory: historySlice,
       updatedAt: new Date().toISOString(),
       updatedBy: adminUid
@@ -573,6 +578,10 @@ export const restoreWebsiteDesignVersion = async (
       footerSettings: normalizeFooterSettings(version.snapshot.footerSettings),
       layoutWidthSettings: normalizeWebsiteLayoutWidthSettings(version.snapshot.layoutWidthSettings),
       pageColumnLayouts: normalizePageColumnLayouts(version.snapshot.pageColumnLayouts),
+      headerDesigner: normalizeVisualHeaderDesignConfig(
+        version.snapshot.headerDesigner,
+        version.snapshot
+      ),
       versionHistory: currentSettings.versionHistory || [],
       updatedAt: new Date().toISOString(),
       updatedBy: adminUid

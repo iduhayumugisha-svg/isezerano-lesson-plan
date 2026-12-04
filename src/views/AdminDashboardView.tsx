@@ -35,6 +35,7 @@ import { AdminBlogManager } from '../components/AdminBlogManager';
 import { AdminWhatsAppSettings } from '../components/AdminWhatsAppSettings';
 import { AdminFooterSettings } from '../components/AdminFooterSettings';
 import { AdminLayoutBuilder } from '../components/AdminLayoutBuilder';
+import { VisualHeaderDesigner } from '../components/VisualHeaderDesigner';
 import { useWebsiteDesign } from '../context/WebsiteDesignContext';
 import { formatWhatsAppDisplayNumber } from '../utils/whatsappUtils';
 import {
@@ -54,6 +55,7 @@ type AdminTab =
   | 'blog'
   | 'design'
   | 'appearance'
+  | 'headerDesigner'
   | 'layoutBuilder'
   | 'footer'
   | 'whatsapp'
@@ -287,6 +289,27 @@ promoteToAdmin('twizerefelix90@gmail.com');`;
 
         <button
           type="button"
+          onClick={() => setActiveTab('headerDesigner')}
+          data-testid="admin-tab-header-designer"
+          className={`flex items-center space-x-2 px-4 py-2.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+            activeTab === 'headerDesigner'
+              ? 'bg-teal-700 text-white shadow-sm ring-2 ring-teal-400/30'
+              : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+          }`}
+        >
+          <SlidersHorizontal className="w-4 h-4 text-amber-300" />
+          <span>Visual Header Designer</span>
+          <span
+            className={`text-[10px] px-2 py-0.5 rounded-full font-extrabold ${
+              activeTab === 'headerDesigner' ? 'bg-teal-800 text-teal-100' : 'bg-amber-100 text-amber-800'
+            }`}
+          >
+            Drag &amp; Resize
+          </span>
+        </button>
+
+        <button
+          type="button"
           onClick={() => setActiveTab('layoutBuilder')}
           data-testid="admin-tab-layout-builder"
           className={`flex items-center space-x-2 px-4 py-2.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
@@ -435,6 +458,9 @@ promoteToAdmin('twizerefelix90@gmail.com');`;
 
       {/* ================= TAB: COLOR & APPEARANCE CUSTOMIZATION ================= */}
       {activeTab === 'appearance' && <ColorAppearanceManager />}
+
+      {/* ================= TAB: VISUAL DRAG-AND-DROP HEADER DESIGNER ================= */}
+      {activeTab === 'headerDesigner' && <VisualHeaderDesigner />}
 
       {/* ================= TAB: LAYOUT WIDTHS & DYNAMIC PAGE COLUMNS ================= */}
       {activeTab === 'layoutBuilder' && <AdminLayoutBuilder />}

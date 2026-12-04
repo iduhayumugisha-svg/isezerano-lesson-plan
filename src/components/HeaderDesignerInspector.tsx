@@ -1,0 +1,1278 @@
+import React, { useRef, useState } from 'react';
+import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
+  AlignVerticalJustifyCenter,
+  AlignVerticalJustifyEnd,
+  AlignVerticalJustifyStart,
+  ArrowDown,
+  ArrowUp,
+  Columns,
+  Copy,
+  Eye,
+  EyeOff,
+  Lock,
+  Plus,
+  Trash2,
+  Unlock,
+  Upload
+} from 'lucide-react';
+import {
+  HeaderDesignerColumn,
+  HeaderDesignerElement,
+  HeaderDesignerRow,
+  HeaderDeviceViewport,
+  HeaderElementResponsiveLayout,
+  HeaderElementStyle,
+  HeaderMenuLinkEntry,
+  VisualHeaderDesignConfig
+} from '../types/websiteDesign';
+import {
+  HEADER_ICON_OPTIONS,
+  HeaderAlignDirection,
+  HeaderZAction,
+  clampElementResponsiveLayout,
+  clampNumber,
+  createUniqueHeaderId
+} from '../utils/headerDesignerUtils';
+import { compressLogoFile } from '../services/websiteDesignService';
+import { sanitizeSafeColumnUrl } from '../utils/layoutBuilderUtils';
+
+const INTERNAL_ROUTE_OPTIONS = [
+  { label: 'Home (Front Page)', value: 'home' },
+  { label: 'News Feed (/blog)', value: 'blog' },
+  { label: 'About Us', value: 'about' },
+  { label: 'Contact Us', value: 'contact' },
+  { label: 'Privacy Policy', value: 'privacy' },
+  { label: 'Terms & Conditions', value: 'terms' },
+  { label: 'Admin Portal', value: 'admin' }
+];
+
+interface HeaderDesignerInspectorProps {
+  config: VisualHeaderDesignConfig;
+  viewport: HeaderDeviceViewport;
+  selectedElements: HeaderDesignerElement[];
+  selectedRow: HeaderDesignerRow | null;
+  selectedColumn: HeaderDesignerColumn | null;
+  siteLogoUrl?: string;
+  onUpdateElement: (id: string, updater: (el: HeaderDesignerElement) => HeaderDesignerElement) => void;
+  onAlignSelected: (direction: HeaderAlignDirection) => void;
+  onMoveZ: (action: HeaderZAction) => void;
+  onDuplicateSelected: () => void;
+  onDeleteSelected: () => void;
+  onMoveSelectedToSection: (rowId: string, colId: string, parentId?: string) => void;
+  onUpdateCanvas: (updater: (prev: VisualHeaderDesignConfig) => VisualHeaderDesignConfig) => void;
+  onUpdateRow: (rowId: string, updater: (row: HeaderDesignerRow) => HeaderDesignerRow) => void;
+  onAddColumnToRow: (rowId: string) => void;
+  onRemoveColumnFromRow: (rowId: string, columnId: string) => void;
+}
+
+export const HeaderDesignerInspector: React.FC<HeaderDesignerInspectorProps> = ({
+  config,
+  viewport,
+  selectedElements,
+  selectedRow,
+  selectedColumn,
+  siteLogoUrl,
+  onUpdateElement,
+  onAlignSelected,
+  onMoveZ,
+  onDuplicateSelected,
+  onDeleteSelected,
+  onMoveSelectedToSection,
+  onUpdateCanvas,
+  onUpdateRow,
+  onAddColumnToRow,
+  onRemoveColumnFromRow
+}) => {
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const primary = selectedElements.length > 0 ? selectedElements[0] : null;
+  const activeCanvasBp = config.canvas[viewport];
+  const containerOptions = config.elements.filter(
+    (el) => el.type === 'container' && el.id !== primary?.id
+  );
+
+  const updatePrimaryLayout = (updates: Partial<HeaderElementResponsiveLayout>) => {
+    if (!primary) return;
+    onUpdateElement(primary.id, (el) => ({
+      ...el,
+      layout: {
+        ...el.layout,
+        [viewport]: clampElementResponsiveLayout(
+          { ...el.layout[viewport], ...updates },
+          el.minWidthPercent,
+          el.maxWidthPercent,
+          el.minHeightPx,
+          el.maxHeightPx,
+          el.layout[viewport]
+        )
+      }
+    }));
+  };
+
+  const updatePrimaryStyle = (updates: Partial<HeaderElementStyle>) => {
+    if (!primary) return;
+    onUpdateElement(primary.id, (el) => ({
+      ...el,
+      style: { ...el.style, ...updates }
+    }));
+  };
+
+  const handleImageFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !primary) return;
+    setUploadError(null);
+    try {
+      const compressed = await compressLogoFile(file, 360);
+      if (compressed.length > 360_000) {
+        const smaller = await compressLogoFile(file, 220);
+        onUpdateElement(primary.id, (el) => ({
+          ...el,
+          props: { ...el.props, imageUrl: smaller }
+        }));
+      } else {
+        onUpdateElement(primary.id, (el) => ({
+          ...el,
+          props: { ...el.props, imageUrl: compressed }
+        }));
+      }
+    } catch (err: any) {
+      setUploadError(err?.message || 'Unable to process uploaded image.');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const rowForPrimary = primary
+    ? config.rows.find((r) => r.id === primary.rowId) || selectedRow
+    : selectedRow;
+
+  return (
+    <aside
+      data-testid="header-designer-inspector"
+      className="bg-white border border-slate-200 rounded-xl flex flex-col overflow-hidden"
+    >
+      <div className="px-3.5 py-2.5 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
+        <div>
+          <h3 className="text-xs font-bold text-slate-900">
+            {selectedElements.length > 1
+              ? `${selectedElements.length} Elements Selected`
+              : primary
+              ? primary.name
+              : rowForPrimary
+              ? `Row: ${rowForPrimary.name}`
+              : 'Header Canvas Settings'}
+          </h3>
+          <p className="text-[10px] text-slate-500 uppercase tracking-wider font-semibold">
+            Editing {viewport} layout
+          </p>
+        </div>
+
+        {primary && (
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateElement(primary.id, (el) => ({ ...el, locked: !el.locked }))
+              }
+              title={primary.locked ? 'Unlock element' : 'Lock element'}
+              className="p-1.5 rounded border border-slate-200 hover:bg-slate-100 text-slate-700 cursor-pointer"
+            >
+              {primary.locked ? <Lock className="w-3.5 h-3.5 text-amber-600" /> : <Unlock className="w-3.5 h-3.5" />}
+            </button>
+            <button
+              type="button"
+              onClick={onDuplicateSelected}
+              title="Duplicate element (Ctrl+D)"
+              className="p-1.5 rounded border border-slate-200 hover:bg-slate-100 text-slate-700 cursor-pointer"
+            >
+              <Copy className="w-3.5 h-3.5" />
+            </button>
+            {!primary.locked && (
+              <button
+                type="button"
+                onClick={onDeleteSelected}
+                title="Delete element (Del)"
+                className="p-1.5 rounded border border-rose-200 hover:bg-rose-50 text-rose-600 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      <div className="p-3.5 space-y-4 overflow-y-auto max-h-[600px] text-xs">
+        {/* ==================== ELEMENT INSPECTOR ==================== */}
+        {primary && (
+          <>
+            {/* Visibility + Rename */}
+            <div className="space-y-2 pb-3 border-b border-slate-100">
+              <div className="flex items-center justify-between gap-2">
+                <input
+                  type="text"
+                  value={primary.name}
+                  onChange={(e) =>
+                    onUpdateElement(primary.id, (el) => ({ ...el, name: e.target.value }))
+                  }
+                  aria-label="Element layer name"
+                  className="flex-1 min-w-0 px-2.5 py-1.5 text-xs font-semibold border border-slate-300 rounded-lg focus:outline-none focus:border-teal-600"
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    updatePrimaryLayout({ visible: !primary.layout[viewport].visible })
+                  }
+                  className={`shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border cursor-pointer ${
+                    primary.layout[viewport].visible
+                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                      : 'bg-slate-100 text-slate-600 border-slate-200'
+                  }`}
+                >
+                  {primary.layout[viewport].visible ? (
+                    <Eye className="w-3.5 h-3.5" />
+                  ) : (
+                    <EyeOff className="w-3.5 h-3.5" />
+                  )}
+                  <span>{primary.layout[viewport].visible ? 'Visible' : 'Hidden'}</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Position & Alignment */}
+            <div className="space-y-2.5 pb-3 border-b border-slate-100">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                  Position &amp; Align
+                </span>
+                <div className="flex items-center gap-0.5">
+                  <button
+                    type="button"
+                    onClick={() => onAlignSelected('left')}
+                    title="Align Left"
+                    className="p-1 rounded hover:bg-slate-100 text-slate-600 cursor-pointer"
+                  >
+                    <AlignLeft className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onAlignSelected('center')}
+                    title="Align Center Horizontally"
+                    className="p-1 rounded hover:bg-slate-100 text-slate-600 cursor-pointer"
+                  >
+                    <AlignCenter className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onAlignSelected('right')}
+                    title="Align Right"
+                    className="p-1 rounded hover:bg-slate-100 text-slate-600 cursor-pointer"
+                  >
+                    <AlignRight className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onAlignSelected('top')}
+                    title="Align Top"
+                    className="p-1 rounded hover:bg-slate-100 text-slate-600 cursor-pointer"
+                  >
+                    <AlignVerticalJustifyStart className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onAlignSelected('middle')}
+                    title="Align Middle Vertically"
+                    className="p-1 rounded hover:bg-slate-100 text-slate-600 cursor-pointer"
+                  >
+                    <AlignVerticalJustifyCenter className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onAlignSelected('bottom')}
+                    title="Align Bottom"
+                    className="p-1 rounded hover:bg-slate-100 text-slate-600 cursor-pointer"
+                  >
+                    <AlignVerticalJustifyEnd className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <label className="space-y-1">
+                  <span className="text-[10px] font-semibold text-slate-500">X (%)</span>
+                  <input
+                    type="number"
+                    step={0.5}
+                    min={0}
+                    max={98}
+                    data-testid="inspector-x-input"
+                    value={primary.layout[viewport].xPercent}
+                    onChange={(e) => updatePrimaryLayout({ xPercent: Number(e.target.value) })}
+                    className="w-full px-2 py-1 border border-slate-300 rounded tabular-nums"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[10px] font-semibold text-slate-500">Y (%)</span>
+                  <input
+                    type="number"
+                    step={0.5}
+                    min={0}
+                    max={94}
+                    data-testid="inspector-y-input"
+                    value={primary.layout[viewport].yPercent}
+                    onChange={(e) => updatePrimaryLayout({ yPercent: Number(e.target.value) })}
+                    className="w-full px-2 py-1 border border-slate-300 rounded tabular-nums"
+                  />
+                </label>
+              </div>
+
+              {/* Move Between Rows / Columns / Containers */}
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                <label className="space-y-1">
+                  <span className="text-[10px] font-semibold text-slate-500">Header Section</span>
+                  <select
+                    data-testid="inspector-row-select"
+                    value={primary.rowId}
+                    onChange={(e) => {
+                      const targetRow = config.rows.find((r) => r.id === e.target.value);
+                      if (targetRow && targetRow.columns[0]) {
+                        onMoveSelectedToSection(targetRow.id, targetRow.columns[0].id);
+                      }
+                    }}
+                    className="w-full px-2 py-1 border border-slate-300 rounded bg-white text-[11px]"
+                  >
+                    {config.rows.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[10px] font-semibold text-slate-500">Column / Group</span>
+                  <select
+                    data-testid="inspector-column-select"
+                    value={primary.parentId ? `container:${primary.parentId}` : `col:${primary.columnId}`}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val.startsWith('container:')) {
+                        const cId = val.slice('container:'.length);
+                        const containerEl = config.elements.find((el) => el.id === cId);
+                        if (containerEl) {
+                          onMoveSelectedToSection(containerEl.rowId, containerEl.columnId, containerEl.id);
+                        }
+                      } else if (val.startsWith('col:')) {
+                        const colId = val.slice('col:'.length);
+                        onMoveSelectedToSection(primary.rowId, colId, undefined);
+                      }
+                    }}
+                    className="w-full px-2 py-1 border border-slate-300 rounded bg-white text-[11px]"
+                  >
+                    {(rowForPrimary?.columns || []).map((c, idx) => (
+                      <option key={c.id} value={`col:${c.id}`}>
+                        Col {idx + 1}: {c.name} ({c.widthPercent}%)
+                      </option>
+                    ))}
+                    {containerOptions.map((c) => (
+                      <option key={c.id} value={`container:${c.id}`}>
+                        Inside: {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            </div>
+
+            {/* Size & Constraints */}
+            <div className="space-y-2.5 pb-3 border-b border-slate-100">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                  Size &amp; Bounds
+                </span>
+                <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={primary.lockAspectRatio}
+                    onChange={(e) =>
+                      onUpdateElement(primary.id, (el) => ({
+                        ...el,
+                        lockAspectRatio: e.target.checked
+                      }))
+                    }
+                    className="rounded border-slate-300 text-teal-700"
+                  />
+                  <span>Lock Aspect</span>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <label className="space-y-1">
+                  <span className="text-[10px] font-semibold text-slate-500">Width (%)</span>
+                  <input
+                    type="number"
+                    step={0.5}
+                    min={primary.minWidthPercent}
+                    max={primary.maxWidthPercent}
+                    data-testid="inspector-width-input"
+                    value={primary.layout[viewport].widthPercent}
+                    onChange={(e) => updatePrimaryLayout({ widthPercent: Number(e.target.value) })}
+                    className="w-full px-2 py-1 border border-slate-300 rounded tabular-nums"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[10px] font-semibold text-slate-500">Height (px)</span>
+                  <input
+                    type="number"
+                    step={1}
+                    min={primary.minHeightPx}
+                    max={primary.maxHeightPx}
+                    data-testid="inspector-height-input"
+                    value={primary.layout[viewport].heightPx}
+                    onChange={(e) => updatePrimaryLayout({ heightPx: Number(e.target.value) })}
+                    className="w-full px-2 py-1 border border-slate-300 rounded tabular-nums"
+                  />
+                </label>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <label className="space-y-1">
+                  <span className="text-[10px] text-slate-500">Min/Max W (%)</span>
+                  <div className="flex gap-1">
+                    <input
+                      type="number"
+                      min={1}
+                      max={90}
+                      value={primary.minWidthPercent}
+                      onChange={(e) =>
+                        onUpdateElement(primary.id, (el) => ({
+                          ...el,
+                          minWidthPercent: clampNumber(e.target.value, 1, 90, 2)
+                        }))
+                      }
+                      className="w-1/2 px-1.5 py-1 border border-slate-200 rounded tabular-nums text-[11px]"
+                    />
+                    <input
+                      type="number"
+                      min={5}
+                      max={100}
+                      value={primary.maxWidthPercent}
+                      onChange={(e) =>
+                        onUpdateElement(primary.id, (el) => ({
+                          ...el,
+                          maxWidthPercent: clampNumber(e.target.value, el.minWidthPercent, 100, 100)
+                        }))
+                      }
+                      className="w-1/2 px-1.5 py-1 border border-slate-200 rounded tabular-nums text-[11px]"
+                    />
+                  </div>
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[10px] text-slate-500">Min/Max H (px)</span>
+                  <div className="flex gap-1">
+                    <input
+                      type="number"
+                      min={4}
+                      max={200}
+                      value={primary.minHeightPx}
+                      onChange={(e) =>
+                        onUpdateElement(primary.id, (el) => ({
+                          ...el,
+                          minHeightPx: clampNumber(e.target.value, 4, 200, 16)
+                        }))
+                      }
+                      className="w-1/2 px-1.5 py-1 border border-slate-200 rounded tabular-nums text-[11px]"
+                    />
+                    <input
+                      type="number"
+                      min={16}
+                      max={480}
+                      value={primary.maxHeightPx}
+                      onChange={(e) =>
+                        onUpdateElement(primary.id, (el) => ({
+                          ...el,
+                          maxHeightPx: clampNumber(e.target.value, el.minHeightPx, 480, 320)
+                        }))
+                      }
+                      className="w-1/2 px-1.5 py-1 border border-slate-200 rounded tabular-nums text-[11px]"
+                    />
+                  </div>
+                </label>
+              </div>
+            </div>
+
+            {/* Layer Order */}
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                Layer (Z: {primary.zIndex})
+              </span>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => onMoveZ('forward')}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 hover:bg-slate-100 text-[11px] font-semibold cursor-pointer"
+                >
+                  <ArrowUp className="w-3 h-3" /> Forward
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onMoveZ('backward')}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 hover:bg-slate-100 text-[11px] font-semibold cursor-pointer"
+                >
+                  <ArrowDown className="w-3 h-3" /> Back
+                </button>
+              </div>
+            </div>
+
+            {/* Content / Props */}
+            <div className="space-y-2.5 pb-3 border-b border-slate-100">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600 block">
+                Content &amp; Behavior
+              </span>
+
+              {(primary.type === 'text' ||
+                primary.type === 'heading' ||
+                primary.type === 'button' ||
+                primary.type === 'nav_link' ||
+                primary.type === 'site_title' ||
+                primary.type === 'ad_placeholder') && (
+                <label className="space-y-1 block">
+                  <span className="text-[10px] font-semibold text-slate-500">
+                    {primary.type === 'site_title' ? 'Website Title Override (optional)' : 'Text Label'}
+                  </span>
+                  <input
+                    type="text"
+                    data-testid="inspector-text-input"
+                    value={primary.props.text || ''}
+                    placeholder={primary.type === 'site_title' ? 'Uses Branding Title' : 'Enter text...'}
+                    onChange={(e) =>
+                      onUpdateElement(primary.id, (el) => ({
+                        ...el,
+                        props: { ...el.props, text: e.target.value }
+                      }))
+                    }
+                    className="w-full px-2.5 py-1.5 border border-slate-300 rounded"
+                  />
+                </label>
+              )}
+
+              {primary.type === 'site_title' && (
+                <div className="flex flex-col gap-1.5 pt-1">
+                  <label className="inline-flex items-center gap-2 text-[11px] text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={primary.props.showSubtitle !== false}
+                      onChange={(e) =>
+                        onUpdateElement(primary.id, (el) => ({
+                          ...el,
+                          props: { ...el.props, showSubtitle: e.target.checked }
+                        }))
+                      }
+                    />
+                    <span>Show Subtitle</span>
+                  </label>
+                  <label className="inline-flex items-center gap-2 text-[11px] text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={primary.props.showDescription !== false}
+                      onChange={(e) =>
+                        onUpdateElement(primary.id, (el) => ({
+                          ...el,
+                          props: { ...el.props, showDescription: e.target.checked }
+                        }))
+                      }
+                    />
+                    <span>Show Website Description</span>
+                  </label>
+                </div>
+              )}
+
+              {primary.type === 'search' && (
+                <label className="space-y-1 block">
+                  <span className="text-[10px] font-semibold text-slate-500">Search Placeholder</span>
+                  <input
+                    type="text"
+                    value={primary.props.placeholderText || ''}
+                    onChange={(e) =>
+                      onUpdateElement(primary.id, (el) => ({
+                        ...el,
+                        props: { ...el.props, placeholderText: e.target.value }
+                      }))
+                    }
+                    className="w-full px-2.5 py-1.5 border border-slate-300 rounded"
+                  />
+                </label>
+              )}
+
+              {(primary.type === 'button' ||
+                primary.type === 'nav_link' ||
+                primary.type === 'text' ||
+                primary.type === 'heading' ||
+                primary.type === 'image' ||
+                primary.type === 'icon' ||
+                primary.type === 'ad_placeholder') && (
+                <div className="space-y-1.5">
+                  <label className="space-y-1 block">
+                    <span className="text-[10px] font-semibold text-slate-500">Link Destination (Page or URL)</span>
+                    <div className="flex gap-1.5">
+                      <select
+                        value={
+                          INTERNAL_ROUTE_OPTIONS.some((r) => r.value === primary.props.href)
+                            ? primary.props.href
+                            : '_custom'
+                        }
+                        onChange={(e) => {
+                          if (e.target.value !== '_custom') {
+                            onUpdateElement(primary.id, (el) => ({
+                              ...el,
+                              props: { ...el.props, href: e.target.value }
+                            }));
+                          }
+                        }}
+                        className="w-1/2 px-2 py-1 border border-slate-300 rounded bg-white text-[11px]"
+                      >
+                        <option value="_custom">Custom / None</option>
+                        {INTERNAL_ROUTE_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="text"
+                        value={primary.props.href || ''}
+                        placeholder="https://... or home"
+                        onChange={(e) =>
+                          onUpdateElement(primary.id, (el) => ({
+                            ...el,
+                            props: { ...el.props, href: e.target.value }
+                          }))
+                        }
+                        className="w-1/2 px-2 py-1 border border-slate-300 rounded text-[11px]"
+                      />
+                    </div>
+                  </label>
+                </div>
+              )}
+
+              {(primary.type === 'image' || primary.type === 'logo' || primary.type === 'ad_placeholder') && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-semibold text-slate-500">Image Source</span>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-semibold cursor-pointer"
+                      >
+                        <Upload className="w-3 h-3" /> Upload
+                      </button>
+                      {siteLogoUrl && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateElement(primary.id, (el) => ({
+                              ...el,
+                              props: { ...el.props, imageUrl: siteLogoUrl }
+                            }))
+                          }
+                          className="px-2 py-1 rounded bg-teal-50 hover:bg-teal-100 text-teal-800 text-[10px] font-semibold cursor-pointer"
+                        >
+                          Use Site Logo
+                        </button>
+                      )}
+                    </div>
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/svg+xml,image/gif"
+                      onChange={handleImageFileChange}
+                      className="hidden"
+                    />
+                  </div>
+                  <input
+                    type="text"
+                    value={primary.props.imageUrl || ''}
+                    placeholder="https://... (safe URL)"
+                    onChange={(e) =>
+                      onUpdateElement(primary.id, (el) => ({
+                        ...el,
+                        props: { ...el.props, imageUrl: sanitizeSafeColumnUrl(e.target.value, true) }
+                      }))
+                    }
+                    className="w-full px-2 py-1 border border-slate-300 rounded text-[11px]"
+                  />
+                  {uploadError && <p className="text-[10px] text-rose-600">{uploadError}</p>}
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] text-slate-500">Fit:</span>
+                    {(['cover', 'contain'] as const).map((fitMode) => (
+                      <button
+                        key={fitMode}
+                        type="button"
+                        onClick={() =>
+                          onUpdateElement(primary.id, (el) => ({
+                            ...el,
+                            props: { ...el.props, imageFit: fitMode }
+                          }))
+                        }
+                        className={`px-2 py-0.5 rounded text-[10px] font-semibold capitalize cursor-pointer border ${
+                          (primary.props.imageFit || 'cover') === fitMode
+                            ? 'bg-teal-700 text-white border-teal-700'
+                            : 'bg-white text-slate-600 border-slate-200'
+                        }`}
+                      >
+                        {fitMode}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {primary.type === 'icon' && (
+                <div className="space-y-1">
+                  <span className="text-[10px] font-semibold text-slate-500 block">Icon Symbol</span>
+                  <select
+                    value={primary.props.iconName || 'Newspaper'}
+                    onChange={(e) =>
+                      onUpdateElement(primary.id, (el) => ({
+                        ...el,
+                        props: { ...el.props, iconName: e.target.value }
+                      }))
+                    }
+                    className="w-full px-2 py-1.5 border border-slate-300 rounded bg-white text-xs"
+                  >
+                    {HEADER_ICON_OPTIONS.map((ic) => (
+                      <option key={ic} value={ic}>
+                        {ic}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {primary.type === 'divider' && (
+                <div className="flex items-center gap-2">
+                  <span className="text-[10px] font-semibold text-slate-500">Orientation:</span>
+                  {(['vertical', 'horizontal'] as const).map((ori) => (
+                    <button
+                      key={ori}
+                      type="button"
+                      onClick={() =>
+                        onUpdateElement(primary.id, (el) => ({
+                          ...el,
+                          props: { ...el.props, dividerOrientation: ori }
+                        }))
+                      }
+                      className={`px-2.5 py-1 rounded text-[11px] font-semibold capitalize border cursor-pointer ${
+                        (primary.props.dividerOrientation || 'vertical') === ori
+                          ? 'bg-teal-700 text-white border-teal-700'
+                          : 'bg-white text-slate-600 border-slate-200'
+                      }`}
+                    >
+                      {ori}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {primary.type === 'menu' && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-semibold text-slate-500">Menu Links</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateElement(primary.id, (el) => ({
+                          ...el,
+                          props: {
+                            ...el.props,
+                            menuLinks: [
+                              ...(el.props.menuLinks || []),
+                              { id: createUniqueHeaderId('lnk'), label: 'New Link', href: 'home' }
+                            ]
+                          }
+                        }))
+                      }
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-teal-700 text-white text-[10px] font-semibold cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" /> Add Link
+                    </button>
+                  </div>
+                  <div className="space-y-1.5">
+                    {(primary.props.menuLinks || []).map((lnk: HeaderMenuLinkEntry, i: number) => (
+                      <div key={lnk.id} className="flex items-center gap-1">
+                        <input
+                          type="text"
+                          value={lnk.label}
+                          onChange={(e) =>
+                            onUpdateElement(primary.id, (el) => ({
+                              ...el,
+                              props: {
+                                ...el.props,
+                                menuLinks: (el.props.menuLinks || []).map((m, idx) =>
+                                  idx === i ? { ...m, label: e.target.value } : m
+                                )
+                              }
+                            }))
+                          }
+                          className="w-1/2 px-1.5 py-1 border border-slate-300 rounded text-[11px]"
+                        />
+                        <input
+                          type="text"
+                          value={lnk.href}
+                          onChange={(e) =>
+                            onUpdateElement(primary.id, (el) => ({
+                              ...el,
+                              props: {
+                                ...el.props,
+                                menuLinks: (el.props.menuLinks || []).map((m, idx) =>
+                                  idx === i ? { ...m, href: e.target.value } : m
+                                )
+                              }
+                            }))
+                          }
+                          className="w-1/2 px-1.5 py-1 border border-slate-300 rounded text-[11px]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateElement(primary.id, (el) => ({
+                              ...el,
+                              props: {
+                                ...el.props,
+                                menuLinks: (el.props.menuLinks || []).filter((_, idx) => idx !== i)
+                              }
+                            }))
+                          }
+                          className="p-1 text-rose-500 hover:bg-rose-50 rounded cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Appearance Styling */}
+            <div className="space-y-2.5 pb-3 border-b border-slate-100">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600 block">
+                Appearance &amp; Typography
+              </span>
+
+              <div className="grid grid-cols-2 gap-2">
+                <label className="space-y-1">
+                  <span className="text-[10px] text-slate-500 flex items-center justify-between">
+                    <span>Background</span>
+                    <button
+                      type="button"
+                      onClick={() => updatePrimaryStyle({ backgroundColor: 'transparent' })}
+                      className="text-teal-700 hover:underline cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="color"
+                      value={
+                        primary.style.backgroundColor === 'transparent'
+                          ? '#ffffff'
+                          : primary.style.backgroundColor
+                      }
+                      onChange={(e) => updatePrimaryStyle({ backgroundColor: e.target.value })}
+                      className="w-7 h-7 p-0 border border-slate-300 rounded cursor-pointer"
+                    />
+                    <input
+                      type="text"
+                      value={primary.style.backgroundColor}
+                      onChange={(e) => updatePrimaryStyle({ backgroundColor: e.target.value })}
+                      className="w-full px-1.5 py-1 border border-slate-300 rounded text-[11px] font-mono"
+                    />
+                  </div>
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-[10px] text-slate-500 block">Text Color</span>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="color"
+                      value={primary.style.textColor}
+                      onChange={(e) => updatePrimaryStyle({ textColor: e.target.value })}
+                      className="w-7 h-7 p-0 border border-slate-300 rounded cursor-pointer"
+                    />
+                    <input
+                      type="text"
+                      value={primary.style.textColor}
+                      onChange={(e) => updatePrimaryStyle({ textColor: e.target.value })}
+                      className="w-full px-1.5 py-1 border border-slate-300 rounded text-[11px] font-mono"
+                    />
+                  </div>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                <label className="space-y-1">
+                  <span className="text-[10px] text-slate-500">Font (px)</span>
+                  <input
+                    type="number"
+                    min={10}
+                    max={48}
+                    value={primary.style.fontSizePx}
+                    onChange={(e) => updatePrimaryStyle({ fontSizePx: Number(e.target.value) })}
+                    className="w-full px-2 py-1 border border-slate-300 rounded tabular-nums"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[10px] text-slate-500">Weight</span>
+                  <select
+                    value={primary.style.fontWeight}
+                    onChange={(e) =>
+                      updatePrimaryStyle({
+                        fontWeight: e.target.value as HeaderElementStyle['fontWeight']
+                      })
+                    }
+                    className="w-full px-1.5 py-1 border border-slate-300 rounded bg-white text-[11px]"
+                  >
+                    <option value="400">Regular</option>
+                    <option value="500">Medium</option>
+                    <option value="600">Semibold</option>
+                    <option value="700">Bold</option>
+                    <option value="800">ExtraBold</option>
+                  </select>
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[10px] text-slate-500">Text Align</span>
+                  <select
+                    value={primary.style.textAlign}
+                    onChange={(e) =>
+                      updatePrimaryStyle({
+                        textAlign: e.target.value as HeaderElementStyle['textAlign']
+                      })
+                    }
+                    className="w-full px-1.5 py-1 border border-slate-300 rounded bg-white text-[11px]"
+                  >
+                    <option value="left">Left</option>
+                    <option value="center">Center</option>
+                    <option value="right">Right</option>
+                  </select>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                <label className="space-y-1">
+                  <span className="text-[10px] text-slate-500">Border (px)</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={12}
+                    value={primary.style.borderWidthPx}
+                    onChange={(e) => updatePrimaryStyle({ borderWidthPx: Number(e.target.value) })}
+                    className="w-full px-2 py-1 border border-slate-300 rounded tabular-nums"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[10px] text-slate-500">Radius (px)</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={64}
+                    value={primary.style.borderRadiusPx}
+                    onChange={(e) => updatePrimaryStyle({ borderRadiusPx: Number(e.target.value) })}
+                    className="w-full px-2 py-1 border border-slate-300 rounded tabular-nums"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[10px] text-slate-500">Padding (px)</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={40}
+                    value={primary.style.paddingPx}
+                    onChange={(e) => updatePrimaryStyle({ paddingPx: Number(e.target.value) })}
+                    className="w-full px-2 py-1 border border-slate-300 rounded tabular-nums"
+                  />
+                </label>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <label className="space-y-1">
+                  <span className="text-[10px] text-slate-500">Border Color</span>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="color"
+                      value={
+                        primary.style.borderColor === 'transparent'
+                          ? '#e2e8f0'
+                          : primary.style.borderColor
+                      }
+                      onChange={(e) => updatePrimaryStyle({ borderColor: e.target.value })}
+                      className="w-7 h-7 p-0 border border-slate-300 rounded cursor-pointer"
+                    />
+                    <input
+                      type="text"
+                      value={primary.style.borderColor}
+                      onChange={(e) => updatePrimaryStyle({ borderColor: e.target.value })}
+                      className="w-full px-1.5 py-1 border border-slate-300 rounded text-[11px] font-mono"
+                    />
+                  </div>
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[10px] text-slate-500">
+                    Opacity ({Math.round(primary.style.opacity * 100)}%)
+                  </span>
+                  <input
+                    type="range"
+                    min={0.1}
+                    max={1}
+                    step={0.05}
+                    value={primary.style.opacity}
+                    onChange={(e) => updatePrimaryStyle({ opacity: Number(e.target.value) })}
+                    className="w-full accent-teal-700 mt-1.5"
+                  />
+                </label>
+              </div>
+            </div>
+          </>
+        )}
+
+        {/* ==================== HEADER ROW & COLUMN STRUCTURE ==================== */}
+        {rowForPrimary && (
+          <div className="space-y-2.5 pb-3 border-b border-slate-100">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                Section: {rowForPrimary.name}
+              </span>
+              <button
+                type="button"
+                onClick={() => onAddColumnToRow(rowForPrimary.id)}
+                data-testid="inspector-add-column-btn"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-800 text-[10px] font-bold cursor-pointer"
+              >
+                <Columns className="w-3 h-3" /> + Column
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <label className="space-y-1">
+                <span className="text-[10px] text-slate-500">Row Height ({viewport} px)</span>
+                <input
+                  type="number"
+                  min={36}
+                  max={360}
+                  value={rowForPrimary.heightPx[viewport]}
+                  onChange={(e) =>
+                    onUpdateRow(rowForPrimary.id, (row) => ({
+                      ...row,
+                      heightPx: {
+                        ...row.heightPx,
+                        [viewport]: clampNumber(e.target.value, 36, 360, 78)
+                      }
+                    }))
+                  }
+                  className="w-full px-2 py-1 border border-slate-300 rounded tabular-nums"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[10px] text-slate-500">Column Gap (px)</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={48}
+                  value={rowForPrimary.columnGapPx}
+                  onChange={(e) =>
+                    onUpdateRow(rowForPrimary.id, (row) => ({
+                      ...row,
+                      columnGapPx: clampNumber(e.target.value, 0, 48, 12)
+                    }))
+                  }
+                  className="w-full px-2 py-1 border border-slate-300 rounded tabular-nums"
+                />
+              </label>
+            </div>
+
+            {rowForPrimary.columns.length > 1 && (
+              <div className="space-y-1.5 pt-1">
+                <span className="text-[10px] font-semibold text-slate-500 block">
+                  Row Columns ({rowForPrimary.columns.length}) — drag dividers on canvas or remove
+                </span>
+                {rowForPrimary.columns.map((col, idx) => (
+                  <div
+                    key={col.id}
+                    className={`flex items-center justify-between gap-2 px-2 py-1 rounded border text-[11px] ${
+                      selectedColumn?.id === col.id
+                        ? 'border-teal-400 bg-teal-50/40'
+                        : 'border-slate-200 bg-slate-50'
+                    }`}
+                  >
+                    <span className="truncate font-medium">
+                      Col {idx + 1} ({col.widthPercent}%)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onRemoveColumnFromRow(rowForPrimary.id, col.id)}
+                      className="text-rose-600 hover:bg-rose-100 p-0.5 rounded cursor-pointer"
+                      title="Remove column"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ==================== OVERALL HEADER CONTAINER SETTINGS ==================== */}
+        <div className="space-y-2.5">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600 block">
+            Overall Header Layout ({viewport})
+          </span>
+
+          <div className="grid grid-cols-3 gap-1">
+            {(['boxed', 'full', 'custom'] as const).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                data-testid={`canvas-width-mode-${mode}`}
+                onClick={() =>
+                  onUpdateCanvas((prev) => ({
+                    ...prev,
+                    canvas: {
+                      ...prev.canvas,
+                      [viewport]: {
+                        ...prev.canvas[viewport],
+                        widthMode: mode,
+                        maxWidthValue: mode === 'full' ? 100 : prev.canvas[viewport].maxWidthValue || 1280,
+                        maxWidthUnit: mode === 'full' ? '%' : prev.canvas[viewport].maxWidthUnit
+                      }
+                    }
+                  }))
+                }
+                className={`py-1.5 rounded text-[11px] font-bold capitalize border cursor-pointer ${
+                  activeCanvasBp.widthMode === mode
+                    ? 'bg-teal-700 text-white border-teal-700'
+                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                {mode === 'full' ? 'Full Width' : mode}
+              </button>
+            ))}
+          </div>
+
+          {activeCanvasBp.widthMode !== 'full' && (
+            <div className="grid grid-cols-2 gap-2">
+              <label className="space-y-1">
+                <span className="text-[10px] text-slate-500">Max Width</span>
+                <input
+                  type="number"
+                  min={activeCanvasBp.maxWidthUnit === '%' ? 30 : 320}
+                  max={activeCanvasBp.maxWidthUnit === '%' ? 100 : 2400}
+                  value={activeCanvasBp.maxWidthValue}
+                  onChange={(e) =>
+                    onUpdateCanvas((prev) => ({
+                      ...prev,
+                      canvas: {
+                        ...prev.canvas,
+                        [viewport]: {
+                          ...prev.canvas[viewport],
+                          maxWidthValue: Number(e.target.value)
+                        }
+                      }
+                    }))
+                  }
+                  className="w-full px-2 py-1 border border-slate-300 rounded tabular-nums"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[10px] text-slate-500">Unit</span>
+                <select
+                  value={activeCanvasBp.maxWidthUnit}
+                  onChange={(e) =>
+                    onUpdateCanvas((prev) => ({
+                      ...prev,
+                      canvas: {
+                        ...prev.canvas,
+                        [viewport]: {
+                          ...prev.canvas[viewport],
+                          maxWidthUnit: e.target.value === '%' ? '%' : 'px',
+                          maxWidthValue: e.target.value === '%' ? 92 : 1280
+                        }
+                      }
+                    }))
+                  }
+                  className="w-full px-2 py-1 border border-slate-300 rounded bg-white"
+                >
+                  <option value="px">px</option>
+                  <option value="%">%</option>
+                </select>
+              </label>
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 gap-2">
+            <label className="space-y-1">
+              <span className="text-[10px] text-slate-500">Padding X (px)</span>
+              <input
+                type="number"
+                min={0}
+                max={160}
+                value={activeCanvasBp.paddingX}
+                onChange={(e) =>
+                  onUpdateCanvas((prev) => ({
+                    ...prev,
+                    canvas: {
+                      ...prev.canvas,
+                      [viewport]: {
+                        ...prev.canvas[viewport],
+                        paddingX: clampNumber(e.target.value, 0, 160, 24)
+                      }
+                    }
+                  }))
+                }
+                className="w-full px-2 py-1 border border-slate-300 rounded tabular-nums"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="text-[10px] text-slate-500">Header BG</span>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="color"
+                  value={
+                    config.backgroundColor === 'transparent' ? '#ffffff' : config.backgroundColor
+                  }
+                  onChange={(e) =>
+                    onUpdateCanvas((prev) => ({ ...prev, backgroundColor: e.target.value }))
+                  }
+                  className="w-7 h-7 p-0 border border-slate-300 rounded cursor-pointer"
+                />
+                <input
+                  type="text"
+                  value={config.backgroundColor}
+                  onChange={(e) =>
+                    onUpdateCanvas((prev) => ({ ...prev, backgroundColor: e.target.value }))
+                  }
+                  className="w-full px-1.5 py-1 border border-slate-300 rounded text-[11px] font-mono"
+                />
+              </div>
+            </label>
+          </div>
+
+          <label className="inline-flex items-center gap-2 text-[11px] text-slate-700 pt-1 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={config.sticky}
+              onChange={(e) =>
+                onUpdateCanvas((prev) => ({ ...prev, sticky: e.target.checked }))
+              }
+            />
+            <span>Sticky Header on Scroll</span>
+          </label>
+        </div>
+      </div>
+    </aside>
+  );
+};

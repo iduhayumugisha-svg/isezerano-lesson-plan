@@ -1,0 +1,1485 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
+  ArrowDown,
+  ArrowUp,
+  CheckCircle2,
+  ClipboardPaste,
+  Columns,
+  Copy,
+  Eye,
+  EyeOff,
+  Grid,
+  History,
+  Layers,
+  Monitor,
+  Plus,
+  Redo2,
+  RotateCcw,
+  Save,
+  ShieldAlert,
+  Smartphone,
+  Tablet,
+  Trash2,
+  Undo2
+} from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
+import { useWebsiteDesign } from '../context/WebsiteDesignContext';
+import {
+  HeaderDesignerElement,
+  HeaderDeviceViewport,
+  HeaderElementType,
+  VisualHeaderDesignConfig
+} from '../types/websiteDesign';
+import {
+  HEADER_DEVICE_VIEWPORTS,
+  HEADER_ELEMENT_LIBRARY,
+  HeaderAlignDirection,
+  HeaderResizeHandle,
+  HeaderZAction,
+  addColumnToHeaderRow,
+  addHeaderRow,
+  alignHeaderElements,
+  cloneElementsForClipboard,
+  createDefaultHeaderDesignerConfig,
+  createHeaderElementFromType,
+  deleteHeaderElements,
+  duplicateSelectedHeaderElements,
+  loadHeaderDesignerSessionDraft,
+  moveHeaderElementByDelta,
+  moveHeaderElementsToSection,
+  normalizeVisualHeaderDesignConfig,
+  pasteHeaderElements,
+  removeColumnFromHeaderRow,
+  removeHeaderRow,
+  reorderHeaderElementZIndex,
+  resizeAdjacentHeaderColumns,
+  resizeHeaderElementByHandle,
+  resolveHeaderCanvasContainerStyle
+} from '../utils/headerDesignerUtils';
+import { HeaderElementRenderer } from './HeaderElementRenderer';
+import { HeaderDesignerLayersPane } from './HeaderDesignerLayersPane';
+import { HeaderDesignerInspector } from './HeaderDesignerInspector';
+import { BlogCategory, DEFAULT_AI_BLOG_CATEGORIES } from '../types/blog';
+import { subscribeToBlogCategories } from '../services/blogService';
+
+const RESIZE_HANDLES: Array<{ handle: HeaderResizeHandle; className: string; cursor: string }> = [
+  { handle: 'nw', className: '-top-1.5 -left-1.5', cursor: 'nwse-resize' },
+  { handle: 'n', className: '-top-1.5 left-1/2 -translate-x-1/2', cursor: 'ns-resize' },
+  { handle: 'ne', className: '-top-1.5 -right-1.5', cursor: 'nesw-resize' },
+  { handle: 'e', className: 'top-1/2 -translate-y-1/2 -right-1.5', cursor: 'ew-resize' },
+  { handle: 'se', className: '-bottom-1.5 -right-1.5', cursor: 'nwse-resize' },
+  { handle: 's', className: '-bottom-1.5 left-1/2 -translate-x-1/2', cursor: 'ns-resize' },
+  { handle: 'sw', className: '-bottom-1.5 -left-1.5', cursor: 'nesw-resize' },
+  { handle: 'w', className: 'top-1/2 -translate-y-1/2 -left-1.5', cursor: 'ew-resize' }
+];
+
+export const VisualHeaderDesigner: React.FC = () => {
+  const { isAdmin } = useAuth();
+  const {
+    headerDesigner,
+    publishedSettings,
+    logoUrl,
+    versionHistory,
+    isPublishing,
+    isPreviewingDraft,
+    setPreviewingDraft,
+    updateDraftHeaderDesigner,
+    saveHeaderDesignerDraft,
+    saveHeaderDesignerSettings,
+    restoreVersion
+  } = useWebsiteDesign();
+
+  const [config, setConfig] = useState<VisualHeaderDesignConfig>(() => {
+    const sessionDraft = loadHeaderDesignerSessionDraft();
+    return sessionDraft || normalizeVisualHeaderDesignConfig(headerDesigner, publishedSettings);
+  });
+  const [past, setPast] = useState<VisualHeaderDesignConfig[]>([]);
+  const [future, setFuture] = useState<VisualHeaderDesignConfig[]>([]);
+  const [clipboard, setClipboard] = useState<HeaderDesignerElement[]>([]);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+
+  const [viewport, setViewport] = useState<HeaderDeviceViewport>('desktop');
+  const [selectedElementIds, setSelectedElementIds] = useState<string[]>(() =>
+    config.elements[1] ? [config.elements[1].id] : []
+  );
+  const [selectedRowId, setSelectedRowId] = useState<string | null>(
+    () => config.rows[0]?.id || null
+  );
+  const [selectedColumnId, setSelectedColumnId] = useState<string | null>(
+    () => config.rows[0]?.columns[0]?.id || null
+  );
+
+  const [showAddLibrary, setShowAddLibrary] = useState(false);
+  const [showVersionMenu, setShowVersionMenu] = useState(false);
+  const [isCleanPreview, setIsCleanPreview] = useState(false);
+  const [showCenterGuide, setShowCenterGuide] = useState(false);
+  const [dropTargetColumn, setDropTargetColumn] = useState<{
+    rowId: string;
+    columnId: string;
+  } | null>(null);
+  const [statusBanner, setStatusBanner] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
+  const [previewCategories, setPreviewCategories] = useState<BlogCategory[]>(
+    DEFAULT_AI_BLOG_CATEGORIES
+  );
+
+  useEffect(() => {
+    const unsub = subscribeToBlogCategories((cats) => {
+      if (cats && cats.length > 0) setPreviewCategories(cats);
+    });
+    return () => unsub();
+  }, []);
+
+  // Refs for DOM bounding box measurements during drag / resize / column split
+  const columnRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const containerRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const rowRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const latestConfigRef = useRef<VisualHeaderDesignConfig>(config);
+  latestConfigRef.current = config;
+
+  // Sync from saved headerDesigner if admin hasn't dirtied local editor yet
+  useEffect(() => {
+    if (!hasUnsavedChanges && headerDesigner) {
+      const sessionDraft = loadHeaderDesignerSessionDraft();
+      if (!sessionDraft) {
+        setConfig(normalizeVisualHeaderDesignConfig(headerDesigner, publishedSettings));
+      }
+    }
+  }, [headerDesigner, hasUnsavedChanges, publishedSettings]);
+
+  const commitConfig = useCallback(
+    (next: VisualHeaderDesignConfig, pushUndo = true) => {
+      setConfig((prev) => {
+        if (pushUndo) {
+          setPast((p) => [...p.slice(-29), prev]);
+          setFuture([]);
+        }
+        return next;
+      });
+      setHasUnsavedChanges(true);
+      updateDraftHeaderDesigner(next);
+    },
+    [updateDraftHeaderDesigner]
+  );
+
+  const handleUndo = useCallback(() => {
+    if (past.length === 0) return;
+    const previous = past[past.length - 1];
+    setPast((p) => p.slice(0, -1));
+    setFuture((f) => [latestConfigRef.current, ...f.slice(0, 29)]);
+    setConfig(previous);
+    setHasUnsavedChanges(true);
+    updateDraftHeaderDesigner(previous);
+  }, [past, updateDraftHeaderDesigner]);
+
+  const handleRedo = useCallback(() => {
+    if (future.length === 0) return;
+    const next = future[0];
+    setFuture((f) => f.slice(1));
+    setPast((p) => [...p.slice(-29), latestConfigRef.current]);
+    setConfig(next);
+    setHasUnsavedChanges(true);
+    updateDraftHeaderDesigner(next);
+  }, [future, updateDraftHeaderDesigner]);
+
+  const handleCopy = useCallback(() => {
+    if (selectedElementIds.length === 0) return;
+    const copied = cloneElementsForClipboard(latestConfigRef.current.elements, selectedElementIds);
+    setClipboard(copied);
+    setStatusBanner({
+      type: 'success',
+      text: `Copied ${copied.length} element${copied.length > 1 ? 's' : ''} to clipboard.`
+    });
+  }, [selectedElementIds]);
+
+  const handlePaste = useCallback(() => {
+    if (clipboard.length === 0) return;
+    const targetRowId = selectedRowId || latestConfigRef.current.rows[0]?.id;
+    const targetRow = latestConfigRef.current.rows.find((r) => r.id === targetRowId);
+    const targetColId = selectedColumnId || targetRow?.columns[0]?.id;
+    const res = pasteHeaderElements(latestConfigRef.current.elements, clipboard, {
+      targetRowId,
+      targetColumnId: targetColId
+    });
+    if (res.pastedIds.length > 0) {
+      commitConfig({ ...latestConfigRef.current, elements: res.elements });
+      setSelectedElementIds(res.pastedIds);
+    }
+  }, [clipboard, selectedRowId, selectedColumnId, commitConfig]);
+
+  const handleDuplicate = useCallback(() => {
+    if (selectedElementIds.length === 0) return;
+    const res = duplicateSelectedHeaderElements(
+      latestConfigRef.current.elements,
+      selectedElementIds
+    );
+    if (res.duplicatedIds.length > 0) {
+      commitConfig({ ...latestConfigRef.current, elements: res.elements });
+      setSelectedElementIds(res.duplicatedIds);
+    }
+  }, [selectedElementIds, commitConfig]);
+
+  const handleDeleteSelected = useCallback(() => {
+    if (selectedElementIds.length === 0) return;
+    const nextElements = deleteHeaderElements(
+      latestConfigRef.current.elements,
+      selectedElementIds,
+      true
+    );
+    if (nextElements.length !== latestConfigRef.current.elements.length) {
+      commitConfig({ ...latestConfigRef.current, elements: nextElements });
+      setSelectedElementIds([]);
+    }
+  }, [selectedElementIds, commitConfig]);
+
+  // Keyboard shortcuts (Ctrl+C, Ctrl+V, Ctrl+D, Ctrl+Z, Ctrl+Y, Delete, Arrow keys)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
+        return;
+      }
+
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
+        return;
+      }
+      if (mod && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        handleRedo();
+        return;
+      }
+      if (mod && e.key.toLowerCase() === 'c') {
+        e.preventDefault();
+        handleCopy();
+        return;
+      }
+      if (mod && e.key.toLowerCase() === 'v') {
+        e.preventDefault();
+        handlePaste();
+        return;
+      }
+      if (mod && e.key.toLowerCase() === 'd') {
+        e.preventDefault();
+        handleDuplicate();
+        return;
+      }
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        if (selectedElementIds.length > 0) {
+          e.preventDefault();
+          handleDeleteSelected();
+        }
+        return;
+      }
+      if (
+        selectedElementIds.length > 0 &&
+        ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)
+      ) {
+        e.preventDefault();
+        const step = e.shiftKey ? 4 : 1;
+        const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
+        const dy = e.key === 'ArrowUp' ? -step * 2 : e.key === 'ArrowDown' ? step * 2 : 0;
+        const nextElements = latestConfigRef.current.elements.map((el) =>
+          selectedElementIds.includes(el.id)
+            ? moveHeaderElementByDelta(el, viewport, dx, dy, 0)
+            : el
+        );
+        commitConfig({ ...latestConfigRef.current, elements: nextElements });
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    selectedElementIds,
+    viewport,
+    handleUndo,
+    handleRedo,
+    handleCopy,
+    handlePaste,
+    handleDuplicate,
+    handleDeleteSelected,
+    commitConfig
+  ]);
+
+  // Active pointer interaction (element drag / resize / column split)
+  const interactionRef = useRef<
+    | {
+        mode: 'drag';
+        elementId: string;
+        activeIds: string[];
+        startX: number;
+        startY: number;
+        parentWidth: number;
+        parentHeight: number;
+        snapshot: VisualHeaderDesignConfig;
+        sourceRowId: string;
+        sourceColId: string;
+        moved: boolean;
+      }
+    | {
+        mode: 'resize';
+        elementId: string;
+        handle: HeaderResizeHandle;
+        startX: number;
+        startY: number;
+        parentWidth: number;
+        parentHeight: number;
+        snapshot: VisualHeaderDesignConfig;
+        moved: boolean;
+      }
+    | {
+        mode: 'col_split';
+        rowId: string;
+        leftIndex: number;
+        startX: number;
+        rowWidth: number;
+        snapshot: VisualHeaderDesignConfig;
+        moved: boolean;
+      }
+    | null
+  >(null);
+
+  useEffect(() => {
+    const onPointerMove = (e: PointerEvent) => {
+      const act = interactionRef.current;
+      if (!act) return;
+
+      if (act.mode === 'drag') {
+        const dxPx = e.clientX - act.startX;
+        const dyPx = e.clientY - act.startY;
+        if (Math.abs(dxPx) > 2 || Math.abs(dyPx) > 2) act.moved = true;
+
+        const dxPercent = (dxPx / Math.max(120, act.parentWidth)) * 100;
+        const dyPercent = (dyPx / Math.max(40, act.parentHeight)) * 100;
+        const snapStep = act.snapshot.snapToGrid ? act.snapshot.gridStepPercent : 0;
+
+        let centered = false;
+        const nextElements = act.snapshot.elements.map((el) => {
+          if (!act.activeIds.includes(el.id)) return el;
+          const moved = moveHeaderElementByDelta(el, viewport, dxPercent, dyPercent, snapStep);
+          const center = moved.layout[viewport].xPercent + moved.layout[viewport].widthPercent / 2;
+          if (Math.abs(center - 50) <= 1.2) {
+            centered = true;
+          }
+          return moved;
+        });
+        setShowCenterGuide(centered);
+
+        // Detect cross-column / cross-row drop target under pointer
+        let detectedCol: { rowId: string; columnId: string } | null = null;
+        for (const [colKey, domEl] of Object.entries(columnRefs.current)) {
+          if (!domEl) continue;
+          const rect = domEl.getBoundingClientRect();
+          if (
+            e.clientX >= rect.left &&
+            e.clientX <= rect.right &&
+            e.clientY >= rect.top &&
+            e.clientY <= rect.bottom
+          ) {
+            const [rId, cId] = colKey.split('::');
+            if (rId && cId && (rId !== act.sourceRowId || cId !== act.sourceColId)) {
+              detectedCol = { rowId: rId, columnId: cId };
+            }
+            break;
+          }
+        }
+        setDropTargetColumn(detectedCol);
+        setConfig({ ...act.snapshot, elements: nextElements });
+        updateDraftHeaderDesigner({ ...act.snapshot, elements: nextElements });
+        return;
+      }
+
+      if (act.mode === 'resize') {
+        const dxPx = e.clientX - act.startX;
+        const dyPx = e.clientY - act.startY;
+        if (Math.abs(dxPx) > 1 || Math.abs(dyPx) > 1) act.moved = true;
+        const dxPercent = (dxPx / Math.max(120, act.parentWidth)) * 100;
+
+        const nextElements = act.snapshot.elements.map((el) =>
+          el.id === act.elementId
+            ? resizeHeaderElementByHandle(
+                el,
+                viewport,
+                act.handle,
+                dxPercent,
+                dyPx,
+                act.parentWidth,
+                act.parentHeight
+              )
+            : el
+        );
+        setConfig({ ...act.snapshot, elements: nextElements });
+        updateDraftHeaderDesigner({ ...act.snapshot, elements: nextElements });
+        return;
+      }
+
+      if (act.mode === 'col_split') {
+        const dxPx = e.clientX - act.startX;
+        if (Math.abs(dxPx) > 1) act.moved = true;
+        const deltaPercent = (dxPx / Math.max(200, act.rowWidth)) * 100;
+        const nextRows = act.snapshot.rows.map((r) =>
+          r.id === act.rowId
+            ? {
+                ...r,
+                columns: resizeAdjacentHeaderColumns(r.columns, act.leftIndex, deltaPercent)
+              }
+            : r
+        );
+        setConfig({ ...act.snapshot, rows: nextRows });
+        updateDraftHeaderDesigner({ ...act.snapshot, rows: nextRows });
+      }
+    };
+
+    const onPointerUp = (e: PointerEvent) => {
+      const act = interactionRef.current;
+      if (!act) return;
+      interactionRef.current = null;
+      setShowCenterGuide(false);
+
+      if (act.moved) {
+        let finalConfig = latestConfigRef.current;
+
+        if (act.mode === 'drag') {
+          // Check if released over another row or column
+          for (const [colKey, domEl] of Object.entries(columnRefs.current)) {
+            if (!domEl) continue;
+            const rect = domEl.getBoundingClientRect();
+            if (
+              e.clientX >= rect.left &&
+              e.clientX <= rect.right &&
+              e.clientY >= rect.top &&
+              e.clientY <= rect.bottom
+            ) {
+              const [rId, cId] = colKey.split('::');
+              if (rId && cId && (rId !== act.sourceRowId || cId !== act.sourceColId)) {
+                finalConfig = {
+                  ...finalConfig,
+                  elements: moveHeaderElementsToSection(
+                    finalConfig.elements,
+                    act.activeIds,
+                    rId,
+                    cId
+                  )
+                };
+                setSelectedRowId(rId);
+                setSelectedColumnId(cId);
+              }
+              break;
+            }
+          }
+        }
+
+        setPast((p) => [...p.slice(-29), act.snapshot]);
+        setFuture([]);
+        setConfig(finalConfig);
+        setHasUnsavedChanges(true);
+        updateDraftHeaderDesigner(finalConfig);
+      }
+      setDropTargetColumn(null);
+    };
+
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+    };
+  }, [viewport, updateDraftHeaderDesigner]);
+
+  if (!isAdmin) {
+    return (
+      <div className="bg-white border border-red-200 rounded-xl p-8 text-center space-y-3">
+        <ShieldAlert className="w-8 h-8 text-red-600 mx-auto" />
+        <h3 className="text-base font-bold text-slate-900">Administrator Access Required</h3>
+        <p className="text-xs text-slate-600">
+          Only verified portal administrators can access the Visual Header Designer.
+        </p>
+      </div>
+    );
+  }
+
+  const handleSelectElement = (id: string, multi = false) => {
+    const el = config.elements.find((x) => x.id === id);
+    if (el) {
+      setSelectedRowId(el.rowId);
+      setSelectedColumnId(el.columnId);
+    }
+    setSelectedElementIds((prev) => {
+      if (!multi) return [id];
+      return prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id];
+    });
+  };
+
+  const handleElementPointerDown = (
+    e: React.PointerEvent,
+    el: HeaderDesignerElement
+  ) => {
+    if (isCleanPreview) return;
+    e.stopPropagation();
+
+    const isMulti = e.shiftKey;
+    let activeIds = selectedElementIds;
+    if (isMulti) {
+      activeIds = selectedElementIds.includes(el.id)
+        ? selectedElementIds
+        : [...selectedElementIds, el.id];
+      setSelectedElementIds(activeIds);
+    } else if (!selectedElementIds.includes(el.id)) {
+      activeIds = [el.id];
+      setSelectedElementIds([el.id]);
+    }
+    setSelectedRowId(el.rowId);
+    setSelectedColumnId(el.columnId);
+
+    if (el.locked) return;
+
+    const parentDom = el.parentId
+      ? containerRefs.current[el.parentId]
+      : columnRefs.current[`${el.rowId}::${el.columnId}`];
+    const rect = parentDom?.getBoundingClientRect();
+
+    interactionRef.current = {
+      mode: 'drag',
+      elementId: el.id,
+      activeIds,
+      startX: e.clientX,
+      startY: e.clientY,
+      parentWidth: rect?.width || 1100,
+      parentHeight: rect?.height || 78,
+      snapshot: JSON.parse(JSON.stringify(config)),
+      sourceRowId: el.rowId,
+      sourceColId: el.columnId,
+      moved: false
+    };
+  };
+
+  const handleResizePointerDown = (
+    e: React.PointerEvent,
+    el: HeaderDesignerElement,
+    handle: HeaderResizeHandle
+  ) => {
+    if (isCleanPreview || el.locked) return;
+    e.stopPropagation();
+    const parentDom = el.parentId
+      ? containerRefs.current[el.parentId]
+      : columnRefs.current[`${el.rowId}::${el.columnId}`];
+    const rect = parentDom?.getBoundingClientRect();
+
+    interactionRef.current = {
+      mode: 'resize',
+      elementId: el.id,
+      handle,
+      startX: e.clientX,
+      startY: e.clientY,
+      parentWidth: rect?.width || 1100,
+      parentHeight: rect?.height || 78,
+      snapshot: JSON.parse(JSON.stringify(config)),
+      moved: false
+    };
+  };
+
+  const handleAddElement = (type: HeaderElementType) => {
+    const targetRowId = selectedRowId || config.rows[0]?.id;
+    const row = config.rows.find((r) => r.id === targetRowId) || config.rows[0];
+    if (!row) return;
+    const targetColId =
+      selectedColumnId && row.columns.some((c) => c.id === selectedColumnId)
+        ? selectedColumnId
+        : row.columns[0]?.id;
+    if (!targetColId) return;
+
+    // If a container element is currently selected, add inside that container
+    const activeEl = config.elements.find((el) => el.id === selectedElementIds[0]);
+    const targetParentId =
+      activeEl?.type === 'container' && type !== 'container' ? activeEl.id : undefined;
+
+    const maxZ = config.elements.reduce((m, el) => Math.max(m, el.zIndex), 10);
+    const created = createHeaderElementFromType(
+      type,
+      targetParentId ? activeEl!.rowId : row.id,
+      targetParentId ? activeEl!.columnId : targetColId,
+      targetParentId,
+      maxZ + 1
+    );
+
+    const nextConfig: VisualHeaderDesignConfig = {
+      ...config,
+      elements: [...config.elements, created]
+    };
+    commitConfig(nextConfig);
+    setSelectedElementIds([created.id]);
+    setShowAddLibrary(false);
+    setStatusBanner({ type: 'success', text: `Added "${created.name}" to header canvas.` });
+  };
+
+  const handleSaveDraft = () => {
+    const ok = saveHeaderDesignerDraft(config);
+    setPreviewingDraft(true);
+    setHasUnsavedChanges(true);
+    setStatusBanner(
+      ok
+        ? {
+            type: 'success',
+            text: 'Draft saved locally. Use "Preview Live Site" or click "Publish Changes" when ready.'
+          }
+        : { type: 'error', text: 'Unable to save draft to browser storage.' }
+    );
+  };
+
+  const handlePublish = async () => {
+    const nextToPublish: VisualHeaderDesignConfig = {
+      ...config,
+      enabled: true
+    };
+    const res = await saveHeaderDesignerSettings(
+      nextToPublish,
+      'Published Visual Header Designer layout'
+    );
+    if (res.success) {
+      setConfig(nextToPublish);
+      setHasUnsavedChanges(false);
+      setStatusBanner({
+        type: 'success',
+        text: 'Header layout published to Cloud Firestore and active for all visitors.'
+      });
+    } else {
+      setStatusBanner({
+        type: 'error',
+        text: res.error || 'Failed to publish header layout.'
+      });
+    }
+  };
+
+  const handleResetDefault = () => {
+    const def = createDefaultHeaderDesignerConfig(publishedSettings);
+    def.enabled = config.enabled;
+    commitConfig(def);
+    setSelectedRowId(def.rows[0]?.id || null);
+    setSelectedColumnId(def.rows[0]?.columns[0]?.id || null);
+    setSelectedElementIds(def.elements[1] ? [def.elements[1].id] : []);
+    setStatusBanner({
+      type: 'success',
+      text: 'Reset canvas to default ISEZERANO ONLINE header layout (publish to apply).'
+    });
+  };
+
+  const selectedElements = useMemo(
+    () => config.elements.filter((el) => selectedElementIds.includes(el.id)),
+    [config.elements, selectedElementIds]
+  );
+  const selectedRow = useMemo(
+    () => config.rows.find((r) => r.id === selectedRowId) || config.rows[0] || null,
+    [config.rows, selectedRowId]
+  );
+  const selectedColumn = useMemo(
+    () => selectedRow?.columns.find((c) => c.id === selectedColumnId) || null,
+    [selectedRow, selectedColumnId]
+  );
+
+  const activeViewportMeta =
+    HEADER_DEVICE_VIEWPORTS.find((v) => v.id === viewport) || HEADER_DEVICE_VIEWPORTS[0];
+
+  const renderElementOnCanvas = (el: HeaderDesignerElement) => {
+    const bp = el.layout[viewport];
+    if (!bp.visible && isCleanPreview) return null;
+
+    const isSelected = selectedElementIds.includes(el.id) && !isCleanPreview;
+    const childElements =
+      el.type === 'container'
+        ? config.elements.filter((c) => c.parentId === el.id)
+        : [];
+
+    return (
+      <div
+        key={el.id}
+        data-testid={`canvas-element-${el.id}`}
+        onPointerDown={(e) => handleElementPointerDown(e, el)}
+        onClick={(e) => {
+          e.stopPropagation();
+          if (!isCleanPreview) handleSelectElement(el.id, e.shiftKey);
+        }}
+        style={{
+          position: 'absolute',
+          left: `${bp.xPercent}%`,
+          top: `${bp.yPercent}%`,
+          width: `${bp.widthPercent}%`,
+          height: `${bp.heightPx}px`,
+          zIndex: el.zIndex,
+          opacity: bp.visible ? 1 : 0.32
+        }}
+        className={`group select-none ${
+          isCleanPreview
+            ? ''
+            : isSelected
+            ? 'ring-2 ring-teal-600 shadow-sm cursor-move'
+            : 'hover:ring-1 hover:ring-teal-400/70 cursor-move'
+        }`}
+      >
+        {/* Interactive Element Live Preview */}
+        <div className="w-full h-full" ref={(node) => { if (el.type === 'container') containerRefs.current[el.id] = node; }}>
+          <HeaderElementRenderer
+            element={el}
+            viewport={viewport}
+            isEditorMode={!isCleanPreview}
+            childElements={childElements}
+            renderChildWrapper={(child) => renderElementOnCanvas(child)}
+            newsCategories={previewCategories}
+          />
+        </div>
+
+        {/* Selection Chrome & 8 Resize Handles */}
+        {isSelected && (
+          <>
+            <div className="absolute -top-5 left-0 px-1.5 py-0.5 rounded bg-teal-700 text-white text-[10px] font-semibold whitespace-nowrap pointer-events-none flex items-center gap-1.5 tabular-nums shadow-xs">
+              <span>{el.name}</span>
+              <span className="opacity-75">
+                {bp.widthPercent}% × {bp.heightPx}px
+              </span>
+            </div>
+
+            {!el.locked &&
+              RESIZE_HANDLES.map(({ handle, className, cursor }) => (
+                <button
+                  key={handle}
+                  type="button"
+                  aria-label={`Resize ${handle}`}
+                  data-testid={`resize-handle-${el.id}-${handle}`}
+                  onPointerDown={(e) => handleResizePointerDown(e, el, handle)}
+                  style={{ cursor }}
+                  className={`absolute w-2.5 h-2.5 bg-white border-2 border-teal-700 rounded-xs z-50 ${className}`}
+                />
+              ))}
+          </>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <div data-testid="visual-header-designer" className="space-y-4">
+      {/* ==================== TOP STUDIO HEADER & PUBLISH BAR ==================== */}
+      <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs space-y-3">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2.5">
+              <h2 className="text-base sm:text-lg font-extrabold text-slate-900 tracking-tight">
+                Visual Header Designer
+              </h2>
+              <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 text-[11px] font-bold text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  data-testid="header-designer-enabled-toggle"
+                  checked={config.enabled}
+                  onChange={(e) => commitConfig({ ...config, enabled: e.target.checked })}
+                  className="accent-teal-700"
+                />
+                <span>{config.enabled ? 'Custom Layout Active' : 'Enable Custom Header'}</span>
+              </label>
+            </div>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Select, drag, resize edges &amp; corners, copy/paste, add elements or columns, and design Desktop, Tablet &amp; Mobile headers visually.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              data-testid="header-designer-clean-preview-btn"
+              onClick={() => setIsCleanPreview((p) => !p)}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold border cursor-pointer ${
+                isCleanPreview
+                  ? 'bg-slate-900 text-white border-slate-900'
+                  : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+              }`}
+            >
+              {isCleanPreview ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+              <span>{isCleanPreview ? 'Show Guides' : 'Clean Preview'}</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="header-designer-live-site-preview-btn"
+              onClick={() => setPreviewingDraft(!isPreviewingDraft)}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold border cursor-pointer ${
+                isPreviewingDraft
+                  ? 'bg-amber-50 text-amber-900 border-amber-300'
+                  : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+              }`}
+            >
+              <Monitor className="w-3.5 h-3.5" />
+              <span>{isPreviewingDraft ? 'Live Top Bar: Draft' : 'Preview on Top Bar'}</span>
+            </button>
+
+            <div className="relative">
+              <button
+                type="button"
+                data-testid="header-designer-restore-menu-btn"
+                onClick={() => setShowVersionMenu((p) => !p)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                <History className="w-3.5 h-3.5" />
+                <span>Restore</span>
+              </button>
+              {showVersionMenu && (
+                <div className="absolute right-0 mt-1.5 w-72 bg-white border border-slate-200 rounded-xl shadow-xl z-50 p-2 space-y-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowVersionMenu(false);
+                      handleResetDefault();
+                    }}
+                    className="w-full px-3 py-2 rounded-lg text-left text-xs font-semibold hover:bg-slate-100 text-slate-800 flex items-center gap-2 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5 text-teal-700" />
+                    <span>Reset to Default ISEZERANO Header</span>
+                  </button>
+                  {versionHistory.length > 0 && (
+                    <div className="pt-1 border-t border-slate-100 space-y-1 max-h-56 overflow-y-auto">
+                      <p className="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        Previous Saved Versions
+                      </p>
+                      {versionHistory.slice(0, 6).map((ver) => (
+                        <button
+                          key={ver.id}
+                          type="button"
+                          onClick={async () => {
+                            setShowVersionMenu(false);
+                            const res = await restoreVersion(ver);
+                            if (res.success && ver.snapshot?.headerDesigner) {
+                              setConfig(
+                                normalizeVisualHeaderDesignConfig(
+                                  ver.snapshot.headerDesigner,
+                                  ver.snapshot
+                                )
+                              );
+                              setHasUnsavedChanges(false);
+                              setStatusBanner({
+                                type: 'success',
+                                text: 'Restored previous saved header version.'
+                              });
+                            } else if (!res.success) {
+                              setStatusBanner({
+                                type: 'error',
+                                text: res.error || 'Could not restore version.'
+                              });
+                            }
+                          }}
+                          className="w-full px-2.5 py-1.5 rounded-lg text-left hover:bg-slate-100 text-[11px] cursor-pointer"
+                        >
+                          <div className="font-semibold text-slate-800 truncate">
+                            {ver.note || 'Saved Snapshot'}
+                          </div>
+                          <div className="text-[10px] text-slate-500">
+                            {new Date(ver.timestamp).toLocaleString()}
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              data-testid="header-designer-save-draft-btn"
+              onClick={handleSaveDraft}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-800 cursor-pointer"
+            >
+              <Save className="w-3.5 h-3.5" />
+              <span>Save Draft</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="header-designer-publish-btn"
+              disabled={isPublishing}
+              onClick={handlePublish}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold bg-teal-700 hover:bg-teal-600 disabled:opacity-60 text-white shadow-xs cursor-pointer"
+            >
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              <span>{isPublishing ? 'Publishing...' : 'Publish Changes'}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* ==================== WORD/POWERPOINT RIBBON TOOLBAR ==================== */}
+        <div className="pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+          {/* Left: Device Viewport + Add Element + Add Row/Column */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div className="inline-flex border border-slate-200 rounded-lg p-0.5 bg-slate-50">
+              {HEADER_DEVICE_VIEWPORTS.map((vp) => {
+                const Icon =
+                  vp.id === 'desktop' ? Monitor : vp.id === 'tablet' ? Tablet : Smartphone;
+                return (
+                  <button
+                    key={vp.id}
+                    type="button"
+                    data-testid={`viewport-switch-${vp.id}`}
+                    onClick={() => setViewport(vp.id)}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-bold cursor-pointer ${
+                      viewport === vp.id
+                        ? 'bg-white text-teal-800 shadow-2xs border border-slate-200'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                    <span>{vp.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="relative">
+              <button
+                type="button"
+                data-testid="header-designer-add-element-btn"
+                onClick={() => setShowAddLibrary((p) => !p)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add Element</span>
+              </button>
+
+              {showAddLibrary && (
+                <div
+                  data-testid="header-element-library-popover"
+                  className="absolute left-0 mt-1.5 w-[440px] max-w-[92vw] bg-white border border-slate-200 rounded-xl shadow-2xl z-50 p-3 space-y-2.5"
+                >
+                  <div className="flex items-center justify-between pb-1.5 border-b border-slate-100">
+                    <span className="text-xs font-bold text-slate-900">
+                      Insert Element into Header ({selectedRow?.name || 'Row 1'})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowAddLibrary(false)}
+                      className="text-xs text-slate-400 hover:text-slate-700 cursor-pointer"
+                    >
+                      Close
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 max-h-80 overflow-y-auto pr-0.5">
+                    {HEADER_ELEMENT_LIBRARY.map((item) => (
+                      <button
+                        key={item.type}
+                        type="button"
+                        data-testid={`add-element-${item.type}`}
+                        onClick={() => handleAddElement(item.type)}
+                        className="p-2 rounded-lg border border-slate-200 hover:border-teal-500 hover:bg-teal-50/40 text-left transition-colors cursor-pointer"
+                      >
+                        <div className="text-xs font-bold text-slate-900">{item.label}</div>
+                        <div className="text-[10px] text-slate-500 leading-tight mt-0.5 line-clamp-2">
+                          {item.description}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              data-testid="toolbar-add-row-btn"
+              onClick={() => {
+                const res = addHeaderRow(config, 'bottom');
+                commitConfig(res.config);
+                setSelectedRowId(res.newRowId);
+                setSelectedColumnId(
+                  res.config.rows.find((r) => r.id === res.newRowId)?.columns[0]?.id || null
+                );
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 hover:bg-slate-50 text-slate-700 cursor-pointer"
+            >
+              <Layers className="w-3.5 h-3.5" /> + Row
+            </button>
+
+            <button
+              type="button"
+              data-testid="toolbar-add-column-btn"
+              onClick={() => {
+                if (!selectedRow) return;
+                commitConfig(addColumnToHeaderRow(config, selectedRow.id));
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 hover:bg-slate-50 text-slate-700 cursor-pointer"
+            >
+              <Columns className="w-3.5 h-3.5" /> + Column
+            </button>
+
+            <button
+              type="button"
+              onClick={() => commitConfig({ ...config, snapToGrid: !config.snapToGrid })}
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
+                config.snapToGrid
+                  ? 'bg-teal-50 text-teal-800 border-teal-200'
+                  : 'bg-white text-slate-600 border-slate-200'
+              }`}
+              title="Toggle grid snapping while dragging"
+            >
+              <Grid className="w-3.5 h-3.5" /> Snap
+            </button>
+          </div>
+
+          {/* Right: Undo, Redo, Clipboard, Align, Z-Index */}
+          <div className="flex flex-wrap items-center gap-1">
+            <button
+              type="button"
+              data-testid="toolbar-undo-btn"
+              disabled={past.length === 0}
+              onClick={handleUndo}
+              title="Undo (Ctrl+Z)"
+              className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 disabled:opacity-40 text-slate-700 cursor-pointer"
+            >
+              <Undo2 className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              data-testid="toolbar-redo-btn"
+              disabled={future.length === 0}
+              onClick={handleRedo}
+              title="Redo (Ctrl+Y)"
+              className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 disabled:opacity-40 text-slate-700 cursor-pointer"
+            >
+              <Redo2 className="w-3.5 h-3.5" />
+            </button>
+
+            <span className="h-5 w-px bg-slate-200 mx-0.5" />
+
+            <button
+              type="button"
+              data-testid="toolbar-copy-btn"
+              disabled={selectedElementIds.length === 0}
+              onClick={handleCopy}
+              title="Copy (Ctrl+C)"
+              className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 disabled:opacity-40 text-slate-700 cursor-pointer"
+            >
+              <Copy className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              data-testid="toolbar-paste-btn"
+              disabled={clipboard.length === 0}
+              onClick={handlePaste}
+              title="Paste (Ctrl+V)"
+              className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 disabled:opacity-40 text-slate-700 cursor-pointer"
+            >
+              <ClipboardPaste className="w-3.5 h-3.5" />
+            </button>
+
+            <span className="h-5 w-px bg-slate-200 mx-0.5" />
+
+            {(['left', 'center', 'right'] as HeaderAlignDirection[]).map((dir) => {
+              const Icon =
+                dir === 'left' ? AlignLeft : dir === 'center' ? AlignCenter : AlignRight;
+              return (
+                <button
+                  key={dir}
+                  type="button"
+                  disabled={selectedElementIds.length === 0}
+                  onClick={() =>
+                    commitConfig({
+                      ...config,
+                      elements: alignHeaderElements(
+                        config.elements,
+                        selectedElementIds,
+                        viewport,
+                        dir,
+                        selectedRow?.heightPx[viewport] || 78
+                      )
+                    })
+                  }
+                  title={`Align ${dir}`}
+                  className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 disabled:opacity-40 text-slate-700 cursor-pointer"
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                </button>
+              );
+            })}
+
+            <button
+              type="button"
+              disabled={selectedElementIds.length === 0}
+              onClick={() =>
+                commitConfig({
+                  ...config,
+                  elements: reorderHeaderElementZIndex(config.elements, selectedElementIds, 'forward')
+                })
+              }
+              title="Bring Forward"
+              className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 disabled:opacity-40 text-slate-700 cursor-pointer"
+            >
+              <ArrowUp className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              disabled={selectedElementIds.length === 0}
+              onClick={() =>
+                commitConfig({
+                  ...config,
+                  elements: reorderHeaderElementZIndex(config.elements, selectedElementIds, 'backward')
+                })
+              }
+              title="Send Backward"
+              className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 disabled:opacity-40 text-slate-700 cursor-pointer"
+            >
+              <ArrowDown className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              data-testid="toolbar-delete-btn"
+              disabled={selectedElementIds.length === 0}
+              onClick={handleDeleteSelected}
+              title="Delete Selected (Del)"
+              className="p-1.5 rounded-lg border border-rose-200 hover:bg-rose-50 disabled:opacity-40 text-rose-600 cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+
+        {statusBanner && (
+          <div
+            className={`px-3 py-2 rounded-lg text-xs font-semibold flex items-center justify-between ${
+              statusBanner.type === 'success'
+                ? 'bg-emerald-50 text-emerald-900 border border-emerald-200'
+                : 'bg-rose-50 text-rose-900 border border-rose-200'
+            }`}
+          >
+            <span>{statusBanner.text}</span>
+            <button
+              type="button"
+              onClick={() => setStatusBanner(null)}
+              className="text-[11px] opacity-70 hover:opacity-100 cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* ==================== 3-PANE STUDIO WORKSPACE ==================== */}
+      <div className="grid grid-cols-1 xl:grid-cols-[240px_minmax(0,1fr)_300px] gap-4 items-start">
+        {/* LEFT PANE: LAYERS & SECTIONS */}
+        <HeaderDesignerLayersPane
+          config={config}
+          viewport={viewport}
+          selectedElementIds={selectedElementIds}
+          selectedRowId={selectedRowId}
+          selectedColumnId={selectedColumnId}
+          onSelectElement={handleSelectElement}
+          onSelectRow={(rowId, colId) => {
+            setSelectedElementIds([]);
+            setSelectedRowId(rowId);
+            if (colId) setSelectedColumnId(colId);
+          }}
+          onRenameElement={(id, name) =>
+            commitConfig({
+              ...config,
+              elements: config.elements.map((el) => (el.id === id ? { ...el, name } : el))
+            })
+          }
+          onToggleElementVisible={(id) =>
+            commitConfig({
+              ...config,
+              elements: config.elements.map((el) =>
+                el.id === id
+                  ? {
+                      ...el,
+                      layout: {
+                        ...el.layout,
+                        [viewport]: {
+                          ...el.layout[viewport],
+                          visible: !el.layout[viewport].visible
+                        }
+                      }
+                    }
+                  : el
+              )
+            })
+          }
+          onToggleElementLock={(id) =>
+            commitConfig({
+              ...config,
+              elements: config.elements.map((el) =>
+                el.id === id ? { ...el, locked: !el.locked } : el
+              )
+            })
+          }
+          onMoveElementZ={(id, dir) =>
+            commitConfig({
+              ...config,
+              elements: reorderHeaderElementZIndex(config.elements, [id], dir)
+            })
+          }
+          onDeleteElement={(id) => {
+            commitConfig({
+              ...config,
+              elements: deleteHeaderElements(config.elements, [id], true)
+            });
+            setSelectedElementIds((prev) => prev.filter((x) => x !== id));
+          }}
+          onAddRow={() => {
+            const res = addHeaderRow(config, 'bottom');
+            commitConfig(res.config);
+            setSelectedRowId(res.newRowId);
+            setSelectedColumnId(
+              res.config.rows.find((r) => r.id === res.newRowId)?.columns[0]?.id || null
+            );
+          }}
+          onAddColumn={(rowId) => commitConfig(addColumnToHeaderRow(config, rowId))}
+          onToggleRowVisible={(rowId) =>
+            commitConfig({
+              ...config,
+              rows: config.rows.map((r) =>
+                r.id === rowId
+                  ? { ...r, visible: { ...r.visible, [viewport]: !r.visible[viewport] } }
+                  : r
+              )
+            })
+          }
+          onDeleteRow={(rowId) => commitConfig(removeHeaderRow(config, rowId))}
+        />
+
+        {/* CENTER PANE: LIVE VISUAL HEADER CANVAS */}
+        <section
+          data-testid="header-designer-canvas-stage"
+          onClick={() => setSelectedElementIds([])}
+          className="bg-slate-100 border border-slate-200 rounded-xl p-3 sm:p-5 overflow-x-auto min-h-[420px] flex flex-col items-center"
+        >
+          <div className="w-full flex items-center justify-between text-[11px] text-slate-500 mb-3 px-1">
+            <span>
+              Viewport: <strong className="text-slate-800">{activeViewportMeta.label}</strong> ({activeViewportMeta.previewWidthPx}px) ·{' '}
+              Width Mode: <strong className="text-slate-800 uppercase">{config.canvas[viewport].widthMode}</strong>
+            </span>
+            <span className="hidden sm:inline">
+              Tip: Click + drag to move · Drag handles to resize · Shift+Click to multi-select
+            </span>
+          </div>
+
+          {/* Scaled Device Outer Shell */}
+          <div
+            style={{
+              width: viewport === 'desktop' ? '100%' : `${activeViewportMeta.previewWidthPx}px`,
+              maxWidth: '100%'
+            }}
+            className="bg-white border border-slate-300 rounded-xl shadow-lg overflow-hidden transition-all"
+          >
+            {/* Actual Header Wrapper */}
+            <div
+              style={{
+                backgroundColor: config.backgroundColor,
+                borderBottom: `${config.borderBottomWidthPx}px solid ${config.borderBottomColor}`
+              }}
+              className="w-full relative"
+            >
+              <div style={resolveHeaderCanvasContainerStyle(config, viewport)}>
+                {config.rows.map((row) => {
+                  const rowVisible = row.visible[viewport] !== false;
+                  if (!row.enabled || (!rowVisible && isCleanPreview)) return null;
+                  const rowHeight = row.heightPx[viewport];
+
+                  return (
+                    <div
+                      key={row.id}
+                      ref={(node) => { rowRefs.current[row.id] = node; }}
+                      data-testid={`canvas-row-${row.id}`}
+                      style={{
+                        backgroundColor: row.backgroundColor,
+                        borderBottom: `${row.borderBottomWidthPx}px solid ${row.borderBottomColor}`,
+                        paddingLeft: `${row.paddingX[viewport]}px`,
+                        paddingRight: `${row.paddingX[viewport]}px`,
+                        paddingTop: `${row.paddingY[viewport]}px`,
+                        paddingBottom: `${row.paddingY[viewport]}px`,
+                        minHeight: `${rowHeight}px`,
+                        opacity: rowVisible ? 1 : 0.35
+                      }}
+                      className="w-full relative"
+                    >
+                      {!isCleanPreview && showCenterGuide && (
+                        <div className="absolute inset-y-0 left-1/2 w-px bg-teal-500/80 pointer-events-none z-40" />
+                      )}
+
+                      <div
+                        className={`w-full flex ${
+                          viewport === 'mobile' && row.stackOnMobile ? 'flex-col' : 'flex-row'
+                        } items-stretch`}
+                        style={{ gap: `${row.columnGapPx}px`, minHeight: `${rowHeight}px` }}
+                      >
+                        {row.columns.map((col, colIdx) => {
+                          const colKey = `${row.id}::${col.id}`;
+                          const isColDropTarget =
+                            dropTargetColumn?.rowId === row.id &&
+                            dropTargetColumn?.columnId === col.id;
+                          const isColSelected =
+                            selectedRowId === row.id &&
+                            selectedColumnId === col.id &&
+                            selectedElementIds.length === 0;
+
+                          const topLevelElements = config.elements
+                            .filter(
+                              (el) =>
+                                el.rowId === row.id &&
+                                el.columnId === col.id &&
+                                !el.parentId
+                            )
+                            .sort((a, b) => a.zIndex - b.zIndex);
+
+                          return (
+                            <React.Fragment key={col.id}>
+                              <div
+                                ref={(node) => { columnRefs.current[colKey] = node; }}
+                                data-testid={`canvas-column-${col.id}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setSelectedElementIds([]);
+                                  setSelectedRowId(row.id);
+                                  setSelectedColumnId(col.id);
+                                }}
+                                style={{
+                                  width:
+                                    viewport === 'mobile' && row.stackOnMobile
+                                      ? '100%'
+                                      : `${col.widthPercent}%`,
+                                  minHeight: `${rowHeight}px`,
+                                  backgroundColor: col.backgroundColor,
+                                  padding: `${col.paddingPx}px`,
+                                  borderRadius: `${col.borderRadiusPx}px`
+                                }}
+                                className={`relative transition-colors ${
+                                  !isCleanPreview && isColDropTarget
+                                    ? 'bg-teal-50/60 ring-2 ring-teal-500 ring-dashed'
+                                    : !isCleanPreview && row.columns.length > 1
+                                    ? isColSelected
+                                      ? 'ring-1 ring-teal-500'
+                                      : 'border border-dashed border-slate-200'
+                                    : ''
+                                }`}
+                              >
+                                {topLevelElements.map((el) => renderElementOnCanvas(el))}
+                              </div>
+
+                              {/* Resizable Divider Between Columns */}
+                              {!isCleanPreview &&
+                                colIdx < row.columns.length - 1 &&
+                                !(viewport === 'mobile' && row.stackOnMobile) && (
+                                  <div
+                                    role="separator"
+                                    aria-orientation="vertical"
+                                    title="Drag to resize adjacent columns"
+                                    onPointerDown={(e) => {
+                                      e.stopPropagation();
+                                      const rowRect = rowRefs.current[row.id]?.getBoundingClientRect();
+                                      interactionRef.current = {
+                                        mode: 'col_split',
+                                        rowId: row.id,
+                                        leftIndex: colIdx,
+                                        startX: e.clientX,
+                                        rowWidth: rowRect?.width || 1000,
+                                        snapshot: JSON.parse(JSON.stringify(config)),
+                                        moved: false
+                                      };
+                                    }}
+                                    className="w-2 -mx-1 cursor-col-resize flex items-center justify-center group z-30"
+                                  >
+                                    <span className="w-0.5 h-8 bg-slate-300 group-hover:bg-teal-600 rounded-full" />
+                                  </div>
+                                )}
+                            </React.Fragment>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Subtle Non-Intrusive Below-Header Page Context Mock */}
+            <div className="bg-slate-50 px-6 py-8 border-t border-slate-200/70">
+              <div className="max-w-3xl space-y-2 opacity-60 pointer-events-none select-none">
+                <div className="text-[11px] font-bold uppercase tracking-widest text-teal-800">
+                  Website Main Content Preview
+                </div>
+                <div className="h-4 w-2/3 bg-slate-200 rounded" />
+                <div className="h-3 w-full bg-slate-200/70 rounded" />
+                <div className="h-3 w-5/6 bg-slate-200/70 rounded" />
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* RIGHT PANE: WORD/POWERPOINT PROPERTY INSPECTOR */}
+        <HeaderDesignerInspector
+          config={config}
+          viewport={viewport}
+          selectedElements={selectedElements}
+          selectedRow={selectedRow}
+          selectedColumn={selectedColumn}
+          siteLogoUrl={logoUrl}
+          onUpdateElement={(id, updater) =>
+            commitConfig({
+              ...config,
+              elements: config.elements.map((el) => (el.id === id ? updater(el) : el))
+            })
+          }
+          onAlignSelected={(direction) =>
+            commitConfig({
+              ...config,
+              elements: alignHeaderElements(
+                config.elements,
+                selectedElementIds,
+                viewport,
+                direction,
+                selectedRow?.heightPx[viewport] || 78
+              )
+            })
+          }
+          onMoveZ={(action: HeaderZAction) =>
+            commitConfig({
+              ...config,
+              elements: reorderHeaderElementZIndex(config.elements, selectedElementIds, action)
+            })
+          }
+          onDuplicateSelected={handleDuplicate}
+          onDeleteSelected={handleDeleteSelected}
+          onMoveSelectedToSection={(rowId, colId, parentId) => {
+            commitConfig({
+              ...config,
+              elements: moveHeaderElementsToSection(
+                config.elements,
+                selectedElementIds,
+                rowId,
+                colId,
+                parentId
+              )
+            });
+            setSelectedRowId(rowId);
+            setSelectedColumnId(colId);
+          }}
+          onUpdateCanvas={(updater) => commitConfig(updater(config))}
+          onUpdateRow={(rowId, updater) =>
+            commitConfig({
+              ...config,
+              rows: config.rows.map((r) => (r.id === rowId ? updater(r) : r))
+            })
+          }
+          onAddColumnToRow={(rowId) => commitConfig(addColumnToHeaderRow(config, rowId))}
+          onRemoveColumnFromRow={(rowId, colId) =>
+            commitConfig(removeColumnFromHeaderRow(config, rowId, colId))
+          }
+        />
+      </div>
+    </div>
+  );
+};

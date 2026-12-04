@@ -19,6 +19,7 @@ import {
   WebsitePageColumnLayouts,
   PageColumnLayoutConfig,
   LayoutBuilderPageId,
+  VisualHeaderDesignConfig,
   DEFAULT_WEBSITE_DESIGN,
   DEFAULT_WEBSITE_COLORS,
   DEFAULT_APPEARANCE_STATE,
@@ -44,6 +45,12 @@ import {
   normalizePageColumnLayouts,
   normalizeWebsiteLayoutWidthSettings
 } from '../utils/layoutBuilderUtils';
+import {
+  clearHeaderDesignerSessionDraft,
+  createDefaultHeaderDesignerConfig,
+  normalizeVisualHeaderDesignConfig,
+  saveHeaderDesignerSessionDraft
+} from '../utils/headerDesignerUtils';
 import {
   APPEARANCE_THEME_PRESETS,
   DEFAULT_DARK_COLORS,
@@ -140,8 +147,17 @@ interface WebsiteDesignContextType {
     summaryNote?: string
   ) => Promise<{ success: boolean; error?: string }>;
 
+  // Visual Header Designer Actions
+  updateDraftHeaderDesigner: (nextConfig: VisualHeaderDesignConfig) => void;
+  saveHeaderDesignerDraft: (nextConfig: VisualHeaderDesignConfig) => boolean;
+  saveHeaderDesignerSettings: (
+    nextConfig: VisualHeaderDesignConfig,
+    summaryNote?: string
+  ) => Promise<{ success: boolean; error?: string }>;
+  resetHeaderDesignerToDefault: () => void;
+
   // Reset & Undo Actions
-  resetSectionToDefault: (section: 'branding' | 'colors' | 'appearance' | 'typography' | 'logo' | 'categoryNav' | 'layout' | 'menus' | 'whatsapp' | 'footer' | 'layoutWidths' | 'pageColumns' | 'all') => void;
+  resetSectionToDefault: (section: 'branding' | 'colors' | 'appearance' | 'typography' | 'logo' | 'categoryNav' | 'layout' | 'menus' | 'whatsapp' | 'footer' | 'layoutWidths' | 'pageColumns' | 'headerDesigner' | 'all') => void;
   resetSingleField: (section: 'branding' | 'colors' | 'appearance' | 'typography' | 'logo' | 'categoryNav' | 'layout', fieldKey: string) => void;
   setPreviewingDraft: (preview: boolean) => void;
   cancelDraft: () => void;
@@ -161,6 +177,7 @@ interface WebsiteDesignContextType {
   footerSettings: WebsiteFooterSettings;
   layoutWidthSettings: WebsiteLayoutWidthSettings;
   pageColumnLayouts: WebsitePageColumnLayouts;
+  headerDesigner: VisualHeaderDesignConfig;
   versionHistory: WebsiteDesignVersion[];
   logoUrl: string;
   logoSettings: WebsiteLogoSettings;
@@ -1085,7 +1102,96 @@ export const WebsiteDesignProvider: React.FC<{ children: React.ReactNode }> = ({
     }
   };
 
-  const resetSectionToDefault = (section: 'branding' | 'colors' | 'appearance' | 'typography' | 'logo' | 'categoryNav' | 'layout' | 'menus' | 'whatsapp' | 'footer' | 'layoutWidths' | 'pageColumns' | 'all') => {
+  const updateDraftHeaderDesigner = (nextConfig: VisualHeaderDesignConfig) => {
+    setDraftSettings((prev) => ({
+      ...prev,
+      headerDesigner: normalizeVisualHeaderDesignConfig(nextConfig, prev)
+    }));
+    setIsDraftDirty(true);
+    isDraftDirtyRef.current = true;
+  };
+
+  const saveHeaderDesignerDraft = (nextConfig: VisualHeaderDesignConfig): boolean => {
+    const normalized = normalizeVisualHeaderDesignConfig(nextConfig, draftSettings);
+    const saved = saveHeaderDesignerSessionDraft(normalized);
+    setDraftSettings((prev) => ({
+      ...prev,
+      headerDesigner: normalized
+    }));
+    setIsDraftDirty(true);
+    isDraftDirtyRef.current = true;
+    return saved;
+  };
+
+  const saveHeaderDesignerSettings = async (
+    nextConfig: VisualHeaderDesignConfig,
+    summaryNote?: string
+  ): Promise<{ success: boolean; error?: string }> => {
+    const adminUid = user?.uid || user?.email || 'admin';
+    const updatedTimestamp = new Date().toISOString();
+    const normalized = normalizeVisualHeaderDesignConfig(
+      {
+        ...nextConfig,
+        updatedAt: updatedTimestamp,
+        updatedBy: adminUid
+      },
+      publishedSettings
+    );
+
+    setIsPublishing(true);
+    try {
+      const nextPublished: WebsiteDesignSettings = {
+        ...publishedSettings,
+        headerDesigner: normalized,
+        updatedAt: updatedTimestamp,
+        updatedBy: adminUid
+      };
+
+      const result = await saveWebsiteDesignSettings(
+        nextPublished,
+        adminUid,
+        summaryNote || 'Published Visual Header Designer layout'
+      );
+
+      if (!result.success) {
+        return {
+          success: false,
+          error: result.error || 'Failed to publish Visual Header Designer settings to Cloud Firestore.'
+        };
+      }
+
+      clearHeaderDesignerSessionDraft();
+      setPublishedSettings(nextPublished);
+      setDraftSettings((prev) => ({
+        ...prev,
+        headerDesigner: normalized,
+        updatedAt: updatedTimestamp,
+        updatedBy: adminUid
+      }));
+      setIsDraftDirty(false);
+      isDraftDirtyRef.current = false;
+      setIsPreviewingDraft(false);
+
+      return { success: true };
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Save error';
+      return { success: false, error: message };
+    } finally {
+      setIsPublishing(false);
+    }
+  };
+
+  const resetHeaderDesignerToDefault = () => {
+    setDraftSettings((prev) => ({
+      ...prev,
+      headerDesigner: createDefaultHeaderDesignerConfig(prev)
+    }));
+    clearHeaderDesignerSessionDraft();
+    setIsDraftDirty(true);
+    isDraftDirtyRef.current = true;
+  };
+
+  const resetSectionToDefault = (section: 'branding' | 'colors' | 'appearance' | 'typography' | 'logo' | 'categoryNav' | 'layout' | 'menus' | 'whatsapp' | 'footer' | 'layoutWidths' | 'pageColumns' | 'headerDesigner' | 'all') => {
     setDraftSettings(prev => {
       let updated = { ...prev };
       if (section === 'branding' || section === 'all') {
@@ -1127,6 +1233,9 @@ export const WebsiteDesignProvider: React.FC<{ children: React.ReactNode }> = ({
       }
       if (section === 'pageColumns' || section === 'all') {
         updated.pageColumnLayouts = normalizePageColumnLayouts(DEFAULT_PAGE_COLUMN_LAYOUTS);
+      }
+      if (section === 'headerDesigner' || section === 'all') {
+        updated.headerDesigner = createDefaultHeaderDesignerConfig(updated);
       }
       applyDesignCssVariables(updated);
       return updated;
@@ -1335,6 +1444,10 @@ export const WebsiteDesignProvider: React.FC<{ children: React.ReactNode }> = ({
         saveLayoutWidthSettings,
         updateDraftPageColumnLayout,
         saveSinglePageColumnLayout,
+        updateDraftHeaderDesigner,
+        saveHeaderDesignerDraft,
+        saveHeaderDesignerSettings,
+        resetHeaderDesignerToDefault,
         resetSectionToDefault,
         resetSingleField,
         setPreviewingDraft: setIsPreviewingDraft,
@@ -1353,6 +1466,7 @@ export const WebsiteDesignProvider: React.FC<{ children: React.ReactNode }> = ({
         footerSettings: normalizeFooterSettings(activeSettings.footerSettings),
         layoutWidthSettings: normalizeWebsiteLayoutWidthSettings(activeSettings.layoutWidthSettings),
         pageColumnLayouts: normalizePageColumnLayouts(activeSettings.pageColumnLayouts),
+        headerDesigner: normalizeVisualHeaderDesignConfig(activeSettings.headerDesigner, activeSettings),
         versionHistory: activeSettings.versionHistory || [],
         logoUrl: activeSettings.logo.logoUrl || DEFAULT_WEBSITE_LOGO.logoUrl,
         logoSettings: activeSettings.logo,

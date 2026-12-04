@@ -110,6 +110,7 @@ function AppContent() {
   const [newsCategoriesInitialized, setNewsCategoriesInitialized] = useState<boolean>(false);
   const [isNewsLoading, setIsNewsLoading] = useState<boolean>(true);
   const [selectedNewsCategory, setSelectedNewsCategory] = useState<string>('All Categories');
+  const [headerSearchQuery, setHeaderSearchQuery] = useState<string>('');
   const [commentCounts, setCommentCounts] = useState<Record<string, number>>({});
   const [focusArticleComments, setFocusArticleComments] = useState<boolean>(false);
   const [selectedNotice, setSelectedNotice] = useState<PushAnnouncement | null>(null);
@@ -325,6 +326,8 @@ function AppContent() {
           newsCategories={newsCategories}
           selectedCategory={selectedNewsCategory}
           onSelectCategory={setSelectedNewsCategory}
+          searchQuery={headerSearchQuery}
+          onSearchQueryChange={setHeaderSearchQuery}
         />
       </div>
 
@@ -340,6 +343,8 @@ function AppContent() {
             isNewsLoading={isNewsLoading}
             selectedCategory={selectedNewsCategory}
             onSelectCategory={setSelectedNewsCategory}
+            searchQuery={headerSearchQuery}
+            onSearchQueryChange={setHeaderSearchQuery}
             onOpenArticle={(post) => handleOpenNewspaperArticle(post, false)}
             onOpenArticleComments={(post) => handleOpenNewspaperArticle(post, true)}
           />
