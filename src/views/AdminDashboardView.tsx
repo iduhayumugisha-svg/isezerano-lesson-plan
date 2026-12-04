@@ -21,7 +21,8 @@ import {
   Key,
   RefreshCw,
   Newspaper,
-  SlidersHorizontal
+  SlidersHorizontal,
+  Columns
 } from 'lucide-react';
 import { SaasNavPage } from '../types/platform';
 import { useAuth } from '../context/AuthContext';
@@ -33,6 +34,7 @@ import { AdminNotificationManager } from '../components/AdminNotificationManager
 import { AdminBlogManager } from '../components/AdminBlogManager';
 import { AdminWhatsAppSettings } from '../components/AdminWhatsAppSettings';
 import { AdminFooterSettings } from '../components/AdminFooterSettings';
+import { AdminLayoutBuilder } from '../components/AdminLayoutBuilder';
 import { useWebsiteDesign } from '../context/WebsiteDesignContext';
 import { formatWhatsAppDisplayNumber } from '../utils/whatsappUtils';
 import {
@@ -52,6 +54,7 @@ type AdminTab =
   | 'blog'
   | 'design'
   | 'appearance'
+  | 'layoutBuilder'
   | 'footer'
   | 'whatsapp'
   | 'ads'
@@ -284,6 +287,27 @@ promoteToAdmin('twizerefelix90@gmail.com');`;
 
         <button
           type="button"
+          onClick={() => setActiveTab('layoutBuilder')}
+          data-testid="admin-tab-layout-builder"
+          className={`flex items-center space-x-2 px-4 py-2.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+            activeTab === 'layoutBuilder'
+              ? 'bg-teal-700 text-white shadow-sm ring-2 ring-teal-400/30'
+              : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+          }`}
+        >
+          <Columns className="w-4 h-4 text-teal-400" />
+          <span>Layout &amp; Columns</span>
+          <span
+            className={`text-[10px] px-2 py-0.5 rounded-full font-extrabold ${
+              activeTab === 'layoutBuilder' ? 'bg-teal-800 text-teal-100' : 'bg-teal-100 text-teal-800'
+            }`}
+          >
+            Widths &amp; (+) Builder
+          </span>
+        </button>
+
+        <button
+          type="button"
           onClick={() => setActiveTab('footer')}
           data-testid="admin-tab-footer"
           className={`flex items-center space-x-2 px-4 py-2.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
@@ -411,6 +435,9 @@ promoteToAdmin('twizerefelix90@gmail.com');`;
 
       {/* ================= TAB: COLOR & APPEARANCE CUSTOMIZATION ================= */}
       {activeTab === 'appearance' && <ColorAppearanceManager />}
+
+      {/* ================= TAB: LAYOUT WIDTHS & DYNAMIC PAGE COLUMNS ================= */}
+      {activeTab === 'layoutBuilder' && <AdminLayoutBuilder />}
 
       {/* ================= TAB: FOOTER SETTINGS ================= */}
       {activeTab === 'footer' && <AdminFooterSettings />}

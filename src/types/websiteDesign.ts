@@ -262,6 +262,94 @@ export interface WebsiteDesignVersion {
   snapshot: WebsiteDesignSettings;
 }
 
+// ==================== WEBSITE LAYOUT & WIDTH SETTINGS ====================
+export type LayoutWidthMode = 'full' | 'boxed' | 'custom';
+export type LayoutWidthUnit = 'px' | '%';
+export type LayoutBuilderPageId =
+  | 'home'
+  | 'blog'
+  | 'article'
+  | 'about'
+  | 'contact'
+  | 'privacy'
+  | 'terms';
+
+export interface BreakpointWidthConfig {
+  mode: LayoutWidthMode;
+  maxWidthValue: number;
+  maxWidthUnit: LayoutWidthUnit;
+  paddingX: number;
+}
+
+export interface AreaLayoutWidthConfig {
+  enabled: boolean;
+  desktop: BreakpointWidthConfig;
+  tablet: BreakpointWidthConfig;
+  mobile: BreakpointWidthConfig;
+}
+
+export interface WebsiteLayoutWidthSettings {
+  header: AreaLayoutWidthConfig;
+  mainContent: AreaLayoutWidthConfig;
+  footer: AreaLayoutWidthConfig;
+  pages: Record<LayoutBuilderPageId, AreaLayoutWidthConfig>;
+}
+
+// ==================== DYNAMIC PAGE COLUMN BUILDER TYPES ====================
+export type ColumnAlignment = 'left' | 'center' | 'right';
+export type ColumnButtonStyle = 'primary' | 'secondary' | 'outline';
+export type ColumnWidgetType =
+  | 'none'
+  | 'latest_news'
+  | 'category_links'
+  | 'editorial_notice'
+  | 'contact_summary'
+  | 'whatsapp_cta';
+
+export interface DynamicPageColumn {
+  id: string;
+  widthPercent: number;
+  tabletWidthPercent: number;
+  mobileWidthPercent: number;
+  visibleDesktop: boolean;
+  visibleTablet: boolean;
+  visibleMobile: boolean;
+  heading: string;
+  text: string;
+  imageUrl: string;
+  imageAlt: string;
+  linkText: string;
+  linkUrl: string;
+  buttonText: string;
+  buttonLink: string;
+  buttonStyle: ColumnButtonStyle;
+  widgetType: ColumnWidgetType;
+  backgroundColor: string;
+  textColor: string;
+  paddingPx: number;
+  alignment: ColumnAlignment;
+  borderWidth: number;
+  borderColor: string;
+  borderRadius: number;
+}
+
+export interface PageColumnRow {
+  id: string;
+  title: string;
+  enabled: boolean;
+  placement: 'top' | 'bottom';
+  gapPx: number;
+  stackOnMobile: boolean;
+  columns: DynamicPageColumn[];
+}
+
+export interface PageColumnLayoutConfig {
+  pageId: LayoutBuilderPageId;
+  rows: PageColumnRow[];
+}
+
+export type WebsitePageColumnLayouts = Record<LayoutBuilderPageId, PageColumnLayoutConfig>;
+
 export interface WebsiteDesignSettings {
   branding: WebsiteBrandingSettings;
   colors: WebsiteColorSettings;
@@ -273,6 +361,8 @@ export interface WebsiteDesignSettings {
   navigationMenus?: NavigationMenuItem[];
   whatsappContact?: WhatsAppContactSettings;
   footerSettings?: WebsiteFooterSettings;
+  layoutWidthSettings?: WebsiteLayoutWidthSettings;
+  pageColumnLayouts?: WebsitePageColumnLayouts;
   versionHistory?: WebsiteDesignVersion[];
   updatedAt: string;
   updatedBy: string;
@@ -517,6 +607,56 @@ export const DEFAULT_HOMEPAGE_SECTIONS: HomepageSectionConfig[] = [
   }
 ];
 
+export const createDefaultAreaLayoutWidthConfig = (
+  desktopMaxWidth: number = 1280,
+  desktopMode: LayoutWidthMode = 'boxed'
+): AreaLayoutWidthConfig => ({
+  enabled: false,
+  desktop: {
+    mode: desktopMode,
+    maxWidthValue: desktopMaxWidth,
+    maxWidthUnit: 'px',
+    paddingX: 32
+  },
+  tablet: {
+    mode: desktopMode,
+    maxWidthValue: Math.min(desktopMaxWidth, 1024),
+    maxWidthUnit: 'px',
+    paddingX: 24
+  },
+  mobile: {
+    mode: 'full',
+    maxWidthValue: 100,
+    maxWidthUnit: '%',
+    paddingX: 16
+  }
+});
+
+export const DEFAULT_WEBSITE_LAYOUT_WIDTHS: WebsiteLayoutWidthSettings = {
+  header: createDefaultAreaLayoutWidthConfig(1280, 'boxed'),
+  mainContent: createDefaultAreaLayoutWidthConfig(1280, 'boxed'),
+  footer: createDefaultAreaLayoutWidthConfig(1280, 'boxed'),
+  pages: {
+    home: createDefaultAreaLayoutWidthConfig(1280, 'boxed'),
+    blog: createDefaultAreaLayoutWidthConfig(1152, 'boxed'),
+    article: createDefaultAreaLayoutWidthConfig(768, 'boxed'),
+    about: createDefaultAreaLayoutWidthConfig(1024, 'boxed'),
+    contact: createDefaultAreaLayoutWidthConfig(1024, 'boxed'),
+    privacy: createDefaultAreaLayoutWidthConfig(896, 'boxed'),
+    terms: createDefaultAreaLayoutWidthConfig(1024, 'boxed')
+  }
+};
+
+export const DEFAULT_PAGE_COLUMN_LAYOUTS: WebsitePageColumnLayouts = {
+  home: { pageId: 'home', rows: [] },
+  blog: { pageId: 'blog', rows: [] },
+  article: { pageId: 'article', rows: [] },
+  about: { pageId: 'about', rows: [] },
+  contact: { pageId: 'contact', rows: [] },
+  privacy: { pageId: 'privacy', rows: [] },
+  terms: { pageId: 'terms', rows: [] }
+};
+
 export const DEFAULT_WEBSITE_DESIGN: WebsiteDesignSettings = {
   branding: DEFAULT_WEBSITE_BRANDING,
   colors: DEFAULT_WEBSITE_COLORS,
@@ -528,6 +668,8 @@ export const DEFAULT_WEBSITE_DESIGN: WebsiteDesignSettings = {
   navigationMenus: DEFAULT_NAVIGATION_MENUS,
   whatsappContact: DEFAULT_WHATSAPP_CONTACT,
   footerSettings: DEFAULT_WEBSITE_FOOTER_SETTINGS,
+  layoutWidthSettings: DEFAULT_WEBSITE_LAYOUT_WIDTHS,
+  pageColumnLayouts: DEFAULT_PAGE_COLUMN_LAYOUTS,
   versionHistory: [],
   updatedAt: '2026-01-01T00:00:00.000Z',
   updatedBy: 'system'

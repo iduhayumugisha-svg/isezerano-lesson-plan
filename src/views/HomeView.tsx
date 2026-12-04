@@ -35,6 +35,7 @@ import {
 } from '../services/siteSettingsService';
 import { buildHomepageAdPlan } from '../utils/articleAdInjector';
 import { HomepageInFeedAdSlot } from '../components/HomepageInFeedAdSlot';
+import { DynamicPageColumns } from '../components/DynamicPageColumns';
 
 interface HomeViewProps {
   onNavigate: (page: any) => void;
@@ -328,7 +329,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   return (
     <div
-      className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-3.5 pb-6 sm:pt-5 sm:pb-8 flex flex-col"
+      className="isezerano-container-main isezerano-container-page-home max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-3.5 pb-6 sm:pt-5 sm:pb-8 flex flex-col"
       style={{ gap: 'var(--app-space-section)' }}
     >
       {/* Newsroom Edition Bar & Search */}
@@ -413,6 +414,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
           )}
         </section>
       )}
+
+      <DynamicPageColumns
+        pageId="home"
+        placement="top"
+        onNavigate={onNavigate}
+        onOpenArticle={handleOpenPost}
+        posts={resolvedPosts}
+        categories={resolvedCategories}
+      />
 
       {/* Main Newspaper Feed */}
       {isLoading && resolvedPosts.length === 0 ? (
@@ -1179,6 +1189,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
           })}
         </div>
       )}
+
+      <DynamicPageColumns
+        pageId="home"
+        placement="bottom"
+        onNavigate={onNavigate}
+        onOpenArticle={handleOpenPost}
+        posts={resolvedPosts}
+        categories={resolvedCategories}
+      />
 
       {/* Clean Newspaper Colophon / Institutional Footnote */}
       <footer

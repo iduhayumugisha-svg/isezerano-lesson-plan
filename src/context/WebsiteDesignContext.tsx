@@ -15,6 +15,10 @@ import {
   WebsiteDesignVersion,
   WhatsAppContactSettings,
   WebsiteFooterSettings,
+  WebsiteLayoutWidthSettings,
+  WebsitePageColumnLayouts,
+  PageColumnLayoutConfig,
+  LayoutBuilderPageId,
   DEFAULT_WEBSITE_DESIGN,
   DEFAULT_WEBSITE_COLORS,
   DEFAULT_APPEARANCE_STATE,
@@ -25,7 +29,9 @@ import {
   DEFAULT_HOMEPAGE_SECTIONS,
   DEFAULT_NAVIGATION_MENUS,
   DEFAULT_WHATSAPP_CONTACT,
-  DEFAULT_WEBSITE_FOOTER_SETTINGS
+  DEFAULT_WEBSITE_FOOTER_SETTINGS,
+  DEFAULT_WEBSITE_LAYOUT_WIDTHS,
+  DEFAULT_PAGE_COLUMN_LAYOUTS
 } from '../types/websiteDesign';
 import { normalizeWhatsAppSettings, validateAndNormalizeWhatsAppNumber } from '../utils/whatsappUtils';
 import {
@@ -33,6 +39,11 @@ import {
   normalizeFooterSettings,
   normalizeHomepageSections
 } from '../utils/websiteDesignUtils';
+import {
+  normalizePageColumnLayoutConfig,
+  normalizePageColumnLayouts,
+  normalizeWebsiteLayoutWidthSettings
+} from '../utils/layoutBuilderUtils';
 import {
   APPEARANCE_THEME_PRESETS,
   DEFAULT_DARK_COLORS,
@@ -113,8 +124,24 @@ interface WebsiteDesignContextType {
     summaryNote?: string
   ) => Promise<{ success: boolean; error?: string }>;
 
+  // Layout Width & Dynamic Page Column Actions
+  updateDraftLayoutWidths: (nextWidths: WebsiteLayoutWidthSettings) => void;
+  saveLayoutWidthSettings: (
+    nextWidths: WebsiteLayoutWidthSettings,
+    summaryNote?: string
+  ) => Promise<{ success: boolean; error?: string }>;
+  updateDraftPageColumnLayout: (
+    pageId: LayoutBuilderPageId,
+    nextConfig: PageColumnLayoutConfig
+  ) => void;
+  saveSinglePageColumnLayout: (
+    pageId: LayoutBuilderPageId,
+    nextConfig: PageColumnLayoutConfig,
+    summaryNote?: string
+  ) => Promise<{ success: boolean; error?: string }>;
+
   // Reset & Undo Actions
-  resetSectionToDefault: (section: 'branding' | 'colors' | 'appearance' | 'typography' | 'logo' | 'categoryNav' | 'layout' | 'menus' | 'whatsapp' | 'footer' | 'all') => void;
+  resetSectionToDefault: (section: 'branding' | 'colors' | 'appearance' | 'typography' | 'logo' | 'categoryNav' | 'layout' | 'menus' | 'whatsapp' | 'footer' | 'layoutWidths' | 'pageColumns' | 'all') => void;
   resetSingleField: (section: 'branding' | 'colors' | 'appearance' | 'typography' | 'logo' | 'categoryNav' | 'layout', fieldKey: string) => void;
   setPreviewingDraft: (preview: boolean) => void;
   cancelDraft: () => void;
@@ -132,6 +159,8 @@ interface WebsiteDesignContextType {
   navigationMenus: NavigationMenuItem[];
   whatsappContact: WhatsAppContactSettings;
   footerSettings: WebsiteFooterSettings;
+  layoutWidthSettings: WebsiteLayoutWidthSettings;
+  pageColumnLayouts: WebsitePageColumnLayouts;
   versionHistory: WebsiteDesignVersion[];
   logoUrl: string;
   logoSettings: WebsiteLogoSettings;
@@ -924,7 +953,139 @@ export const WebsiteDesignProvider: React.FC<{ children: React.ReactNode }> = ({
     }
   };
 
-  const resetSectionToDefault = (section: 'branding' | 'colors' | 'appearance' | 'typography' | 'logo' | 'categoryNav' | 'layout' | 'menus' | 'whatsapp' | 'footer' | 'all') => {
+  const updateDraftLayoutWidths = (nextWidths: WebsiteLayoutWidthSettings) => {
+    const normalized = normalizeWebsiteLayoutWidthSettings(nextWidths);
+    setDraftSettings(prev => {
+      const next = {
+        ...prev,
+        layoutWidthSettings: normalized
+      };
+      applyDesignCssVariables(next);
+      return next;
+    });
+    setIsDraftDirty(true);
+    isDraftDirtyRef.current = true;
+  };
+
+  const saveLayoutWidthSettings = async (
+    nextWidths: WebsiteLayoutWidthSettings,
+    summaryNote?: string
+  ): Promise<{ success: boolean; error?: string }> => {
+    const normalized = normalizeWebsiteLayoutWidthSettings(nextWidths);
+    setIsPublishing(true);
+    try {
+      const adminUid = user?.uid || user?.email || 'admin';
+      const updatedTimestamp = new Date().toISOString();
+      const nextPublished: WebsiteDesignSettings = {
+        ...publishedSettings,
+        layoutWidthSettings: normalized,
+        updatedAt: updatedTimestamp,
+        updatedBy: adminUid
+      };
+
+      const result = await saveWebsiteDesignSettings(
+        nextPublished,
+        adminUid,
+        summaryNote || 'Updated website layout & section width settings'
+      );
+
+      if (!result.success) {
+        return {
+          success: false,
+          error: result.error || 'Failed to save Layout Width settings to Cloud Firestore.'
+        };
+      }
+
+      setPublishedSettings(nextPublished);
+      setDraftSettings((prev) => ({
+        ...prev,
+        layoutWidthSettings: normalized,
+        updatedAt: updatedTimestamp,
+        updatedBy: adminUid
+      }));
+      applyDesignCssVariables(nextPublished);
+
+      return { success: true };
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Save error';
+      return { success: false, error: message };
+    } finally {
+      setIsPublishing(false);
+    }
+  };
+
+  const updateDraftPageColumnLayout = (
+    pageId: LayoutBuilderPageId,
+    nextConfig: PageColumnLayoutConfig
+  ) => {
+    const normalizedPage = normalizePageColumnLayoutConfig(pageId, nextConfig);
+    setDraftSettings(prev => ({
+      ...prev,
+      pageColumnLayouts: {
+        ...normalizePageColumnLayouts(prev.pageColumnLayouts),
+        [pageId]: normalizedPage
+      }
+    }));
+    setIsDraftDirty(true);
+    isDraftDirtyRef.current = true;
+  };
+
+  const saveSinglePageColumnLayout = async (
+    pageId: LayoutBuilderPageId,
+    nextConfig: PageColumnLayoutConfig,
+    summaryNote?: string
+  ): Promise<{ success: boolean; error?: string }> => {
+    const normalizedPage = normalizePageColumnLayoutConfig(pageId, nextConfig);
+    setIsPublishing(true);
+    try {
+      const adminUid = user?.uid || user?.email || 'admin';
+      const updatedTimestamp = new Date().toISOString();
+      const mergedPageLayouts = {
+        ...normalizePageColumnLayouts(publishedSettings.pageColumnLayouts),
+        [pageId]: normalizedPage
+      };
+
+      const nextPublished: WebsiteDesignSettings = {
+        ...publishedSettings,
+        pageColumnLayouts: mergedPageLayouts,
+        updatedAt: updatedTimestamp,
+        updatedBy: adminUid
+      };
+
+      const result = await saveWebsiteDesignSettings(
+        nextPublished,
+        adminUid,
+        summaryNote || `Updated dynamic page columns for ${pageId}`
+      );
+
+      if (!result.success) {
+        return {
+          success: false,
+          error: result.error || `Failed to save ${pageId} column layout to Cloud Firestore.`
+        };
+      }
+
+      setPublishedSettings(nextPublished);
+      setDraftSettings((prev) => ({
+        ...prev,
+        pageColumnLayouts: {
+          ...normalizePageColumnLayouts(prev.pageColumnLayouts),
+          [pageId]: normalizedPage
+        },
+        updatedAt: updatedTimestamp,
+        updatedBy: adminUid
+      }));
+
+      return { success: true };
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Save error';
+      return { success: false, error: message };
+    } finally {
+      setIsPublishing(false);
+    }
+  };
+
+  const resetSectionToDefault = (section: 'branding' | 'colors' | 'appearance' | 'typography' | 'logo' | 'categoryNav' | 'layout' | 'menus' | 'whatsapp' | 'footer' | 'layoutWidths' | 'pageColumns' | 'all') => {
     setDraftSettings(prev => {
       let updated = { ...prev };
       if (section === 'branding' || section === 'all') {
@@ -960,6 +1121,12 @@ export const WebsiteDesignProvider: React.FC<{ children: React.ReactNode }> = ({
           ...(updated.branding || DEFAULT_WEBSITE_BRANDING),
           footerCopyright: DEFAULT_WEBSITE_BRANDING.footerCopyright
         };
+      }
+      if (section === 'layoutWidths' || section === 'all') {
+        updated.layoutWidthSettings = normalizeWebsiteLayoutWidthSettings(DEFAULT_WEBSITE_LAYOUT_WIDTHS);
+      }
+      if (section === 'pageColumns' || section === 'all') {
+        updated.pageColumnLayouts = normalizePageColumnLayouts(DEFAULT_PAGE_COLUMN_LAYOUTS);
       }
       applyDesignCssVariables(updated);
       return updated;
@@ -1164,6 +1331,10 @@ export const WebsiteDesignProvider: React.FC<{ children: React.ReactNode }> = ({
         updateDraftWhatsAppContact,
         saveWhatsAppContactSettings,
         saveFooterSettings,
+        updateDraftLayoutWidths,
+        saveLayoutWidthSettings,
+        updateDraftPageColumnLayout,
+        saveSinglePageColumnLayout,
         resetSectionToDefault,
         resetSingleField,
         setPreviewingDraft: setIsPreviewingDraft,
@@ -1180,6 +1351,8 @@ export const WebsiteDesignProvider: React.FC<{ children: React.ReactNode }> = ({
         navigationMenus: activeSettings.navigationMenus || DEFAULT_NAVIGATION_MENUS,
         whatsappContact: normalizeWhatsAppSettings(publishedSettings.whatsappContact),
         footerSettings: normalizeFooterSettings(activeSettings.footerSettings),
+        layoutWidthSettings: normalizeWebsiteLayoutWidthSettings(activeSettings.layoutWidthSettings),
+        pageColumnLayouts: normalizePageColumnLayouts(activeSettings.pageColumnLayouts),
         versionHistory: activeSettings.versionHistory || [],
         logoUrl: activeSettings.logo.logoUrl || DEFAULT_WEBSITE_LOGO.logoUrl,
         logoSettings: activeSettings.logo,

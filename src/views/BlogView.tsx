@@ -49,6 +49,7 @@ import {
   resolveCategoryNavItemStyle,
   scrollMainContentToTop
 } from '../utils/websiteDesignUtils';
+import { DynamicPageColumns } from '../components/DynamicPageColumns';
 
 interface BlogViewProps {
   initialSlug?: string | null;
@@ -59,6 +60,7 @@ interface BlogViewProps {
   selectedCategory?: string;
   onSelectCategory?: (category: string) => void;
   onReturnHome?: () => void;
+  onNavigate?: (page: any) => void;
   commentCounts?: Record<string, number>;
   focusComments?: boolean;
   onConsumeFocusComments?: () => void;
@@ -73,6 +75,7 @@ export const BlogView: React.FC<BlogViewProps> = ({
   selectedCategory: externalSelectedCategory,
   onSelectCategory,
   onReturnHome,
+  onNavigate,
   commentCounts: externalCommentCounts,
   focusComments = false,
   onConsumeFocusComments
@@ -399,7 +402,7 @@ export const BlogView: React.FC<BlogViewProps> = ({
 
     if (stillResolvingArticle) {
       return (
-        <div className="max-w-3xl mx-auto px-4 sm:px-6 py-16 text-center space-y-3">
+        <div className="isezerano-container-main isezerano-container-page-article max-w-3xl mx-auto px-4 sm:px-6 py-16 text-center space-y-3">
           <Loader2 className="w-6 h-6 animate-spin mx-auto" style={{ color: 'var(--app-primary)' }} />
           <p className="text-sm" style={{ color: 'var(--app-muted-text)' }}>Loading article...</p>
         </div>
@@ -408,7 +411,7 @@ export const BlogView: React.FC<BlogViewProps> = ({
 
     if (!activePost) {
       return (
-        <div className="max-w-3xl mx-auto px-4 sm:px-6 py-16 text-center space-y-4">
+        <div className="isezerano-container-main isezerano-container-page-article max-w-3xl mx-auto px-4 sm:px-6 py-16 text-center space-y-4">
           <FileText className="w-10 h-10 mx-auto" style={{ color: 'var(--app-muted-text)' }} />
           <h1 className="font-serif text-2xl font-bold" style={{ color: 'var(--app-heading-primary)' }}>
             Article Not Found
@@ -436,7 +439,7 @@ export const BlogView: React.FC<BlogViewProps> = ({
     const dateInfo = formatPublicationDate(activePost.publishedAt || activePost.updatedAt);
 
     return (
-      <article className="max-w-3xl mx-auto px-4 sm:px-6 pt-5 pb-10 sm:pt-7 sm:pb-12 space-y-7">
+      <article className="isezerano-container-main isezerano-container-page-article max-w-3xl mx-auto px-4 sm:px-6 pt-5 pb-10 sm:pt-7 sm:pb-12 space-y-7">
         {/* Top Back Navigation, Comments Shortcut & Share */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <button
@@ -521,6 +524,15 @@ export const BlogView: React.FC<BlogViewProps> = ({
             {activePost.title}
           </h1>
         </header>
+
+        <DynamicPageColumns
+          pageId="article"
+          placement="top"
+          onNavigate={onNavigate}
+          onOpenArticle={(post) => openArticle(post, false)}
+          posts={posts}
+          categories={categories}
+        />
 
         {/* Featured Image Banner (only when distinct from the first body image so Admin-resized first images aren't duplicated) */}
         {showSeparateBanner && (
@@ -661,6 +673,15 @@ export const BlogView: React.FC<BlogViewProps> = ({
           </section>
         )}
 
+        <DynamicPageColumns
+          pageId="article"
+          placement="bottom"
+          onNavigate={onNavigate}
+          onOpenArticle={(post) => openArticle(post, false)}
+          posts={posts}
+          categories={categories}
+        />
+
         {/* Bottom Return Link */}
         <div className="pt-8 border-t flex items-center justify-between" style={{ borderColor: 'var(--app-border-color)' }}>
           <button
@@ -690,7 +711,7 @@ export const BlogView: React.FC<BlogViewProps> = ({
   const portalSubtitleLabel = branding?.platformSubtitle?.trim() || 'Newsroom';
 
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-5 pb-10 sm:pt-7 sm:pb-12 space-y-7">
+    <div className="isezerano-container-main isezerano-container-page-blog max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-5 pb-10 sm:pt-7 sm:pb-12 space-y-7">
       {/* Editorial Section Header */}
       <div className="border-b pb-6 flex flex-col lg:flex-row lg:items-end justify-between gap-4" style={{ borderColor: 'var(--app-border-color)' }}>
         <div className="space-y-1.5">
@@ -751,6 +772,15 @@ export const BlogView: React.FC<BlogViewProps> = ({
           </p>
         )}
       </div>
+
+      <DynamicPageColumns
+        pageId="blog"
+        placement="top"
+        onNavigate={onNavigate}
+        onOpenArticle={(post) => openArticle(post, false)}
+        posts={posts}
+        categories={categories}
+      />
 
       {/* Blog Articles Feed */}
       {isLoading ? (
@@ -855,6 +885,14 @@ export const BlogView: React.FC<BlogViewProps> = ({
         </div>
       )}
 
+      <DynamicPageColumns
+        pageId="blog"
+        placement="bottom"
+        onNavigate={onNavigate}
+        onOpenArticle={(post) => openArticle(post, false)}
+        posts={posts}
+        categories={categories}
+      />
     </div>
   );
 };

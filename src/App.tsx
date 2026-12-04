@@ -366,6 +366,7 @@ function AppContent() {
               selectedCategory={selectedNewsCategory}
               onSelectCategory={setSelectedNewsCategory}
               onReturnHome={() => handleNavigate('home')}
+              onNavigate={handleNavigate}
               commentCounts={commentCounts}
               focusComments={focusArticleComments}
               onConsumeFocusComments={() => setFocusArticleComments(false)}

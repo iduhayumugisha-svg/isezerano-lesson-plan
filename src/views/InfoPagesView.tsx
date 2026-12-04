@@ -26,6 +26,10 @@ import {
   isRichHtmlEmpty,
   sanitizeStaticPageHtml
 } from '../services/websitePagesService';
+import { DynamicPageColumns } from '../components/DynamicPageColumns';
+import { useWebsiteDesign } from '../context/WebsiteDesignContext';
+import { hasPublishedDynamicColumnsForPage } from '../utils/layoutBuilderUtils';
+import { LayoutBuilderPageId } from '../types/websiteDesign';
 
 interface InfoPageProps {
   onNavigate?: (page: WebsitePage) => void;
@@ -84,26 +88,44 @@ function useCmsPageContent(pageId: Extract<EditablePageId, 'about' | 'privacy' |
   return content;
 }
 
-const EmptyInfoPageState: React.FC<{ title: string }> = ({ title }) => (
-  <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16 space-y-6">
-    <div className="border-b pb-6 text-center sm:text-left" style={{ borderColor: 'var(--app-border-color)' }}>
-      <h1 className="text-3xl sm:text-4xl font-bold tracking-tight" style={{ color: 'var(--app-heading-primary)' }}>
-        {title}
-      </h1>
-    </div>
-    <div className="theme-card border shadow-2xs text-center" style={{ padding: 'var(--app-space-card)' }}>
-      <p className="text-sm" style={{ color: 'var(--app-muted-text)' }}>
-        No content has been published for this page yet.
-      </p>
-    </div>
-  </div>
-);
+const EmptyInfoPageState: React.FC<{
+  title: string;
+  pageId: LayoutBuilderPageId;
+  onNavigate?: (page: WebsitePage) => void;
+}> = ({ title, pageId, onNavigate }) => {
+  const { pageColumnLayouts } = useWebsiteDesign();
+  const hasCols = hasPublishedDynamicColumnsForPage(pageColumnLayouts, pageId);
 
-export const AboutView: React.FC<InfoPageProps> = () => {
+  return (
+    <div className={`isezerano-container-main isezerano-container-page-${pageId} max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16 space-y-6`}>
+      <div className="border-b pb-6 text-center sm:text-left" style={{ borderColor: 'var(--app-border-color)' }}>
+        <h1 className="text-3xl sm:text-4xl font-bold tracking-tight" style={{ color: 'var(--app-heading-primary)' }}>
+          {title}
+        </h1>
+      </div>
+      {hasCols ? (
+        <>
+          <DynamicPageColumns pageId={pageId} placement="top" onNavigate={onNavigate} />
+          <DynamicPageColumns pageId={pageId} placement="bottom" onNavigate={onNavigate} />
+        </>
+      ) : (
+        <div className="theme-card border shadow-2xs text-center" style={{ padding: 'var(--app-space-card)' }}>
+          <p className="text-sm" style={{ color: 'var(--app-muted-text)' }}>
+            No content has been published for this page yet.
+          </p>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export const AboutView: React.FC<InfoPageProps> = ({ onNavigate }) => {
   const content = useCmsPageContent('about');
+  const { pageColumnLayouts } = useWebsiteDesign();
+  const hasDynamicCols = hasPublishedDynamicColumnsForPage(pageColumnLayouts, 'about');
 
-  if (!hasStaticPageContent(content)) {
-    return <EmptyInfoPageState title="About Us" />;
+  if (!hasStaticPageContent(content) && !hasDynamicCols) {
+    return <EmptyInfoPageState title="About Us" pageId="about" onNavigate={onNavigate} />;
   }
 
   const validSections = (content.sections || []).filter(
@@ -114,7 +136,7 @@ export const AboutView: React.FC<InfoPageProps> = () => {
   );
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-16 space-y-10">
+    <div className="isezerano-container-main isezerano-container-page-about max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-16 space-y-10">
       <div className="text-center space-y-4 max-w-3xl mx-auto">
         {content.badge?.trim() && (
           <div
@@ -138,6 +160,8 @@ export const AboutView: React.FC<InfoPageProps> = () => {
           </p>
         )}
       </div>
+
+      <DynamicPageColumns pageId="about" placement="top" onNavigate={onNavigate} />
 
       <StaticPageRichBody html={content.bodyHtml} />
 
@@ -230,15 +254,18 @@ export const AboutView: React.FC<InfoPageProps> = () => {
           })}
         </div>
       )}
+      <DynamicPageColumns pageId="about" placement="bottom" onNavigate={onNavigate} />
     </div>
   );
 };
 
-export const PrivacyPolicyView: React.FC<InfoPageProps> = () => {
+export const PrivacyPolicyView: React.FC<InfoPageProps> = ({ onNavigate }) => {
   const content = useCmsPageContent('privacy');
+  const { pageColumnLayouts } = useWebsiteDesign();
+  const hasDynamicCols = hasPublishedDynamicColumnsForPage(pageColumnLayouts, 'privacy');
 
-  if (!hasStaticPageContent(content)) {
-    return <EmptyInfoPageState title="Privacy Policy" />;
+  if (!hasStaticPageContent(content) && !hasDynamicCols) {
+    return <EmptyInfoPageState title="Privacy Policy" pageId="privacy" onNavigate={onNavigate} />;
   }
 
   const validSections = (content.sections || []).filter(
@@ -249,7 +276,7 @@ export const PrivacyPolicyView: React.FC<InfoPageProps> = () => {
   );
 
   return (
-    <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-16 space-y-10">
+    <div className="isezerano-container-main isezerano-container-page-privacy max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-16 space-y-10">
       <div className="space-y-4 border-b pb-8 text-center sm:text-left" style={{ borderColor: 'var(--app-border-color)' }}>
         {content.badge?.trim() && (
           <div
@@ -273,6 +300,8 @@ export const PrivacyPolicyView: React.FC<InfoPageProps> = () => {
           </p>
         )}
       </div>
+
+      <DynamicPageColumns pageId="privacy" placement="top" onNavigate={onNavigate} />
 
       <StaticPageRichBody html={content.bodyHtml} />
 
@@ -345,15 +374,18 @@ export const PrivacyPolicyView: React.FC<InfoPageProps> = () => {
           })}
         </div>
       )}
+      <DynamicPageColumns pageId="privacy" placement="bottom" onNavigate={onNavigate} />
     </div>
   );
 };
 
-export const TermsConditionsView: React.FC<InfoPageProps> = () => {
+export const TermsConditionsView: React.FC<InfoPageProps> = ({ onNavigate }) => {
   const content = useCmsPageContent('terms');
+  const { pageColumnLayouts } = useWebsiteDesign();
+  const hasDynamicCols = hasPublishedDynamicColumnsForPage(pageColumnLayouts, 'terms');
 
-  if (!hasStaticPageContent(content)) {
-    return <EmptyInfoPageState title="Terms & Conditions" />;
+  if (!hasStaticPageContent(content) && !hasDynamicCols) {
+    return <EmptyInfoPageState title="Terms & Conditions" pageId="terms" onNavigate={onNavigate} />;
   }
 
   const validSections = (content.sections || []).filter(
@@ -364,7 +396,7 @@ export const TermsConditionsView: React.FC<InfoPageProps> = () => {
   );
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-16 space-y-10">
+    <div className="isezerano-container-main isezerano-container-page-terms max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-16 space-y-10">
       <div className="text-center space-y-4 max-w-3xl mx-auto">
         {content.badge?.trim() && (
           <div
@@ -388,6 +420,8 @@ export const TermsConditionsView: React.FC<InfoPageProps> = () => {
           </p>
         )}
       </div>
+
+      <DynamicPageColumns pageId="terms" placement="top" onNavigate={onNavigate} />
 
       <StaticPageRichBody html={content.bodyHtml} />
 
@@ -468,12 +502,15 @@ export const TermsConditionsView: React.FC<InfoPageProps> = () => {
           })}
         </div>
       )}
+      <DynamicPageColumns pageId="terms" placement="bottom" onNavigate={onNavigate} />
     </div>
   );
 };
 
-export const ContactView: React.FC<InfoPageProps> = () => {
+export const ContactView: React.FC<InfoPageProps> = ({ onNavigate }) => {
   const [content, setContent] = useState<WebsitePageContent>(DEFAULT_PAGES_CONTENT.contact);
+  const { pageColumnLayouts } = useWebsiteDesign();
+  const hasDynamicCols = hasPublishedDynamicColumnsForPage(pageColumnLayouts, 'contact');
 
   const [formData, setFormData] = useState({
     fullName: '',
@@ -569,21 +606,8 @@ export const ContactView: React.FC<InfoPageProps> = () => {
     }, 350);
   };
 
-  if (!hasStaticPageContent(content)) {
-    return (
-      <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16 space-y-6">
-        <div className="border-b pb-6 text-center sm:text-left" style={{ borderColor: 'var(--app-border-color)' }}>
-          <h1 className="text-3xl sm:text-4xl font-bold tracking-tight" style={{ color: 'var(--app-heading-primary)' }}>
-            Contact Us
-          </h1>
-        </div>
-        <div className="theme-card border shadow-2xs text-center" style={{ padding: 'var(--app-space-card)' }}>
-          <p className="text-sm" style={{ color: 'var(--app-muted-text)' }}>
-            No content has been published for this page yet.
-          </p>
-        </div>
-      </div>
-    );
+  if (!hasStaticPageContent(content) && !hasDynamicCols) {
+    return <EmptyInfoPageState title="Contact Us" pageId="contact" onNavigate={onNavigate} />;
   }
 
   const contactData = content.contactData || {
@@ -622,7 +646,7 @@ export const ContactView: React.FC<InfoPageProps> = () => {
   const showForm = Boolean(content.showContactForm);
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-16 space-y-10">
+    <div className="isezerano-container-main isezerano-container-page-contact max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-16 space-y-10">
       <div className="text-center space-y-3 max-w-2xl mx-auto">
         {content.badge?.trim() && (
           <div
@@ -646,6 +670,8 @@ export const ContactView: React.FC<InfoPageProps> = () => {
           </p>
         )}
       </div>
+
+      <DynamicPageColumns pageId="contact" placement="top" onNavigate={onNavigate} />
 
       <StaticPageRichBody html={content.bodyHtml} />
 
@@ -886,6 +912,8 @@ export const ContactView: React.FC<InfoPageProps> = () => {
           )}
         </div>
       )}
+
+      <DynamicPageColumns pageId="contact" placement="bottom" onNavigate={onNavigate} />
     </div>
   );
 };

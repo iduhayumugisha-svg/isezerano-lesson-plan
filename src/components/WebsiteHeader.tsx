@@ -183,7 +183,7 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
         color: 'var(--app-header-text)'
       }}
     >
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+      <div className="isezerano-container-header max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         {/* TIER 1: FAR-LEFT HAMBURGER MENU & BRANDING AREA (LOGO LEFT -> WEBSITE NAME & DESCRIPTION) + UPPER-RIGHT UTILITIES */}
         <div
           className="flex items-center justify-between gap-2.5 sm:gap-3 h-[78px] border-b"

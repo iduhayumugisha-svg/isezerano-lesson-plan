@@ -15,6 +15,11 @@ import {
   resolveAllNewsLabel
 } from '../utils/websiteDesignUtils';
 import {
+  buildResponsiveLayoutWidthCss,
+  normalizePageColumnLayouts,
+  normalizeWebsiteLayoutWidthSettings
+} from '../utils/layoutBuilderUtils';
+import {
   BORDER_RADIUS_MAP,
   SPACING_DENSITY_MAP,
   getReadableContrastText,
@@ -194,6 +199,8 @@ export const getCachedWebsiteDesignSettingsSync = (): WebsiteDesignSettings => {
         navigationMenus: normalizeNavigationMenus(parsed.navigationMenus),
         whatsappContact: normalizeWhatsAppSettings(parsed.whatsappContact),
         footerSettings: normalizeFooterSettings(parsed.footerSettings),
+        layoutWidthSettings: normalizeWebsiteLayoutWidthSettings(parsed.layoutWidthSettings),
+        pageColumnLayouts: normalizePageColumnLayouts(parsed.pageColumnLayouts),
         versionHistory: parsed.versionHistory || [],
         updatedAt: parsed.updatedAt || DEFAULT_WEBSITE_DESIGN.updatedAt,
         updatedBy: parsed.updatedBy || 'local'
@@ -231,6 +238,7 @@ export const DESIGN_PUBLIC_REST_URL =
   '?mask.fieldPaths=branding&mask.fieldPaths=colors&mask.fieldPaths=appearance&mask.fieldPaths=typography' +
   '&mask.fieldPaths=logo&mask.fieldPaths=categoryNav&mask.fieldPaths=homepageSections' +
   '&mask.fieldPaths=navigationMenus&mask.fieldPaths=whatsappContact&mask.fieldPaths=footerSettings' +
+  '&mask.fieldPaths=layoutWidthSettings&mask.fieldPaths=pageColumnLayouts' +
   '&mask.fieldPaths=updatedAt&mask.fieldPaths=updatedBy';
 
 export const normalizeWebsiteDesignPayload = (
@@ -251,6 +259,8 @@ export const normalizeWebsiteDesignPayload = (
   navigationMenus: normalizeNavigationMenus(data.navigationMenus),
   whatsappContact: normalizeWhatsAppSettings(data.whatsappContact),
   footerSettings: normalizeFooterSettings(data.footerSettings),
+  layoutWidthSettings: normalizeWebsiteLayoutWidthSettings(data.layoutWidthSettings),
+  pageColumnLayouts: normalizePageColumnLayouts(data.pageColumnLayouts),
   versionHistory: data.versionHistory || fallbackHistory,
   updatedAt: data.updatedAt || new Date().toISOString(),
   updatedBy: data.updatedBy || 'admin'
@@ -415,6 +425,8 @@ export const saveWebsiteDesignSettings = async (
     ),
     whatsappContact: normalizeWhatsAppSettings(settings.whatsappContact),
     footerSettings: normalizeFooterSettings(settings.footerSettings),
+    layoutWidthSettings: normalizeWebsiteLayoutWidthSettings(settings.layoutWidthSettings),
+    pageColumnLayouts: normalizePageColumnLayouts(settings.pageColumnLayouts),
     updatedAt: new Date().toISOString(),
     updatedBy: adminUid
   };
@@ -442,6 +454,8 @@ export const saveWebsiteDesignSettings = async (
       homepageSections: rawSnapshot.homepageSections,
       navigationMenus: rawSnapshot.navigationMenus,
       footerSettings: rawSnapshot.footerSettings,
+      layoutWidthSettings: rawSnapshot.layoutWidthSettings,
+      pageColumnLayouts: rawSnapshot.pageColumnLayouts,
       versionHistory: historySlice,
       updatedAt: new Date().toISOString(),
       updatedBy: adminUid
@@ -557,6 +571,8 @@ export const restoreWebsiteDesignVersion = async (
       navigationMenus: normalizeNavigationMenus(version.snapshot.navigationMenus),
       whatsappContact: normalizeWhatsAppSettings(version.snapshot.whatsappContact),
       footerSettings: normalizeFooterSettings(version.snapshot.footerSettings),
+      layoutWidthSettings: normalizeWebsiteLayoutWidthSettings(version.snapshot.layoutWidthSettings),
+      pageColumnLayouts: normalizePageColumnLayouts(version.snapshot.pageColumnLayouts),
       versionHistory: currentSettings.versionHistory || [],
       updatedAt: new Date().toISOString(),
       updatedBy: adminUid
@@ -1160,6 +1176,8 @@ export const applyDesignCssVariables = (settings: WebsiteDesignSettings): void =
       font-family: var(--app-heading-font-family) !important;
       font-weight: var(--app-heading-weight) !important;
     }
+
+    ${buildResponsiveLayoutWidthCss(settings.layoutWidthSettings)}
   `;
 
   if (logo.updateFavicon && logo.logoUrl) {

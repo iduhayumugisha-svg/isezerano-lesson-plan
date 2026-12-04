@@ -65,7 +65,7 @@ export const WebsiteFooter: React.FC<WebsiteFooterProps> = ({ onNavigate }) => {
         color: 'var(--app-footer-body-text)'
       }}
     >
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+      <div className="isezerano-container-footer max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
 
         {/* Main 4-Column Responsive Grid */}
         <div
@@ -408,7 +408,7 @@ export const WhatsAppButtonView: React.FC<WhatsAppButtonViewProps> = ({
     return (
       <section
         aria-label={labelText}
-        className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 print:hidden"
+        className="isezerano-container-main w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 print:hidden"
       >
         <div className={`flex ${alignClass}`}>{buttonLink}</div>
       </section>
