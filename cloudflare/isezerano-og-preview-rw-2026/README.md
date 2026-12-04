@@ -1,14 +1,22 @@
-# Cloudflare Worker `isezerano-og-preview-rw-2026` – URL-Stamped OG Image Compatibility Fix
+# Cloudflare Worker `isezerano-og-preview-rw-2026` – Cross-Platform Facebook, WhatsApp & X OG Image Fix
 
-## Why WhatsApp Did Not Show the Article URL Inside the Image
+## Why Facebook & WhatsApp Did Not Show the Article URL Inside the Image
 
-1. The application's static prerenderer (`scripts/prerenderBlogMeta.ts`) and Express server (`server/ogMeta.ts`) already generate `1200 × 630` JPEG/PNG sharing thumbnails with the canonical article URL (`isezerano.online/blog/<slug>`) physically rendered onto a semi-transparent dark bottom strip inside the image pixels (served at `/og-blog/<slug>-<hash8>.(jpg|png)` and `/blog/<slug>/__og-image.jpg`).
-2. However, the external Cloudflare Worker **`isezerano-og-preview-rw-2026`** intercepts social crawler requests (`WhatsApp/2.23.20.0`, `facebookexternalhit`, `TelegramBot`, `Twitterbot`, `LinkedInBot`) on `https://isezerano.online/blog/<slug>`, rewrites `<meta property="og:image">` to `https://isezerano.online/blog/<slug>/__og-image.jpg`, and returns raw un-stamped image bytes decoded directly from Firestore.
-3. **Cloudflare Worker technical limitation**: Standard Cloudflare Workers run inside a V8 isolate that does not include Node.js `sharp`, `libvips`, `librsvg`, TTF fonts, or HTML5 `<canvas>` pixel rasterizers. Therefore, the Worker itself cannot composite the dark bottom strip and render article URL text pixels directly onto arbitrary JPEG/PNG/WebP images without either proxying pre-rendered / Node-rendered `1200 × 630` images or adding paid Cloudflare Images/WASM rendering.
+1. **Live Cloudflare Worker was still serving the old raw-Firestore script**: While Firebase Hosting (`scripts/prerenderBlogMeta.ts`) and Express (`server/ogMeta.ts`) already generate `1200 × 630` JPEG/PNG thumbnails with the canonical article URL (`isezerano.online/blog/<slug>`) rendered in the bottom dark strip (served at `/og-blog/<slug>-<hash8>.(jpg|png)` and `/blog/<slug>/__og-image.jpg`), the **live** Cloudflare Worker deployed on `isezerano.online/blog/*` (`isezerano-og-preview-rw-2026`) was still returning the older `2177`-byte `lang="rw"` HTML pointing `og:image` / `twitter:image` to `/blog/<slug>/__og-image.jpg`, where the Worker returned **raw un-stamped Firestore bytes** (e.g. `1200 × 833`, `388 × 515`, `1200 × 499`, no URL overlay, no `og:image:type`).
+2. **Legacy `/og-image/<slug>` & `www.isezerano.online` edge rewrite**: On `www.isezerano.online/blog/<slug>`, an edge rewrite replaced `og:image` with `/og-image/<slug>`, which also returned raw un-stamped Firestore image bytes (`1200 × 833`).
+3. **Why X (Twitter) succeeded while Facebook & WhatsApp failed**: Requests not intercepted by the old Worker regex (such as non-`Twitterbot` fetchers / `meta-externalagent/1.1` / browsers) received Firebase Hosting's pre-rendered HTML pointing to `/og-blog/<slug>-<hash8>.jpg` (`1200 × 630` WITH the URL strip), whereas `facebookexternalhit/1.1` and `WhatsApp/2.x` matched the old Worker and cached the un-stamped `/blog/<slug>/__og-image.jpg`.
 
-## Compatible Solution Included Here (Not Deployed)
+## Compatible Fixes Applied in Repository (Not Deployed Automatically)
 
-- **`worker.js`**: Replaces the raw-Firestore image pass-through in `isezerano-og-preview-rw-2026`:
-  - Serves Firebase Hosting's pre-rendered HTML directly for crawlers (already pointing `og:image` to the URL-stamped `/og-blog/<slug>-<hash8>.(jpg|png)`).
-  - Serves the URL-stamped `1200 × 630` JPEG at `/blog/<slug>/__og-image.jpg` from Firebase Hosting's pre-rendered `dist/blog/<slug>/__og-image.jpg` (or `/og-blog/...`), or from `OG_RENDERER_ORIGIN` (`server.ts`) for newly published articles, keyed strictly per `slug + variant + version` in Cloudflare Cache API so different articles never mix.
-- **`server.ts` & `scripts/prerenderBlogMeta.ts`**: Now also emit and serve the URL-stamped `1200 × 630` image directly at `/blog/<slug>/__og-image.jpg` in addition to `/og-blog/<slug>-<hash8>.(jpg|png)`.
+- **`cloudflare/isezerano-og-preview-rw-2026/worker.js`**:
+  - Serves Firebase Hosting's pre-rendered HTML directly for all social crawlers (`facebookexternalhit`, `Facebot`, `meta-externalagent`, `meta-externalfetcher`, `WhatsApp`, `TelegramBot`, `Twitterbot`, `Xbot`, `LinkedInBot`, etc.) with `Vary: User-Agent`, pointing `og:image`, `og:image:secure_url`, `og:image:type`, `og:image:width=1200`, `og:image:height=630`, and `twitter:image` to the same `/og-blog/<slug>-<hash8>.(jpg|png)` asset.
+  - Handles BOTH `/blog/<slug>/__og-image(.jpg|.jpeg|.png)` AND `/og-image/<slug>` so neither endpoint can return raw un-stamped images.
+  - Buffers image bytes briefly to always set exact `Content-Length` and clean `HEAD` (`null` body) responses required by Facebook and WhatsApp link fetchers.
+- **`server/ogMeta.ts` (`injectHeadBlock`) & `scripts/prerenderBlogMeta.ts`**:
+  - Injects `<title>`, `canonical`, `og:*`, `twitter:*`, and JSON-LD near the top of `<head>` (before `<script>` tags) so Facebook and WhatsApp crawlers read `og:image` within the first ~1 KB of HTML.
+
+## After Manual Deployment
+
+1. Deploy `dist` to Firebase Hosting (`isezerano-news`) and deploy `cloudflare/isezerano-og-preview-rw-2026/worker.js` to Cloudflare Worker `isezerano-og-preview-rw-2026` (covering `/blog/*` and `/og-image/*`).
+2. Use **Facebook Sharing Debugger** (`https://developers.facebook.com/tools/debug/`) and click **"Scrape Again"** for previously shared URLs to clear Meta's server-side OG cache (WhatsApp refreshes newly shared URLs once the Worker serves the updated HTML/image; previously cached WhatsApp previews expire on Meta's CDN TTL or when re-shared with updated query/fresh URLs).
+

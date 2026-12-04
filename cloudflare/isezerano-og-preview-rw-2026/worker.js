@@ -22,7 +22,7 @@ const SITE_NAME = 'ISEZERANO ONLINE';
 const OG_VARIANT_VERSION = 'og1200-v3-url';
 
 const SOCIAL_CRAWLER_UA_RE =
-  /whatsapp|facebookexternalhit|facebot|telegrambot|twitterbot|linkedinbot|slackbot|discordbot|pinterest|vkshare|applebot|embedly|quora link preview/i;
+  /whatsapp|facebookexternalhit|facebot|facebookcatalog|meta-externalagent|meta-externalfetcher|telegrambot|twitterbot|xbot|linkedinbot|slackbot|discordbot|pinterest|vkshare|applebot|embedly|quora link preview/i;
 
 export function isSocialCrawlerUserAgent(userAgent) {
   return SOCIAL_CRAWLER_UA_RE.test(String(userAgent || ''));
@@ -58,12 +58,21 @@ export function computeHash8(input) {
 export function parseWorkerBlogPath(pathname, searchParams) {
   const cleanPath = String(pathname || '/').replace(/\/+$/, '') || '/';
 
-  // 1. Worker OG image path: /blog/<slug>/__og-image(.jpg|.jpeg|.png)
+  // 1. Worker OG image path: /blog/<slug>/__og-image(.jpg|.jpeg|.png) or legacy /og-image/<slug>(.jpg|.jpeg|.png)
   const ogImgMatch = cleanPath.match(/^\/blog\/([^/]+)\/__og-image(?:\.(jpg|jpeg|png))?$/i);
   if (ogImgMatch) {
     const slug = safeDecodeSlug(ogImgMatch[1]).trim().replace(/\.html$/i, '');
     const ext = (ogImgMatch[2] || 'jpg').toLowerCase();
     return { kind: 'og_image', slug, ext: ext === 'jpeg' ? 'jpg' : ext };
+  }
+
+  const legacyOgImgMatch = cleanPath.match(/^\/og-image\/([^/]+?)(?:\.(jpg|jpeg|png))?$/i);
+  if (legacyOgImgMatch) {
+    const slug = safeDecodeSlug(legacyOgImgMatch[1]).trim().replace(/\.html$/i, '');
+    if (slug) {
+      const ext = (legacyOgImgMatch[2] || 'jpg').toLowerCase();
+      return { kind: 'og_image', slug, ext: ext === 'jpeg' ? 'jpg' : ext };
+    }
   }
 
   // 2. Article page path: /blog/<slug>
@@ -90,12 +99,12 @@ function extractMetaTagContent(html, attr, key) {
   return (html.match(r1) || html.match(r2))?.[1] || '';
 }
 
-function normalizeImageResponse(upstreamRes, slug, versionTag, cacheControl) {
+async function normalizeImageResponse(upstreamRes, slug, versionTag, cacheControl) {
+  const bytes = await upstreamRes.arrayBuffer();
   const headers = new Headers();
   const contentType = upstreamRes.headers.get('content-type') || 'image/jpeg';
   headers.set('Content-Type', contentType);
-  const len = upstreamRes.headers.get('content-length');
-  if (len) headers.set('Content-Length', len);
+  headers.set('Content-Length', String(bytes.byteLength));
   headers.set('Cache-Control', cacheControl || 'public, max-age=300');
   headers.set('Access-Control-Allow-Origin', '*');
   headers.set('X-Content-Type-Options', 'nosniff');
@@ -104,9 +113,17 @@ function normalizeImageResponse(upstreamRes, slug, versionTag, cacheControl) {
   if (versionTag) {
     headers.set('ETag', `"${OG_VARIANT_VERSION}-${computeHash8(`${slug}:${versionTag}`)}"`);
   }
-  return new Response(upstreamRes.body, {
+  return new Response(bytes, {
     status: 200,
     headers
+  });
+}
+
+function toHeadImageResponseIfNeeded(res, method) {
+  if (method !== 'HEAD') return res;
+  return new Response(null, {
+    status: res.status,
+    headers: new Headers(res.headers)
   });
 }
 
@@ -145,6 +162,7 @@ async function fetchPublishedArticleFromFirestore(slug, fetchFn) {
       slug: f.slug?.stringValue || slug,
       title: f.title?.stringValue || SITE_NAME,
       excerpt: f.excerpt?.stringValue || '',
+      publishedAt: f.publishedAt?.stringValue || f.publishedAt?.timestampValue || '',
       updatedAt: f.updatedAt?.stringValue || f.updatedAt?.timestampValue || f.publishedAt?.stringValue || ''
     };
   }
@@ -156,6 +174,12 @@ function buildDynamicCrawlerHtml(article, imageUrl, imageMime = 'image/jpeg') {
   const safeTitle = escapeHtmlAttr(article.title || SITE_NAME);
   const safeDesc = escapeHtmlAttr(article.excerpt || '');
   const safeImg = escapeHtmlAttr(imageUrl);
+  const publishedMeta = article.publishedAt
+    ? `\n    <meta property="article:published_time" content="${escapeHtmlAttr(article.publishedAt)}" />`
+    : '';
+  const modifiedMeta = article.updatedAt
+    ? `\n    <meta property="article:modified_time" content="${escapeHtmlAttr(article.updatedAt)}" />`
+    : '';
   return `<!doctype html>
 <html lang="en">
   <head>
@@ -174,7 +198,7 @@ function buildDynamicCrawlerHtml(article, imageUrl, imageMime = 'image/jpeg') {
     <meta property="og:image:type" content="${escapeHtmlAttr(imageMime)}" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="${safeTitle}" />
+    <meta property="og:image:alt" content="${safeTitle}" />${publishedMeta}${modifiedMeta}
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="${safeTitle}" />
     ${safeDesc ? `<meta name="twitter:description" content="${safeDesc}" />` : ''}
@@ -218,7 +242,7 @@ export async function handleOgWorkerRequest(request, env = {}, ctx = null, deps 
 
     if (cacheStorage) {
       const cachedRes = await cacheStorage.match(cacheKey);
-      if (cachedRes) return cachedRes;
+      if (cachedRes) return toHeadImageResponseIfNeeded(cachedRes, request.method);
     }
 
     // 1. Prefer dynamic Node/Sharp renderer when configured (renders latest Firestore edits + new posts immediately)
@@ -229,12 +253,12 @@ export async function handleOgWorkerRequest(request, env = {}, ctx = null, deps 
           { headers: { Accept: 'image/*' } }
         );
         if (dynamicRes.ok && (dynamicRes.headers.get('content-type') || '').startsWith('image/')) {
-          const out = normalizeImageResponse(dynamicRes, route.slug, versionParam, 'public, max-age=300');
-          if (cacheStorage && request.method === 'GET') {
+          const out = await normalizeImageResponse(dynamicRes, route.slug, versionParam, 'public, max-age=300');
+          if (cacheStorage) {
             const p = cacheStorage.put(cacheKey, out.clone());
             if (ctx?.waitUntil) ctx.waitUntil(p);
           }
-          return out;
+          return toHeadImageResponseIfNeeded(out, request.method);
         }
       } catch {
         // Fall through cleanly to Firebase Hosting pre-rendered assets
@@ -250,12 +274,12 @@ export async function handleOgWorkerRequest(request, env = {}, ctx = null, deps 
       hostingDirectRes.ok &&
       (hostingDirectRes.headers.get('content-type') || '').toLowerCase().startsWith('image/')
     ) {
-      const out = normalizeImageResponse(hostingDirectRes, route.slug, versionParam, 'public, max-age=300');
-      if (cacheStorage && request.method === 'GET') {
+      const out = await normalizeImageResponse(hostingDirectRes, route.slug, versionParam, 'public, max-age=300');
+      if (cacheStorage) {
         const p = cacheStorage.put(cacheKey, out.clone());
         if (ctx?.waitUntil) ctx.waitUntil(p);
       }
-      return out;
+      return toHeadImageResponseIfNeeded(out, request.method);
     }
 
     // 3. Fallback: inspect pre-rendered article HTML on Firebase Hosting and fetch its hashed /og-blog/<slug>-<hash>.jpg
@@ -277,12 +301,12 @@ export async function handleOgWorkerRequest(request, env = {}, ctx = null, deps 
               ogAssetRes.ok &&
               (ogAssetRes.headers.get('content-type') || '').toLowerCase().startsWith('image/')
             ) {
-              const out = normalizeImageResponse(ogAssetRes, route.slug, imgPath, 'public, max-age=300');
-              if (cacheStorage && request.method === 'GET') {
+              const out = await normalizeImageResponse(ogAssetRes, route.slug, imgPath, 'public, max-age=300');
+              if (cacheStorage) {
                 const p = cacheStorage.put(cacheKey, out.clone());
                 if (ctx?.waitUntil) ctx.waitUntil(p);
               }
-              return out;
+              return toHeadImageResponseIfNeeded(out, request.method);
             }
           }
         } catch {
@@ -318,9 +342,10 @@ export async function handleOgWorkerRequest(request, env = {}, ctx = null, deps 
       const headers = new Headers();
       headers.set('Content-Type', 'text/html; charset=utf-8');
       headers.set('Cache-Control', 'public, max-age=60');
+      headers.set('Vary', 'User-Agent');
       headers.set('X-OG-Worker', `isezerano-og-preview-rw-2026-${OG_VARIANT_VERSION}`);
       headers.set('X-OG-Article-Slug', route.slug);
-      return new Response(html, { status: 200, headers });
+      return new Response(request.method === 'HEAD' ? null : html, { status: 200, headers });
     }
   }
 
@@ -334,11 +359,12 @@ export async function handleOgWorkerRequest(request, env = {}, ctx = null, deps 
       : `${CANONICAL_ORIGIN}/blog/${encodedSlug}/__og-image.jpg?v=${versionHash}`;
 
     const html = buildDynamicCrawlerHtml(liveArticle, stampedImageUrl, 'image/jpeg');
-    return new Response(html, {
+    return new Response(request.method === 'HEAD' ? null : html, {
       status: 200,
       headers: {
         'Content-Type': 'text/html; charset=utf-8',
         'Cache-Control': 'public, max-age=60',
+        'Vary': 'User-Agent',
         'X-OG-Worker': `isezerano-og-preview-rw-2026-${OG_VARIANT_VERSION}-live`
       }
     });

@@ -1559,7 +1559,16 @@ function injectHeadBlock(templateHtml: string, headBlock: string): string {
   if (headCloseIdx === -1) {
     return `${headBlock}\n${cleaned}`;
   }
-  return `${cleaned.slice(0, headCloseIdx)}${headBlock}\n  ${cleaned.slice(headCloseIdx)}`;
+  const headSection = cleaned.slice(0, headCloseIdx);
+  const antiFoucIdx = headSection.indexOf('<!-- Anti-FOUC Theme Hydration Script');
+  const firstScriptIdx = headSection.search(/<script\b/i);
+  const insertAt =
+    antiFoucIdx !== -1
+      ? antiFoucIdx
+      : firstScriptIdx !== -1
+      ? firstScriptIdx
+      : headCloseIdx;
+  return `${cleaned.slice(0, insertAt)}${headBlock}\n    ${cleaned.slice(insertAt)}`;
 }
 
 function resolveArticleDescription(

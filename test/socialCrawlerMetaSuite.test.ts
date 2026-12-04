@@ -2343,24 +2343,58 @@ async function testCloudflareWorkerAndThreeRealArticlePreviews(): Promise<void> 
     const workerBuffers: Buffer[] = [];
 
     for (const post of threePosts) {
-      // 1. WhatsApp hits https://isezerano.online/blog/<slug> via Cloudflare Worker
-      const pageReq = new Request(`https://isezerano.online/blog/${post.slug}`, {
-        headers: { 'User-Agent': 'WhatsApp/2.23.20.0' }
-      });
-      const pageRes = await handleOgWorkerRequest(
-        pageReq,
-        { FIREBASE_HOSTING_ORIGIN: hostingBase, OG_RENDERER_ORIGIN: rendererBase },
-        null,
-        { cache: fakeCacheStorage }
-      );
-      assert.equal(pageRes.status, 200);
-      const html = await pageRes.text();
-      const ogImg = extractMeta(html, 'property', 'og:image') || '';
-      assert.ok(ogImg.startsWith(`https://isezerano.online/og-blog/${post.slug}-`));
-      assert.equal(collectedWorkerImages.has(ogImg), false);
-      collectedWorkerImages.add(ogImg);
+      const crawlerUas = [
+        'WhatsApp/2.23.20.0',
+        'facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)',
+        'Facebot/1.0',
+        'meta-externalagent/1.1 (+https://developers.facebook.com/docs/sharing/webmasters/crawler)',
+        'Twitterbot/1.0',
+        'Xbot/1.0'
+      ];
 
-      // 2. Worker /blog/<slug>/__og-image.jpg ALSO serves URL-stamped 1200x630 JPEG (never raw un-stamped Firestore image)
+      let sharedOgImageForArticle = '';
+      for (const ua of crawlerUas) {
+        const pageReq = new Request(`https://isezerano.online/blog/${post.slug}`, {
+          headers: { 'User-Agent': ua }
+        });
+        const pageRes = await handleOgWorkerRequest(
+          pageReq,
+          { FIREBASE_HOSTING_ORIGIN: hostingBase, OG_RENDERER_ORIGIN: rendererBase },
+          null,
+          { cache: fakeCacheStorage }
+        );
+        assert.equal(pageRes.status, 200);
+        assert.equal(pageRes.headers.get('vary'), 'User-Agent');
+        const html = await pageRes.text();
+        const ogImg = extractMeta(html, 'property', 'og:image') || '';
+        const ogSecureImg = extractMeta(html, 'property', 'og:image:secure_url') || '';
+        const ogType = extractMeta(html, 'property', 'og:image:type') || '';
+        const ogW = extractMeta(html, 'property', 'og:image:width') || '';
+        const ogH = extractMeta(html, 'property', 'og:image:height') || '';
+        const twImg = extractMeta(html, 'name', 'twitter:image') || '';
+        assert.ok(ogImg.startsWith(`https://isezerano.online/og-blog/${post.slug}-`));
+        assert.equal(ogSecureImg, ogImg);
+        assert.equal(twImg, ogImg);
+        assert.ok(ogType === 'image/jpeg' || ogType === 'image/png');
+        assert.equal(ogW, '1200');
+        assert.equal(ogH, '630');
+
+        // Verify OG metadata appears near top of <head> before inline/module <script> tags
+        const ogIdx = html.indexOf('property="og:image"');
+        const firstScriptIdx = html.search(/<script\b/i);
+        assert.ok(ogIdx > 0 && (firstScriptIdx === -1 || ogIdx < firstScriptIdx), 'og:image must precede <script> tags in <head>');
+
+        if (!sharedOgImageForArticle) {
+          sharedOgImageForArticle = ogImg;
+        } else {
+          assert.equal(ogImg, sharedOgImageForArticle, `Expected identical og:image across Facebook, WhatsApp & X for ${post.slug}`);
+        }
+      }
+
+      assert.equal(collectedWorkerImages.has(sharedOgImageForArticle), false);
+      collectedWorkerImages.add(sharedOgImageForArticle);
+
+      // 2. Worker /blog/<slug>/__og-image.jpg AND legacy /og-image/<slug> BOTH serve URL-stamped 1200x630 JPEG (GET + HEAD)
       const workerImgReq = new Request(`https://isezerano.online/blog/${post.slug}/__og-image.jpg`, {
         headers: { 'User-Agent': 'WhatsApp/2.23.20.0' }
       });
@@ -2373,9 +2407,39 @@ async function testCloudflareWorkerAndThreeRealArticlePreviews(): Promise<void> 
       assert.equal(workerImgRes.status, 200);
       assert.equal(workerImgRes.headers.get('content-type'), 'image/jpeg');
       assert.equal(workerImgRes.headers.get('x-og-article-slug'), post.slug);
+      const declaredLen = Number(workerImgRes.headers.get('content-length') || '0');
+      assert.ok(declaredLen > 1000, 'Expected explicit Content-Length header on Worker image response');
 
       const buf = Buffer.from(await workerImgRes.arrayBuffer());
+      assert.equal(buf.length, declaredLen);
       assert.deepEqual(readImageDimensionsFromBuffer(buf, 'image/jpeg'), { width: 1200, height: 630 });
+
+      const headImgRes = await handleOgWorkerRequest(
+        new Request(`https://isezerano.online/blog/${post.slug}/__og-image.jpg`, {
+          method: 'HEAD',
+          headers: { 'User-Agent': 'facebookexternalhit/1.1' }
+        }),
+        { FIREBASE_HOSTING_ORIGIN: hostingBase, OG_RENDERER_ORIGIN: rendererBase },
+        null,
+        { cache: fakeCacheStorage }
+      );
+      assert.equal(headImgRes.status, 200);
+      assert.equal(headImgRes.headers.get('content-type'), 'image/jpeg');
+      assert.equal(Number(headImgRes.headers.get('content-length') || '0'), buf.length);
+      assert.equal((await headImgRes.arrayBuffer()).byteLength, 0);
+
+      const legacyImgRes = await handleOgWorkerRequest(
+        new Request(`https://isezerano.online/og-image/${post.slug}`, {
+          headers: { 'User-Agent': 'facebookexternalhit/1.1' }
+        }),
+        { FIREBASE_HOSTING_ORIGIN: hostingBase, OG_RENDERER_ORIGIN: rendererBase },
+        null,
+        { cache: fakeCacheStorage }
+      );
+      assert.equal(legacyImgRes.status, 200);
+      assert.equal(legacyImgRes.headers.get('content-type'), 'image/jpeg');
+      const legacyBuf = Buffer.from(await legacyImgRes.arrayBuffer());
+      assert.deepEqual(readImageDimensionsFromBuffer(legacyBuf, 'image/jpeg'), { width: 1200, height: 630 });
 
       const { data } = await sharp(buf).raw().toBuffer({ resolveWithObject: true });
       let stripTextPixels = 0;
@@ -2407,7 +2471,7 @@ async function testCloudflareWorkerAndThreeRealArticlePreviews(): Promise<void> 
     await new Promise<void>((resolve, reject) => srv.close((err) => (err ? reject(err) : resolve())));
   }
 
-  console.log('✓ 14. Verified Cloudflare Worker isezerano-og-preview-rw-2026 compatibility, /__og-image.jpg rendering & head-safe 4:3 framing across 3 articles');
+  console.log('✓ 14. Verified Cloudflare Worker isezerano-og-preview-rw-2026 compatibility across Facebook, WhatsApp & X, /__og-image.jpg + /og-image/, HEAD Content-Length & head-safe 4:3 framing across 3 articles');
 }
 
 async function run(): Promise<void> {
