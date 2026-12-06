@@ -186,7 +186,7 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
   const websiteNameFont =
     typography?.websiteNameFontFamily || "'Times New Roman', Times, Baskerville, Georgia, serif";
   const websiteNameBaseSize = Math.min(Math.max(Number(typography?.websiteNameSize) || 26, 14), 48);
-  const websiteNameResponsiveSize = `clamp(${Math.min(18, websiteNameBaseSize)}px, 4.5vw, ${websiteNameBaseSize}px)`;
+  const websiteNameResponsiveSize = `clamp(${Math.min(13.5, websiteNameBaseSize)}px, 4.1vw, ${websiteNameBaseSize}px)`;
   const websiteNameColor = typography?.websiteNameColor || colors.headerText || '#0f172a';
   const websiteNameCssColor = 'var(--app-website-name-color, ' + websiteNameColor + ')';
 
@@ -322,14 +322,14 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
         color: 'var(--app-header-text)'
       }}
     >
-      <div className="isezerano-container-header max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+      <div className="isezerano-container-header max-w-7xl mx-auto px-2.5 sm:px-6 lg:px-8">
         {/* TIER 1: FAR-LEFT HAMBURGER MENU & BRANDING AREA (LOGO LEFT -> WEBSITE NAME & DESCRIPTION) + UPPER-RIGHT UTILITIES */}
         <div
-          className="flex items-center justify-between gap-2.5 sm:gap-3 h-[78px] border-b"
+          className="flex items-center justify-between gap-1.5 sm:gap-3 min-h-[68px] py-1.5 sm:py-0 sm:h-[78px] border-b"
           style={{ borderColor: 'var(--app-border-color)' }}
         >
           {/* Far-Left Hamburger Menu (☰) + Branding Area */}
-          <div className="flex items-center gap-2.5 sm:gap-3.5 min-w-0 flex-1">
+          <div className="flex items-center gap-2 sm:gap-3.5 min-w-0 flex-1">
             {/* Hamburger Menu (☰): Language, Site Pages, Admin Portal */}
             <div className="relative shrink-0" ref={menuRef}>
               <button
@@ -610,12 +610,12 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
             {/* Branding Area: Horizontal Logo FIRST, followed by Website Name & Description */}
             <div
               onClick={() => handleNavClick('home')}
-              className="flex items-center gap-2.5 sm:gap-3.5 cursor-pointer group select-none min-w-0 flex-1"
+              className="flex items-center gap-2 sm:gap-3.5 cursor-pointer group select-none min-w-0 flex-1"
               title={`${branding?.platformTitle || 'ISEZERANO ONLINE'}${branding?.platformSubtitle ? ` – ${branding.platformSubtitle}` : ''}`}
             >
               {logoSettings?.showInHeader !== false && logoUrl && !logoLoadError && (
                 <div
-                  className={`shrink-0 overflow-hidden bg-white border shadow-2xs flex items-center justify-center ${logoSettings?.borderRadius || 'rounded-xl'}`}
+                  className={`shrink-0 overflow-hidden bg-white border shadow-2xs flex items-center justify-center max-w-[38px] max-h-[38px] sm:max-w-none sm:max-h-none ${logoSettings?.borderRadius || 'rounded-xl'}`}
                   style={{
                     borderColor: 'var(--app-border-color)',
                     height: `${Math.min(Math.max(logoSettings?.displayHeight || 44, 32), 64)}px`,
@@ -634,11 +634,12 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
                 </div>
               )}
 
-              <div className="flex flex-col justify-center min-w-0">
+              <div className="flex flex-col justify-center min-w-0 flex-1">
                 {branding?.showWebsiteName !== false && (
                   <>
                     <span
-                      className="font-extrabold tracking-tight transition-colors leading-tight truncate"
+                      data-testid="standard-header-site-title"
+                      className="font-extrabold tracking-tight transition-colors whitespace-normal sm:truncate break-words leading-[1.12]"
                       style={{
                         fontFamily: websiteNameFont,
                         fontSize: websiteNameResponsiveSize,

@@ -10,10 +10,14 @@ import {
   ArrowUp,
   Columns,
   Copy,
+  Crop,
   Eye,
   EyeOff,
   Lock,
   Plus,
+  RotateCcw,
+  RotateCw,
+  Smartphone,
   Trash2,
   Unlock,
   Upload
@@ -26,17 +30,20 @@ import {
   HeaderElementResponsiveLayout,
   HeaderElementStyle,
   HeaderMenuLinkEntry,
+  MobileHeaderLayoutMode,
   VisualHeaderDesignConfig
 } from '../types/websiteDesign';
 import {
   HEADER_ICON_OPTIONS,
   HeaderAlignDirection,
   HeaderZAction,
+  applyMobileHeaderPreset,
   clampElementResponsiveLayout,
   clampNumber,
   createUniqueHeaderId
 } from '../utils/headerDesignerUtils';
-import { compressLogoFile } from '../services/websiteDesignService';
+import { uploadHeaderDesignerAsset } from '../services/websiteDesignService';
+import { validateClipboardImageFile } from '../utils/clipboardSanitizer';
 import { sanitizeSafeColumnUrl } from '../utils/layoutBuilderUtils';
 
 const INTERNAL_ROUTE_OPTIONS = [
@@ -87,6 +94,7 @@ export const HeaderDesignerInspector: React.FC<HeaderDesignerInspectorProps> = (
   onRemoveColumnFromRow
 }) => {
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [isUploadingImage, setIsUploadingImage] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const primary = selectedElements.length > 0 ? selectedElements[0] : null;
@@ -125,23 +133,28 @@ export const HeaderDesignerInspector: React.FC<HeaderDesignerInspectorProps> = (
     const file = e.target.files?.[0];
     if (!file || !primary) return;
     setUploadError(null);
+    const validation = validateClipboardImageFile(file);
+    if (!validation.valid) {
+      setUploadError(validation.error || 'Unsupported image format.');
+      e.target.value = '';
+      return;
+    }
+
+    setIsUploadingImage(true);
     try {
-      const compressed = await compressLogoFile(file, 360);
-      if (compressed.length > 360_000) {
-        const smaller = await compressLogoFile(file, 220);
+      const uploadRes = await uploadHeaderDesignerAsset(file, primary.name || 'header-image');
+      if (uploadRes.success && uploadRes.url) {
         onUpdateElement(primary.id, (el) => ({
           ...el,
-          props: { ...el.props, imageUrl: smaller }
+          props: { ...el.props, imageUrl: uploadRes.url }
         }));
       } else {
-        onUpdateElement(primary.id, (el) => ({
-          ...el,
-          props: { ...el.props, imageUrl: compressed }
-        }));
+        setUploadError(uploadRes.error || 'Unable to upload selected image.');
       }
-    } catch (err: any) {
-      setUploadError(err?.message || 'Unable to process uploaded image.');
+    } catch (err: unknown) {
+      setUploadError(err instanceof Error ? err.message : 'Unable to process uploaded image.');
     } finally {
+      setIsUploadingImage(false);
       e.target.value = '';
     }
   };
@@ -211,7 +224,7 @@ export const HeaderDesignerInspector: React.FC<HeaderDesignerInspectorProps> = (
           <>
             {/* Visibility + Rename */}
             <div className="space-y-2 pb-3 border-b border-slate-100">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center justify-between gap-1.5 min-w-0">
                 <input
                   type="text"
                   value={primary.name}
@@ -219,14 +232,14 @@ export const HeaderDesignerInspector: React.FC<HeaderDesignerInspectorProps> = (
                     onUpdateElement(primary.id, (el) => ({ ...el, name: e.target.value }))
                   }
                   aria-label="Element layer name"
-                  className="flex-1 min-w-0 px-2.5 py-1.5 text-xs font-semibold border border-slate-300 rounded-lg focus:outline-none focus:border-teal-600"
+                  className="w-full flex-1 min-w-0 px-2 py-1.5 text-xs font-semibold border border-slate-300 rounded-lg focus:outline-none focus:border-teal-600"
                 />
                 <button
                   type="button"
                   onClick={() =>
                     updatePrimaryLayout({ visible: !primary.layout[viewport].visible })
                   }
-                  className={`shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border cursor-pointer ${
+                  className={`shrink-0 inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-semibold border cursor-pointer ${
                     primary.layout[viewport].visible
                       ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
                       : 'bg-slate-100 text-slate-600 border-slate-200'
@@ -538,24 +551,46 @@ export const HeaderDesignerInspector: React.FC<HeaderDesignerInspectorProps> = (
                 primary.type === 'nav_link' ||
                 primary.type === 'site_title' ||
                 primary.type === 'ad_placeholder') && (
-                <label className="space-y-1 block">
-                  <span className="text-[10px] font-semibold text-slate-500">
-                    {primary.type === 'site_title' ? 'Website Title Override (optional)' : 'Text Label'}
-                  </span>
-                  <input
-                    type="text"
-                    data-testid="inspector-text-input"
-                    value={primary.props.text || ''}
-                    placeholder={primary.type === 'site_title' ? 'Uses Branding Title' : 'Enter text...'}
-                    onChange={(e) =>
-                      onUpdateElement(primary.id, (el) => ({
-                        ...el,
-                        props: { ...el.props, text: e.target.value }
-                      }))
-                    }
-                    className="w-full px-2.5 py-1.5 border border-slate-300 rounded"
-                  />
-                </label>
+                <div className="space-y-1.5">
+                  <label className="space-y-1 block">
+                    <span className="text-[10px] font-semibold text-slate-500">
+                      {primary.type === 'site_title' ? 'Website Title Override (optional)' : 'Text Label'}
+                    </span>
+                    <input
+                      type="text"
+                      data-testid="inspector-text-input"
+                      value={primary.props.text || ''}
+                      placeholder={primary.type === 'site_title' ? 'Uses Branding Title' : 'Enter text...'}
+                      onChange={(e) =>
+                        onUpdateElement(primary.id, (el) => ({
+                          ...el,
+                          props: {
+                            ...el.props,
+                            text: e.target.value,
+                            formattedRuns: undefined
+                          }
+                        }))
+                      }
+                      className="w-full px-2.5 py-1.5 border border-slate-300 rounded"
+                    />
+                  </label>
+                  {(primary.type === 'site_title' || primary.type === 'text' || primary.type === 'heading') && (
+                    <label className="inline-flex items-center gap-2 text-[11px] text-slate-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        data-testid="inspector-allow-wrap-checkbox"
+                        checked={primary.props.allowWrap !== false}
+                        onChange={(e) =>
+                          onUpdateElement(primary.id, (el) => ({
+                            ...el,
+                            props: { ...el.props, allowWrap: e.target.checked }
+                          }))
+                        }
+                      />
+                      <span>Allow Clean Text Wrapping (No Ellipsis Cutoff)</span>
+                    </label>
+                  )}
+                </div>
               )}
 
               {primary.type === 'site_title' && (
@@ -664,10 +699,12 @@ export const HeaderDesignerInspector: React.FC<HeaderDesignerInspectorProps> = (
                     <div className="flex items-center gap-1">
                       <button
                         type="button"
+                        disabled={isUploadingImage}
                         onClick={() => fileInputRef.current?.click()}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-semibold cursor-pointer"
+                        data-testid="inspector-upload-image-btn"
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 disabled:opacity-50 text-slate-700 text-[10px] font-semibold cursor-pointer"
                       >
-                        <Upload className="w-3 h-3" /> Upload
+                        <Upload className="w-3 h-3" /> {isUploadingImage ? 'Uploading...' : 'Upload'}
                       </button>
                       {siteLogoUrl && (
                         <button
@@ -687,7 +724,7 @@ export const HeaderDesignerInspector: React.FC<HeaderDesignerInspectorProps> = (
                     <input
                       ref={fileInputRef}
                       type="file"
-                      accept="image/png,image/jpeg,image/webp,image/svg+xml,image/gif"
+                      accept="image/png,image/jpeg,image/webp,image/gif"
                       onChange={handleImageFileChange}
                       className="hidden"
                     />
@@ -726,6 +763,64 @@ export const HeaderDesignerInspector: React.FC<HeaderDesignerInspectorProps> = (
                         {fitMode}
                       </button>
                     ))}
+                  </div>
+
+                  {/* Image Crop Controls (%) */}
+                  <div className="pt-1.5 border-t border-slate-100 space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-600">
+                        <Crop className="w-3 h-3 text-teal-700" /> Crop Image (%)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateElement(primary.id, (el) => ({
+                            ...el,
+                            props: {
+                              ...el.props,
+                              cropTopPercent: 0,
+                              cropRightPercent: 0,
+                              cropBottomPercent: 0,
+                              cropLeftPercent: 0
+                            }
+                          }))
+                        }
+                        className="text-[10px] text-teal-700 hover:underline cursor-pointer"
+                      >
+                        Reset Crop
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {(
+                        [
+                          ['Top', 'cropTopPercent'],
+                          ['Right', 'cropRightPercent'],
+                          ['Bottom', 'cropBottomPercent'],
+                          ['Left', 'cropLeftPercent']
+                        ] as const
+                      ).map(([label, key]) => (
+                        <label key={key} className="space-y-0.5">
+                          <span className="text-[9px] text-slate-500 block">{label}</span>
+                          <input
+                            type="number"
+                            min={0}
+                            max={45}
+                            data-testid={`inspector-${key}-input`}
+                            value={primary.props[key] ?? 0}
+                            onChange={(e) =>
+                              onUpdateElement(primary.id, (el) => ({
+                                ...el,
+                                props: {
+                                  ...el.props,
+                                  [key]: clampNumber(e.target.value, 0, 45, 0)
+                                }
+                              }))
+                            }
+                            className="w-full px-1.5 py-0.5 border border-slate-300 rounded text-[11px] tabular-nums"
+                          />
+                        </label>
+                      ))}
+                    </div>
                   </div>
                 </div>
               )}
@@ -916,13 +1011,26 @@ export const HeaderDesignerInspector: React.FC<HeaderDesignerInspectorProps> = (
 
               <div className="grid grid-cols-3 gap-2">
                 <label className="space-y-1">
-                  <span className="text-[10px] text-slate-500">Font (px)</span>
+                  <span className="text-[10px] text-slate-500 flex items-center justify-between">
+                    <span>Font (px)</span>
+                    {viewport !== 'desktop' && primary.layout[viewport].fontSizePx !== undefined && (
+                      <span className="text-[9px] text-teal-700 font-bold">{viewport}</span>
+                    )}
+                  </span>
                   <input
                     type="number"
                     min={10}
                     max={48}
-                    value={primary.style.fontSizePx}
-                    onChange={(e) => updatePrimaryStyle({ fontSizePx: Number(e.target.value) })}
+                    data-testid="inspector-font-size-input"
+                    value={primary.layout[viewport].fontSizePx ?? primary.style.fontSizePx}
+                    onChange={(e) => {
+                      const val = clampNumber(e.target.value, 10, 48, primary.style.fontSizePx);
+                      if (viewport === 'desktop') {
+                        updatePrimaryStyle({ fontSizePx: val });
+                      } else {
+                        updatePrimaryLayout({ fontSizePx: val });
+                      }
+                    }}
                     className="w-full px-2 py-1 border border-slate-300 rounded tabular-nums"
                   />
                 </label>
@@ -945,20 +1053,64 @@ export const HeaderDesignerInspector: React.FC<HeaderDesignerInspectorProps> = (
                   </select>
                 </label>
                 <label className="space-y-1">
-                  <span className="text-[10px] text-slate-500">Text Align</span>
+                  <span className="text-[10px] text-slate-500 flex items-center justify-between">
+                    <span>Align</span>
+                    {viewport !== 'desktop' && primary.layout[viewport].textAlign !== undefined && (
+                      <span className="text-[9px] text-teal-700 font-bold">{viewport}</span>
+                    )}
+                  </span>
                   <select
-                    value={primary.style.textAlign}
-                    onChange={(e) =>
-                      updatePrimaryStyle({
-                        textAlign: e.target.value as HeaderElementStyle['textAlign']
-                      })
-                    }
+                    data-testid="inspector-text-align-select"
+                    value={primary.layout[viewport].textAlign ?? primary.style.textAlign}
+                    onChange={(e) => {
+                      const val = e.target.value as HeaderElementStyle['textAlign'];
+                      if (viewport === 'desktop') {
+                        updatePrimaryStyle({ textAlign: val });
+                      } else {
+                        updatePrimaryLayout({ textAlign: val });
+                      }
+                    }}
                     className="w-full px-1.5 py-1 border border-slate-300 rounded bg-white text-[11px]"
                   >
                     <option value="left">Left</option>
                     <option value="center">Center</option>
                     <option value="right">Right</option>
                   </select>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <label className="space-y-1">
+                  <span className="text-[10px] text-slate-500">Font Family</span>
+                  <select
+                    value={primary.style.fontFamily || ''}
+                    onChange={(e) => updatePrimaryStyle({ fontFamily: e.target.value || undefined })}
+                    className="w-full px-1.5 py-1 border border-slate-300 rounded bg-white text-[11px]"
+                  >
+                    <option value="">Default Theme Font</option>
+                    <option value="'Inter', system-ui, sans-serif">Inter (Clean Sans)</option>
+                    <option value="'Playfair Display', Georgia, serif">Playfair Display (Editorial)</option>
+                    <option value="'Merriweather', Georgia, serif">Merriweather (News Serif)</option>
+                    <option value="'Montserrat', system-ui, sans-serif">Montserrat (Geometric)</option>
+                    <option value="'Poppins', system-ui, sans-serif">Poppins (Modern Sans)</option>
+                    <option value="Georgia, serif">Georgia Serif</option>
+                  </select>
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[10px] text-slate-500">Line Height</span>
+                  <input
+                    type="number"
+                    step={0.05}
+                    min={1}
+                    max={2.2}
+                    value={primary.style.lineHeight ?? 1.2}
+                    onChange={(e) =>
+                      updatePrimaryStyle({
+                        lineHeight: clampNumber(e.target.value, 1, 2.2, 1.2)
+                      })
+                    }
+                    className="w-full px-2 py-1 border border-slate-300 rounded tabular-nums"
+                  />
                 </label>
               </div>
 
@@ -986,16 +1138,80 @@ export const HeaderDesignerInspector: React.FC<HeaderDesignerInspectorProps> = (
                   />
                 </label>
                 <label className="space-y-1">
-                  <span className="text-[10px] text-slate-500">Padding (px)</span>
+                  <span className="text-[10px] text-slate-500 flex items-center justify-between">
+                    <span>Padding</span>
+                    {viewport !== 'desktop' && primary.layout[viewport].paddingPx !== undefined && (
+                      <span className="text-[9px] text-teal-700 font-bold">{viewport}</span>
+                    )}
+                  </span>
                   <input
                     type="number"
                     min={0}
                     max={40}
-                    value={primary.style.paddingPx}
-                    onChange={(e) => updatePrimaryStyle({ paddingPx: Number(e.target.value) })}
+                    value={primary.layout[viewport].paddingPx ?? primary.style.paddingPx}
+                    onChange={(e) => {
+                      const val = clampNumber(e.target.value, 0, 40, primary.style.paddingPx);
+                      if (viewport === 'desktop') {
+                        updatePrimaryStyle({ paddingPx: val });
+                      } else {
+                        updatePrimaryLayout({ paddingPx: val });
+                      }
+                    }}
                     className="w-full px-2 py-1 border border-slate-300 rounded tabular-nums"
                   />
                 </label>
+              </div>
+
+              {/* Rotation Control */}
+              <div className="space-y-1.5 pt-1 border-t border-slate-100">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-semibold text-slate-600">
+                    Rotation ({primary.style.rotationDeg ?? 0}°)
+                  </span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updatePrimaryStyle({
+                          rotationDeg: Math.max(-180, (primary.style.rotationDeg ?? 0) - 90)
+                        })
+                      }
+                      title="Rotate -90°"
+                      className="p-1 rounded border border-slate-200 hover:bg-slate-100 text-slate-700 cursor-pointer"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => updatePrimaryStyle({ rotationDeg: 0 })}
+                      className="px-1.5 py-0.5 rounded border border-slate-200 hover:bg-slate-100 text-[10px] text-slate-600 cursor-pointer"
+                    >
+                      0°
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updatePrimaryStyle({
+                          rotationDeg: Math.min(180, (primary.style.rotationDeg ?? 0) + 90)
+                        })
+                      }
+                      title="Rotate +90°"
+                      className="p-1 rounded border border-slate-200 hover:bg-slate-100 text-slate-700 cursor-pointer"
+                    >
+                      <RotateCw className="w-3 h-3" />
+                    </button>
+                  </div>
+                </div>
+                <input
+                  type="range"
+                  min={-180}
+                  max={180}
+                  step={1}
+                  data-testid="inspector-rotation-slider"
+                  value={primary.style.rotationDeg ?? 0}
+                  onChange={(e) => updatePrimaryStyle({ rotationDeg: Number(e.target.value) })}
+                  className="w-full accent-teal-700"
+                />
               </div>
 
               <div className="grid grid-cols-2 gap-2">
@@ -1123,6 +1339,41 @@ export const HeaderDesignerInspector: React.FC<HeaderDesignerInspectorProps> = (
                 ))}
               </div>
             )}
+          </div>
+        )}
+
+        {/* ==================== MOBILE RESPONSIVE PRESETS ==================== */}
+        {viewport === 'mobile' && (
+          <div className="space-y-2 pb-3 border-b border-slate-100">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-teal-800">
+              <Smartphone className="w-3.5 h-3.5" /> Mobile Arrangement Presets
+            </span>
+            <p className="text-[10px] text-slate-500">
+              Optimizes full website name visibility on narrow screens without changing Desktop.
+            </p>
+            <div className="grid grid-cols-3 gap-1">
+              {(
+                [
+                  ['one-row', '1-Row Compact'],
+                  ['two-row', '2-Row Full'],
+                  ['custom', 'Custom']
+                ] as Array<[MobileHeaderLayoutMode, string]>
+              ).map(([mode, label]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  data-testid={`inspector-mobile-preset-${mode}`}
+                  onClick={() => onUpdateCanvas((prev) => applyMobileHeaderPreset(prev, mode))}
+                  className={`py-1.5 px-1 rounded text-[10px] font-bold border cursor-pointer ${
+                    (config.mobileLayoutMode || 'one-row') === mode
+                      ? 'bg-teal-700 text-white border-teal-700'
+                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
           </div>
         )}
 

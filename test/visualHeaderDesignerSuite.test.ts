@@ -14,10 +14,13 @@ import {
   addColumnToHeaderRow,
   addHeaderRow,
   alignHeaderElements,
+  applyMobileHeaderPreset,
   clearHeaderDesignerSessionDraft,
   cloneElementsForClipboard,
   createDefaultHeaderDesignerConfig,
+  createElementsFromClipboardBlocks,
   createHeaderElementFromType,
+  cutHeaderElements,
   deleteHeaderElements,
   duplicateSelectedHeaderElements,
   loadHeaderDesignerSessionDraft,
@@ -33,6 +36,13 @@ import {
   resolveHeaderCanvasContainerStyle,
   saveHeaderDesignerSessionDraft
 } from '../src/utils/headerDesignerUtils';
+import {
+  dataUriToImageFile,
+  extractClipboardPayloadFromDataTransfer,
+  sanitizeClipboardUrl,
+  sanitizePastedHtmlToBlocks,
+  validateClipboardImageFile
+} from '../src/utils/clipboardSanitizer';
 import {
   DESIGN_PUBLIC_REST_URL,
   getCachedWebsiteDesignSettingsSync,
@@ -57,6 +67,7 @@ function setupDom() {
   });
   (globalThis as any).HTMLElement = dom.window.HTMLElement;
   (globalThis as any).Node = dom.window.Node;
+  (globalThis as any).DOMParser = dom.window.DOMParser;
   (globalThis as any).CSS = dom.window.CSS || { escape: (v: string) => v };
 
   const makeStorage = () => {
@@ -433,6 +444,222 @@ function test11_ExistingHeaderAndAdIntegrationIntact() {
   assert.match(headerSource, /NotificationBell/);
 }
 
+async function test12_MobileTitleVisibilityPresetsAndStandardHeaderNoTruncation() {
+  const { ls } = setupDom();
+  const baseCfg = createDefaultHeaderDesignerConfig(DEFAULT_WEBSITE_DESIGN);
+  const titleElDesktopBefore = baseCfg.elements.find((e) => e.type === 'site_title')!.layout.desktop;
+
+  // Verify default mobile slot gives ample room (~65%) and allows wrapping without ellipsis truncation
+  const titleElMobile = baseCfg.elements.find((e) => e.type === 'site_title')!.layout.mobile;
+  assert.ok(titleElMobile.widthPercent >= 60, 'Mobile site_title must have wide horizontal slot');
+  assert.ok((titleElMobile.fontSizePx || 14) <= 16, 'Mobile site_title auto-scales for narrow phones');
+
+  // Switch to two-row mobile preset -> full width centered site_title without changing Desktop
+  const twoRowCfg = applyMobileHeaderPreset(baseCfg, 'two-row');
+  assert.equal(twoRowCfg.mobileLayoutMode, 'two-row');
+  const twoRowMobileTitle = twoRowCfg.elements.find((e) => e.type === 'site_title')!.layout.mobile;
+  assert.ok(twoRowMobileTitle.widthPercent >= 90, 'Two-row mobile preset gives full width to title');
+  assert.equal(twoRowMobileTitle.textAlign, 'center');
+  assert.deepEqual(
+    twoRowCfg.elements.find((e) => e.type === 'site_title')!.layout.desktop,
+    titleElDesktopBefore,
+    'Desktop layout must remain untouched by mobile presets'
+  );
+
+  // Switch to one-row preset -> compact single row with zero overlap between hamburger, logo, title, bell
+  const oneRowCfg = applyMobileHeaderPreset(twoRowCfg, 'one-row');
+  assert.equal(oneRowCfg.mobileLayoutMode, 'one-row');
+  const hamb = oneRowCfg.elements.find((e) => e.type === 'hamburger_menu')!.layout.mobile;
+  const logo = oneRowCfg.elements.find((e) => e.type === 'logo')!.layout.mobile;
+  const title = oneRowCfg.elements.find((e) => e.type === 'site_title')!.layout.mobile;
+  const bell = oneRowCfg.elements.find((e) => e.type === 'notification_bell')!.layout.mobile;
+  assert.ok(hamb.xPercent + hamb.widthPercent <= logo.xPercent);
+  assert.ok(logo.xPercent + logo.widthPercent <= title.xPercent);
+  assert.ok(title.xPercent + title.widthPercent <= bell.xPercent);
+
+  // Also test standard non-designer WebsiteHeader renders "ISEZERANO NEWS" without mobile truncate class
+  ls.clear();
+  const prevFetch = globalThis.fetch;
+  (globalThis as any).fetch = async () => ({ ok: false, status: 404 });
+  const rootEl = document.getElementById('root')!;
+  const root = createRoot(rootEl);
+  await new Promise<void>((resolve) => {
+    root.render(
+      React.createElement(
+        AuthProvider,
+        null,
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(
+            WebsiteDesignProvider,
+            null,
+            React.createElement(WebsiteHeader, {
+              currentPage: 'home',
+              onNavigate: () => {}
+            })
+          )
+        )
+      )
+    );
+    setTimeout(resolve, 60);
+  });
+
+  const stdTitle = document.querySelector('[data-testid="standard-header-site-title"]');
+  assert.ok(stdTitle, 'Standard header title must render');
+  assert.ok(
+    stdTitle!.className.includes('whitespace-normal'),
+    'Standard mobile website title must wrap cleanly instead of truncating on mobile'
+  );
+  assert.match(stdTitle!.textContent || '', /ISEZERANO/i);
+  root.unmount();
+  (globalThis as any).fetch = prevFetch;
+}
+
+function test13_ClipboardImageValidationSecurity() {
+  const { dom } = setupDom();
+  const FileCtor = dom.window.File;
+
+  // Allowed raster formats
+  for (const [ext, mime] of [
+    ['png', 'image/png'],
+    ['jpg', 'image/jpeg'],
+    ['webp', 'image/webp'],
+    ['gif', 'image/gif']
+  ] as const) {
+    const f = new FileCtor([new Uint8Array([1, 2, 3, 4])], `photo.${ext}`, { type: mime });
+    const res = validateClipboardImageFile(f);
+    assert.equal(res.valid, true, `Should accept ${mime}`);
+  }
+
+  // Blocked SVG (XSS vector) & executable
+  const svgFile = new FileCtor(['<svg onload="alert(1)"></svg>'], 'evil.svg', {
+    type: 'image/svg+xml'
+  });
+  assert.equal(validateClipboardImageFile(svgFile).valid, false, 'Must reject image/svg+xml');
+
+  const exeFile = new FileCtor([new Uint8Array([77, 90])], 'malware.exe', {
+    type: 'application/x-msdownload'
+  });
+  assert.equal(validateClipboardImageFile(exeFile).valid, false, 'Must reject non-image files');
+
+  const emptyFile = new FileCtor([], 'empty.png', { type: 'image/png' });
+  assert.equal(validateClipboardImageFile(emptyFile).valid, false, 'Must reject empty blobs');
+
+  // > 10 MB rejected
+  const oversized = { size: 11 * 1024 * 1024, type: 'image/png', name: 'huge.png' } as unknown as File;
+  assert.equal(validateClipboardImageFile(oversized).valid, false, 'Must reject > 10 MB images');
+}
+
+function test14_ClipboardHtmlSanitizationAndBlockExtraction() {
+  setupDom();
+
+  const dirtyHtml = `
+    <h2 onclick="alert(1)">Breaking <em>Rwanda</em> Update</h2>
+    <script>window.hacked = true;</script>
+    <svg onload="alert(2)"></svg>
+    <iframe src="https://evil.example"></iframe>
+    <p>Visit <a href="https://isezerano.online/blog" onerror="alert(3)">Latest <strong>News</strong></a> or <a href="javascript:alert(4)">Bad Link</a></p>
+    <img src="https://cdn.isezerano.online/photo.jpg" alt="Headline Photo" onerror="alert(5)" />
+    <img src="javascript:alert(6)" alt="Bad Img" />
+  `;
+
+  const blocks = sanitizePastedHtmlToBlocks(dirtyHtml);
+  assert.ok(blocks.length >= 3, 'Should extract heading, text, and safe image separately');
+
+  const heading = blocks.find((b) => b.kind === 'heading');
+  assert.ok(heading && heading.kind === 'heading');
+  assert.equal(heading.text, 'Breaking Rwanda Update');
+
+  const text = blocks.find((b) => b.kind === 'text');
+  assert.ok(text && text.kind === 'text');
+  assert.ok(text.runs.some((r) => r.href === 'https://isezerano.online/blog'), 'Safe HTTPS link preserved');
+  assert.ok(text.runs.some((r) => r.bold && r.text.includes('News')), 'Bold formatting preserved');
+  assert.ok(!text.runs.some((r) => (r.href || '').includes('javascript:')), 'javascript: URL must be stripped');
+
+  const imgs = blocks.filter((b) => b.kind === 'image');
+  assert.equal(imgs.length, 1, 'Only safe HTTPS image kept; javascript: img rejected');
+  if (imgs[0]?.kind === 'image') {
+    assert.equal(imgs[0].src, 'https://cdn.isezerano.online/photo.jpg');
+  }
+
+  // Test dataUriToImageFile round-trip & SVG data URI rejection
+  assert.equal(sanitizeClipboardUrl('data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=', true), '');
+  const safePngUri =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=';
+  const converted = dataUriToImageFile(safePngUri, 'tiny');
+  assert.ok(converted && converted.type === 'image/png' && converted.size > 0);
+}
+
+function test15_CutPasteBlocksRotationCropAndPersistenceSafety() {
+  const cfg = createDefaultHeaderDesignerConfig(DEFAULT_WEBSITE_DESIGN);
+  const rowId = cfg.rows[0].id;
+  const colId = cfg.rows[0].columns[0].id;
+
+  const pastedRes = createElementsFromClipboardBlocks(
+    [
+      { kind: 'heading', text: 'LIVE BULLETIN', runs: [{ text: 'LIVE BULLETIN', bold: true }], fontSizePx: 18 },
+      { kind: 'image', src: 'https://cdn.isezerano.online/banner.png', alt: 'Banner', isDataUri: false }
+    ],
+    cfg.elements,
+    rowId,
+    colId
+  );
+  assert.equal(pastedRes.createdIds.length, 2);
+  const pastedImgId = pastedRes.createdIds[1];
+
+  // Apply rotation + crop + move + resize on pasted image
+  let updated = pastedRes.elements.map((el) =>
+    el.id === pastedImgId
+      ? {
+          ...el,
+          style: { ...el.style, rotationDeg: 15 },
+          props: { ...el.props, cropTopPercent: 10, cropLeftPercent: 5, cropRightPercent: 5, cropBottomPercent: 10 }
+        }
+      : el
+  );
+  const imgEl = updated.find((e) => e.id === pastedImgId)!;
+  const resized = resizeHeaderElementByHandle(imgEl, 'desktop', 'se', 6, 12, 1200, 78);
+  assert.ok(resized.layout.desktop.widthPercent > imgEl.layout.desktop.widthPercent);
+
+  // Normalize & persist check retains rotation + crop + formattedRuns while stripping blob:/huge base64
+  const blobInjected = {
+    ...resized,
+    id: 'el_ephemeral_blob',
+    props: { ...resized.props, imageUrl: 'blob:https://isezerano.online/1234-5678' }
+  };
+  const normalized = normalizeVisualHeaderDesignConfig({
+    ...cfg,
+    enabled: true,
+    elements: [...updated, blobInjected]
+  });
+  const savedImg = normalized.elements.find((e) => e.id === pastedImgId)!;
+  assert.equal(savedImg.style.rotationDeg, 15);
+  assert.equal(savedImg.props.cropTopPercent, 10);
+  const cleanedBlob = normalized.elements.find((e) => e.id === 'el_ephemeral_blob')!;
+  assert.equal(cleanedBlob.props.imageUrl, '', 'Ephemeral blob: URLs must be stripped on normalization');
+
+  // Cut removes unlocked element & puts it in clipboard for re-paste
+  const cutRes = cutHeaderElements(normalized.elements, [pastedImgId]);
+  assert.equal(cutRes.clipboard.length, 1);
+  assert.ok(!cutRes.elements.some((e) => e.id === pastedImgId));
+  const repasted = pasteHeaderElements(cutRes.elements, cutRes.clipboard);
+  assert.equal(repasted.pastedIds.length, 1);
+}
+
+function test16_SecurityAndNoDangerousHtmlCheck() {
+  const rootDir = process.cwd();
+  const rendererSrc = fs.readFileSync(path.join(rootDir, 'src/components/HeaderElementRenderer.tsx'), 'utf-8');
+  assert.ok(
+    !rendererSrc.includes('dangerouslySetInnerHTML') && !rendererSrc.includes('.innerHTML'),
+    'HeaderElementRenderer must never use raw HTML injection'
+  );
+  // Ensure extractClipboardPayloadFromDataTransfer handles empty safely
+  const emptyPayload = extractClipboardPayloadFromDataTransfer(null);
+  assert.equal(emptyPayload.imageFiles.length, 0);
+  assert.equal(emptyPayload.blocks.length, 0);
+}
+
 async function runAll() {
   test1_MoveLogoHorizontalAndVertical();
   test2_ResizeLogoEdgesAndCorners();
@@ -444,8 +671,13 @@ async function runAll() {
   test8_PersistenceDraftAndFirestoreMask();
   test9_ResponsiveDesktopTabletMobileIsolationAndBounds();
   test11_ExistingHeaderAndAdIntegrationIntact();
+  await test12_MobileTitleVisibilityPresetsAndStandardHeaderNoTruncation();
+  test13_ClipboardImageValidationSecurity();
+  test14_ClipboardHtmlSanitizationAndBlockExtraction();
+  test15_CutPasteBlocksRotationCropAndPersistenceSafety();
+  test16_SecurityAndNoDangerousHtmlCheck();
 
-  console.log('ALL VISUAL HEADER DESIGNER TESTS PASSED (11/11 scenarios)');
+  console.log('ALL VISUAL HEADER DESIGNER TESTS PASSED (16/16 scenarios)');
 }
 
 runAll().catch((err) => {

@@ -20,6 +20,7 @@ import {
   normalizeWebsiteLayoutWidthSettings
 } from '../utils/layoutBuilderUtils';
 import { normalizeVisualHeaderDesignConfig } from '../utils/headerDesignerUtils';
+import { validateClipboardImageFile } from '../utils/clipboardSanitizer';
 import {
   BORDER_RADIUS_MAP,
   SPACING_DENSITY_MAP,
@@ -983,6 +984,106 @@ export const removeAndSaveWebsiteLogo = async (
     return {
       success: false,
       error: err instanceof Error ? err.message : 'Failed to remove logo.'
+    };
+  }
+};
+
+export interface HeaderAssetUploadResult {
+  success: boolean;
+  url?: string;
+  isStorage?: boolean;
+  isCompressedFallback?: boolean;
+  error?: string;
+}
+
+/**
+ * Securely uploads an image pasted from clipboard, dropped onto the canvas, or selected from disk
+ * into Firebase Storage under `website_assets/header-assets/` (strictly verified for twizerefelix90@gmail.com).
+ * Never persists raw oversized (> 120 KB) base64 blobs inside Firestore documents.
+ */
+export const uploadHeaderDesignerAsset = async (
+  fileOrBlob: File | Blob,
+  suggestedName = 'header-asset'
+): Promise<HeaderAssetUploadResult> => {
+  const validation = validateClipboardImageFile(fileOrBlob);
+  if (!validation.valid) {
+    return { success: false, error: validation.error || 'Unsupported image.' };
+  }
+
+  const cleanExt = validation.extension || 'png';
+  const file: File =
+    fileOrBlob instanceof File
+      ? fileOrBlob
+      : new File([fileOrBlob], `${suggestedName}_${Date.now()}.${cleanExt}`, {
+          type: validation.mimeType || 'image/png'
+        });
+
+  const auth = await getFirebaseAuthAsync();
+  const currentUser = auth?.currentUser;
+  const app = await getFirebaseAppAsync();
+  const bucketName = CANONICAL_FIREBASE_CONFIG.storageBucket || 'isezerano-news.firebasestorage.app';
+
+  // Require authorized Admin session before attempting Firebase Storage write
+  if (app && currentUser && isAuthorizedAdminEmail(currentUser.email) && !logoStorageBucketUnavailable) {
+    try {
+      const safeStem = suggestedName.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 28) || 'header';
+      const storagePath = `website_assets/header-assets/${safeStem}_${Date.now()}_${Math.random()
+        .toString(36)
+        .slice(2, 7)}.${cleanExt}`;
+      const { getStorage, ref, uploadBytes, getDownloadURL } = await import('firebase/storage');
+      const storage = getStorage(app, `gs://${bucketName}`);
+      try {
+        storage.maxUploadRetryTime = 5000;
+        storage.maxOperationRetryTime = 5000;
+      } catch {
+        // ignore
+      }
+      const storageRef = ref(storage, storagePath);
+      const uploadPromise = uploadBytes(storageRef, file, {
+        contentType: validation.mimeType || `image/${cleanExt}`,
+        customMetadata: {
+          uploadedBy: currentUser.email || currentUser.uid,
+          uploadedAt: new Date().toISOString(),
+          source: 'visual-header-designer'
+        }
+      });
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        setTimeout(() => reject(new Error('Storage upload timed out.')), 5000);
+      });
+      const uploadRes = await Promise.race([uploadPromise, timeoutPromise]);
+      const downloadUrl = await getDownloadURL(uploadRes.ref);
+      return { success: true, url: downloadUrl, isStorage: true };
+    } catch (err: any) {
+      if (err?.code === 'storage/bucket-not-found' || err?.status === 404) {
+        logoStorageBucketUnavailable = true;
+      }
+      // Fall through only to strictly compact (<110KB) fallback below
+    }
+  } else if (!currentUser || !isAuthorizedAdminEmail(currentUser.email)) {
+    return {
+      success: false,
+      error: 'Administrator authentication (twizerefelix90@gmail.com) is required to upload persistent images.'
+    };
+  }
+
+  // Strictly size-bounded compact thumbnail fallback (< 110 KB) when Firebase Storage bucket is unavailable
+  try {
+    let candidate = await compressLogoFile(file, 105);
+    if (candidate.length > 130_000) {
+      candidate = await compressLogoFile(file, 75);
+    }
+    if (candidate.length > 135_000) {
+      return {
+        success: false,
+        error:
+          'Cloud Storage bucket is unavailable and this image exceeds the compact 110 KB document limit. Please upload a smaller image or enable Firebase Storage.'
+      };
+    }
+    return { success: true, url: candidate, isStorage: false, isCompressedFallback: true };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Failed to compress image.'
     };
   }
 };

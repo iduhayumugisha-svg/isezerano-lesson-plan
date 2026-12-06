@@ -9,10 +9,13 @@ import {
   HeaderElementResponsiveLayout,
   HeaderElementStyle,
   HeaderElementType,
+  HeaderFormattedRun,
+  MobileHeaderLayoutMode,
   VisualHeaderDesignConfig,
   WebsiteDesignSettings
 } from '../types/websiteDesign';
 import { sanitizeSafeColumnUrl } from './layoutBuilderUtils';
+import { PastedClipboardBlock, sanitizeClipboardUrl } from './clipboardSanitizer';
 import { sanitizeHexColor } from './whatsappUtils';
 
 export type HeaderResizeHandle = 'n' | 's' | 'e' | 'w' | 'nw' | 'ne' | 'sw' | 'se';
@@ -123,6 +126,10 @@ export const createDefaultElementStyle = (
   textColor: overrides.textColor ?? '#0f172a',
   fontSizePx: clampNumber(overrides.fontSizePx, 10, 48, 14),
   fontWeight: overrides.fontWeight && VALID_WEIGHTS.includes(overrides.fontWeight) ? overrides.fontWeight : '600',
+  ...(typeof overrides.fontFamily === 'string' && overrides.fontFamily.trim()
+    ? { fontFamily: overrides.fontFamily.trim().slice(0, 120) }
+    : {}),
+  ...(overrides.lineHeight !== undefined ? { lineHeight: clampNumber(overrides.lineHeight, 1.0, 2.2, 1.25) } : {}),
   textAlign: overrides.textAlign && VALID_ALIGNS.includes(overrides.textAlign) ? overrides.textAlign : 'left',
   borderWidthPx: clampNumber(overrides.borderWidthPx, 0, 12, 0),
   borderColor: overrides.borderColor ?? '#e2e8f0',
@@ -130,6 +137,7 @@ export const createDefaultElementStyle = (
   paddingPx: clampNumber(overrides.paddingPx, 0, 40, 4),
   marginPx: clampNumber(overrides.marginPx, 0, 32, 0),
   opacity: clampNumber(overrides.opacity, 0.05, 1, 1),
+  ...(overrides.rotationDeg !== undefined ? { rotationDeg: Math.round(clampNumber(overrides.rotationDeg, -180, 180, 0)) } : {}),
   shadow: overrides.shadow === 'sm' || overrides.shadow === 'md' ? overrides.shadow : 'none'
 });
 
@@ -159,12 +167,28 @@ export const clampElementResponsiveLayout = (
   const yPercent = roundOne(clampNumber(raw?.yPercent, 0, 94, base.yPercent));
   const heightPx = Math.round(clampNumber(raw?.heightPx, safeMinH, safeMaxH, base.heightPx));
 
+  const fontSizeVal =
+    raw?.fontSizePx !== undefined
+      ? Math.round(clampNumber(raw.fontSizePx, 10, 48, 14))
+      : base.fontSizePx;
+  const textAlignVal =
+    raw?.textAlign && VALID_ALIGNS.includes(raw.textAlign)
+      ? raw.textAlign
+      : base.textAlign;
+  const paddingVal =
+    raw?.paddingPx !== undefined
+      ? Math.round(clampNumber(raw.paddingPx, 0, 40, 4))
+      : base.paddingPx;
+
   return {
     xPercent,
     yPercent,
     widthPercent,
     heightPx,
-    visible: typeof raw?.visible === 'boolean' ? raw.visible : base.visible
+    visible: typeof raw?.visible === 'boolean' ? raw.visible : base.visible,
+    ...(fontSizeVal !== undefined ? { fontSizePx: fontSizeVal } : {}),
+    ...(textAlignVal !== undefined ? { textAlign: textAlignVal } : {}),
+    ...(paddingVal !== undefined ? { paddingPx: paddingVal } : {})
   };
 };
 
@@ -202,7 +226,7 @@ export const createDefaultHeaderDesignerConfig = (
       layout: {
         desktop: { xPercent: 0, yPercent: 22, widthPercent: 4.5, heightPx: 42, visible: true },
         tablet: { xPercent: 0, yPercent: 22, widthPercent: 6.5, heightPx: 42, visible: true },
-        mobile: { xPercent: 0, yPercent: 20, widthPercent: 12, heightPx: 44, visible: true }
+        mobile: { xPercent: 0, yPercent: 18, widthPercent: 10.5, heightPx: 38, visible: true }
       },
       style: createDefaultElementStyle({
         backgroundColor: cardBg,
@@ -232,7 +256,7 @@ export const createDefaultHeaderDesignerConfig = (
       layout: {
         desktop: { xPercent: 5.5, yPercent: 18, widthPercent: 4.8, heightPx: 48, visible: true },
         tablet: { xPercent: 8, yPercent: 18, widthPercent: 7, heightPx: 44, visible: true },
-        mobile: { xPercent: 14, yPercent: 18, widthPercent: 12.5, heightPx: 44, visible: true }
+        mobile: { xPercent: 11.5, yPercent: 18, widthPercent: 10, heightPx: 38, visible: true }
       },
       style: createDefaultElementStyle({
         backgroundColor: '#ffffff',
@@ -256,13 +280,13 @@ export const createDefaultHeaderDesignerConfig = (
       zIndex: 11,
       lockAspectRatio: false,
       minWidthPercent: 16,
-      maxWidthPercent: 85,
+      maxWidthPercent: 98,
       minHeightPx: 32,
-      maxHeightPx: 110,
+      maxHeightPx: 120,
       layout: {
         desktop: { xPercent: 11.8, yPercent: 10, widthPercent: 34, heightPx: 60, visible: true },
         tablet: { xPercent: 16.5, yPercent: 10, widthPercent: 48, heightPx: 58, visible: true },
-        mobile: { xPercent: 28.5, yPercent: 12, widthPercent: 54, heightPx: 54, visible: true }
+        mobile: { xPercent: 22.5, yPercent: 10, widthPercent: 65, heightPx: 52, visible: true, fontSizePx: 14, textAlign: 'left', paddingPx: 1 }
       },
       style: createDefaultElementStyle({
         backgroundColor: 'transparent',
@@ -273,7 +297,8 @@ export const createDefaultHeaderDesignerConfig = (
       }),
       props: {
         showSubtitle: true,
-        showDescription: true
+        showDescription: true,
+        allowWrap: true
       }
     },
     {
@@ -292,7 +317,7 @@ export const createDefaultHeaderDesignerConfig = (
       layout: {
         desktop: { xPercent: 92, yPercent: 22, widthPercent: 8, heightPx: 42, visible: true },
         tablet: { xPercent: 89, yPercent: 22, widthPercent: 11, heightPx: 42, visible: true },
-        mobile: { xPercent: 86, yPercent: 20, widthPercent: 14, heightPx: 44, visible: true }
+        mobile: { xPercent: 88.5, yPercent: 18, widthPercent: 11, heightPx: 38, visible: true }
       },
       style: createDefaultElementStyle({
         backgroundColor: 'transparent',
@@ -344,14 +369,14 @@ export const createDefaultHeaderDesignerConfig = (
       stackOnMobile: false,
       paddingX: { desktop: 0, tablet: 0, mobile: 0 },
       paddingY: { desktop: 0, tablet: 0, mobile: 0 },
-      heightPx: { desktop: 78, tablet: 76, mobile: 72 },
+      heightPx: { desktop: 78, tablet: 76, mobile: 68 },
       visible: { desktop: true, tablet: true, mobile: true },
       columns: [
         {
           id: row1Col1Id,
           name: 'Masthead Canvas',
           widthPercent: 100,
-          minHeightPx: 72,
+          minHeightPx: 68,
           backgroundColor: 'transparent',
           paddingPx: 0,
           borderRadiusPx: 0
@@ -393,10 +418,12 @@ export const createDefaultHeaderDesignerConfig = (
     backgroundColor: headerBg,
     borderBottomColor: headerBorder,
     borderBottomWidthPx: 1,
+    mobileLayoutMode: 'one-row',
+    mobilePreviewWidthPx: 390,
     canvas: {
       desktop: { widthMode: 'boxed', maxWidthValue: 1280, maxWidthUnit: 'px', paddingX: 32, paddingY: 0 },
       tablet: { widthMode: 'boxed', maxWidthValue: 1024, maxWidthUnit: 'px', paddingX: 24, paddingY: 0 },
-      mobile: { widthMode: 'full', maxWidthValue: 100, maxWidthUnit: '%', paddingX: 16, paddingY: 0 }
+      mobile: { widthMode: 'full', maxWidthValue: 100, maxWidthUnit: '%', paddingX: 10, paddingY: 0 }
     },
     rows,
     elements,
@@ -1104,6 +1131,279 @@ export const duplicateSelectedHeaderElements = (
   return { elements: res.elements, duplicatedIds: res.pastedIds };
 };
 
+export const cutHeaderElements = (
+  elements: HeaderDesignerElement[],
+  selectedIds: string[]
+): { clipboard: HeaderDesignerElement[]; elements: HeaderDesignerElement[] } => {
+  const unlockedIds = elements
+    .filter((el) => selectedIds.includes(el.id) && !el.locked)
+    .map((el) => el.id);
+  const clipboard = cloneElementsForClipboard(elements, unlockedIds);
+  const remaining = deleteHeaderElements(elements, unlockedIds, true);
+  return { clipboard, elements: remaining };
+};
+
+export const createElementsFromClipboardBlocks = (
+  blocks: PastedClipboardBlock[],
+  existingElements: HeaderDesignerElement[],
+  targetRowId: string,
+  targetColumnId: string,
+  options?: {
+    xPercent?: number;
+    yPercent?: number;
+    parentId?: string;
+  }
+): { elements: HeaderDesignerElement[]; createdIds: string[] } => {
+  if (!Array.isArray(blocks) || blocks.length === 0) {
+    return { elements: existingElements, createdIds: [] };
+  }
+  const baseX = clampNumber(options?.xPercent, 0, 75, 22);
+  const baseY = clampNumber(options?.yPercent, 0, 78, 16);
+  let maxZ = existingElements.reduce((m, e) => Math.max(m, e.zIndex), 15);
+  const created: HeaderDesignerElement[] = [];
+
+  blocks.forEach((blk, idx) => {
+    if (existingElements.length + created.length >= MAX_HEADER_ELEMENTS) return;
+    maxZ += 1;
+    const rawX = baseX + (idx % 2) * 29;
+    const rowStep = Math.floor(idx / 2);
+    const offsetX = roundOne(Math.min(72, rawX));
+    const offsetY = roundOne(Math.min(72, baseY + rowStep * 36));
+
+    if (blk.kind === 'image') {
+      const imgEl = createHeaderElementFromType('image', targetRowId, targetColumnId, options?.parentId, maxZ);
+      imgEl.name = blk.alt && blk.alt !== 'Pasted Image' ? blk.alt.slice(0, 48) : `Pasted Image ${existingElements.length + idx + 1}`;
+      imgEl.props = {
+        ...imgEl.props,
+        imageUrl: blk.src,
+        imageAlt: blk.alt || 'Pasted Header Image',
+        imageFit: 'contain'
+      };
+      imgEl.layout = {
+        desktop: clampElementResponsiveLayout({ xPercent: offsetX, yPercent: offsetY, widthPercent: 14, heightPx: 48, visible: true }, imgEl.minWidthPercent, imgEl.maxWidthPercent, imgEl.minHeightPx, imgEl.maxHeightPx),
+        tablet: clampElementResponsiveLayout({ xPercent: offsetX, yPercent: offsetY, widthPercent: 20, heightPx: 44, visible: true }, imgEl.minWidthPercent, imgEl.maxWidthPercent, imgEl.minHeightPx, imgEl.maxHeightPx),
+        mobile: clampElementResponsiveLayout({ xPercent: Math.min(62, offsetX), yPercent: offsetY, widthPercent: 32, heightPx: 40, visible: true }, imgEl.minWidthPercent, imgEl.maxWidthPercent, imgEl.minHeightPx, imgEl.maxHeightPx)
+      };
+      created.push(imgEl);
+      return;
+    }
+
+    if (blk.kind === 'heading') {
+      const headEl = createHeaderElementFromType('heading', targetRowId, targetColumnId, options?.parentId, maxZ);
+      headEl.name = blk.text.slice(0, 42) || 'Pasted Heading';
+      headEl.style.fontSizePx = clampNumber(blk.fontSizePx, 12, 36, 18);
+      headEl.props = {
+        ...headEl.props,
+        text: blk.text.slice(0, 240),
+        formattedRuns: blk.runs,
+        allowWrap: true
+      };
+      headEl.layout = {
+        desktop: clampElementResponsiveLayout({ xPercent: offsetX, yPercent: offsetY, widthPercent: 28, heightPx: 38, visible: true }, headEl.minWidthPercent, headEl.maxWidthPercent, headEl.minHeightPx, headEl.maxHeightPx),
+        tablet: clampElementResponsiveLayout({ xPercent: offsetX, yPercent: offsetY, widthPercent: 38, heightPx: 38, visible: true }, headEl.minWidthPercent, headEl.maxWidthPercent, headEl.minHeightPx, headEl.maxHeightPx),
+        mobile: clampElementResponsiveLayout({ xPercent: Math.min(40, offsetX), yPercent: offsetY, widthPercent: 56, heightPx: 36, visible: true, fontSizePx: 14 }, headEl.minWidthPercent, headEl.maxWidthPercent, headEl.minHeightPx, headEl.maxHeightPx)
+      };
+      created.push(headEl);
+      return;
+    }
+
+    // Text block
+    const textEl = createHeaderElementFromType('text', targetRowId, targetColumnId, options?.parentId, maxZ);
+    textEl.name = blk.text.slice(0, 40) || 'Pasted Text';
+    const hasLink = blk.runs.find((r) => Boolean(r.href))?.href;
+    textEl.props = {
+      ...textEl.props,
+      text: blk.text.slice(0, 400),
+      formattedRuns: blk.runs,
+      allowWrap: true,
+      ...(hasLink ? { href: hasLink, openInNewTab: true } : {})
+    };
+    textEl.layout = {
+      desktop: clampElementResponsiveLayout({ xPercent: offsetX, yPercent: offsetY, widthPercent: 26, heightPx: 36, visible: true }, textEl.minWidthPercent, textEl.maxWidthPercent, textEl.minHeightPx, textEl.maxHeightPx),
+      tablet: clampElementResponsiveLayout({ xPercent: offsetX, yPercent: offsetY, widthPercent: 34, heightPx: 36, visible: true }, textEl.minWidthPercent, textEl.maxWidthPercent, textEl.minHeightPx, textEl.maxHeightPx),
+      mobile: clampElementResponsiveLayout({ xPercent: Math.min(40, offsetX), yPercent: offsetY, widthPercent: 54, heightPx: 34, visible: true, fontSizePx: 13 }, textEl.minWidthPercent, textEl.maxWidthPercent, textEl.minHeightPx, textEl.maxHeightPx)
+    };
+    created.push(textEl);
+  });
+
+  return {
+    elements: [...existingElements, ...created].slice(0, MAX_HEADER_ELEMENTS),
+    createdIds: created.map((c) => c.id)
+  };
+};
+
+/**
+ * Applies a responsive Mobile Header preset ('one-row', 'two-row', or 'custom')
+ * affecting ONLY mobile layouts & mobile row height so Desktop & Tablet remain 100% intact.
+ */
+export const applyMobileHeaderPreset = (
+  config: VisualHeaderDesignConfig,
+  mode: MobileHeaderLayoutMode
+): VisualHeaderDesignConfig => {
+  if (mode === 'custom') {
+    return {
+      ...config,
+      mobileLayoutMode: 'custom'
+    };
+  }
+
+  const mastheadRowId = config.rows[0]?.id || 'hdr_row_masthead';
+  const nextRows = config.rows.map((r, idx) => {
+    if (idx !== 0) return r;
+    return {
+      ...r,
+      heightPx: {
+        ...r.heightPx,
+        mobile: mode === 'two-row' ? 98 : 68
+      }
+    };
+  });
+
+  const nextElements = config.elements.map((el) => {
+    if (el.rowId !== mastheadRowId) return el;
+    const prevM = el.layout.mobile;
+
+    if (mode === 'one-row') {
+      if (el.type === 'hamburger_menu') {
+        return {
+          ...el,
+          layout: {
+            ...el.layout,
+            mobile: clampElementResponsiveLayout(
+              { ...prevM, xPercent: 0, yPercent: 18, widthPercent: 10.5, heightPx: 38, visible: true },
+              el.minWidthPercent, el.maxWidthPercent, el.minHeightPx, el.maxHeightPx, prevM
+            )
+          }
+        };
+      }
+      if (el.type === 'logo') {
+        return {
+          ...el,
+          layout: {
+            ...el.layout,
+            mobile: clampElementResponsiveLayout(
+              { ...prevM, xPercent: 11.5, yPercent: 18, widthPercent: 10, heightPx: 38, visible: true },
+              el.minWidthPercent, el.maxWidthPercent, el.minHeightPx, el.maxHeightPx, prevM
+            )
+          }
+        };
+      }
+      if (el.type === 'site_title') {
+        return {
+          ...el,
+          props: { ...el.props, allowWrap: true },
+          layout: {
+            ...el.layout,
+            mobile: clampElementResponsiveLayout(
+              {
+                ...prevM,
+                xPercent: 22.5,
+                yPercent: 10,
+                widthPercent: 65,
+                heightPx: 52,
+                visible: true,
+                fontSizePx: 14,
+                textAlign: 'left',
+                paddingPx: 1
+              },
+              el.minWidthPercent, 98, el.minHeightPx, 120, prevM
+            )
+          }
+        };
+      }
+      if (el.type === 'notification_bell') {
+        return {
+          ...el,
+          layout: {
+            ...el.layout,
+            mobile: clampElementResponsiveLayout(
+              { ...prevM, xPercent: 88.5, yPercent: 18, widthPercent: 11, heightPx: 38, visible: true },
+              el.minWidthPercent, el.maxWidthPercent, el.minHeightPx, el.maxHeightPx, prevM
+            )
+          }
+        };
+      }
+      return el;
+    }
+
+    // Two-row mobile header: Row 1 utilities + centered logo, Row 2 full-width centered Website Name!
+    if (el.type === 'hamburger_menu') {
+      return {
+        ...el,
+        layout: {
+          ...el.layout,
+          mobile: clampElementResponsiveLayout(
+            { ...prevM, xPercent: 1, yPercent: 6, widthPercent: 11, heightPx: 36, visible: true },
+            el.minWidthPercent, el.maxWidthPercent, el.minHeightPx, el.maxHeightPx, prevM
+          )
+        }
+      };
+    }
+    if (el.type === 'logo') {
+      return {
+        ...el,
+        layout: {
+          ...el.layout,
+          mobile: clampElementResponsiveLayout(
+            { ...prevM, xPercent: 44.5, yPercent: 6, widthPercent: 11, heightPx: 36, visible: true },
+            el.minWidthPercent, el.maxWidthPercent, el.minHeightPx, el.maxHeightPx, prevM
+          )
+        }
+      };
+    }
+    if (el.type === 'notification_bell') {
+      return {
+        ...el,
+        layout: {
+          ...el.layout,
+          mobile: clampElementResponsiveLayout(
+            { ...prevM, xPercent: 88, yPercent: 6, widthPercent: 11, heightPx: 36, visible: true },
+            el.minWidthPercent, el.maxWidthPercent, el.minHeightPx, el.maxHeightPx, prevM
+          )
+        }
+      };
+    }
+    if (el.type === 'site_title') {
+      return {
+        ...el,
+        props: { ...el.props, allowWrap: true },
+        layout: {
+          ...el.layout,
+          mobile: clampElementResponsiveLayout(
+            {
+              ...prevM,
+              xPercent: 1,
+              yPercent: 48,
+              widthPercent: 98,
+              heightPx: 46,
+              visible: true,
+              fontSizePx: 17,
+              textAlign: 'center',
+              paddingPx: 2
+            },
+            el.minWidthPercent, 98, el.minHeightPx, 120, prevM
+          )
+        }
+      };
+    }
+    return el;
+  });
+
+  return {
+    ...config,
+    mobileLayoutMode: mode,
+    canvas: {
+      ...config.canvas,
+      mobile: {
+        ...config.canvas.mobile,
+        paddingX: mode === 'one-row' ? 10 : 12
+      }
+    },
+    rows: nextRows,
+    elements: nextElements
+  };
+};
+
 export const deleteHeaderElements = (
   elements: HeaderDesignerElement[],
   selectedIds: string[],
@@ -1428,6 +1728,12 @@ export const normalizeHeaderElement = (
       styleRaw.fontWeight && VALID_WEIGHTS.includes(styleRaw.fontWeight)
         ? styleRaw.fontWeight
         : '600',
+    ...(typeof styleRaw.fontFamily === 'string' && styleRaw.fontFamily.trim()
+      ? { fontFamily: styleRaw.fontFamily.trim().slice(0, 120) }
+      : {}),
+    ...(styleRaw.lineHeight !== undefined
+      ? { lineHeight: roundTwo(clampNumber(styleRaw.lineHeight, 1.0, 2.2, 1.25)) }
+      : {}),
     textAlign:
       styleRaw.textAlign && VALID_ALIGNS.includes(styleRaw.textAlign)
         ? styleRaw.textAlign
@@ -1438,6 +1744,9 @@ export const normalizeHeaderElement = (
     paddingPx: Math.round(clampNumber(styleRaw.paddingPx, 0, 40, 4)),
     marginPx: Math.round(clampNumber(styleRaw.marginPx, 0, 32, 0)),
     opacity: roundTwo(clampNumber(styleRaw.opacity, 0.05, 1, 1)),
+    ...(styleRaw.rotationDeg !== undefined
+      ? { rotationDeg: Math.round(clampNumber(styleRaw.rotationDeg, -180, 180, 0)) }
+      : {}),
     shadow: styleRaw.shadow === 'sm' || styleRaw.shadow === 'md' ? styleRaw.shadow : 'none'
   };
 
@@ -1453,19 +1762,62 @@ export const normalizeHeaderElement = (
         }))
     : undefined;
 
+  const sanitizedRuns: HeaderFormattedRun[] | undefined = Array.isArray(propsRaw.formattedRuns)
+    ? propsRaw.formattedRuns
+        .slice(0, 40)
+        .filter((r) => r && typeof r.text === 'string' && r.text.length > 0)
+        .map((r) => {
+          const safeHref = r.href ? sanitizeClipboardUrl(r.href, false) : '';
+          return {
+            text: r.text.slice(0, 200),
+            ...(r.bold ? { bold: true } : {}),
+            ...(r.italic ? { italic: true } : {}),
+            ...(r.underline ? { underline: true } : {}),
+            ...(safeHref ? { href: safeHref } : {})
+          };
+        })
+    : undefined;
+
+  let safeImageUrl: string | undefined;
+  if (propsRaw.imageUrl !== undefined) {
+    const cleaned = sanitizeClipboardUrl(propsRaw.imageUrl, true);
+    // Reject ephemeral blob: URLs or oversized (> 140 KB) inline base64 strings from persisted state
+    if (cleaned && !cleaned.startsWith('blob:')) {
+      if (cleaned.startsWith('data:') && cleaned.length > 140_000) {
+        safeImageUrl = '';
+      } else {
+        safeImageUrl = cleaned;
+      }
+    } else {
+      safeImageUrl = '';
+    }
+  }
+
   const props: HeaderElementProps = {
-    ...(typeof propsRaw.text === 'string' ? { text: propsRaw.text.slice(0, 240) } : {}),
+    ...(typeof propsRaw.text === 'string' ? { text: propsRaw.text.slice(0, 500) } : {}),
     ...(typeof propsRaw.subtitle === 'string' ? { subtitle: propsRaw.subtitle.slice(0, 180) } : {}),
     ...(propsRaw.href !== undefined ? { href: sanitizeSafeColumnUrl(propsRaw.href, false) } : {}),
     ...(typeof propsRaw.openInNewTab === 'boolean' ? { openInNewTab: propsRaw.openInNewTab } : {}),
     ...(typeof propsRaw.iconName === 'string' ? { iconName: propsRaw.iconName.slice(0, 40) } : {}),
-    ...(propsRaw.imageUrl !== undefined
-      ? { imageUrl: sanitizeSafeColumnUrl(propsRaw.imageUrl, true) }
-      : {}),
+    ...(safeImageUrl !== undefined ? { imageUrl: safeImageUrl } : {}),
     ...(typeof propsRaw.imageAlt === 'string' ? { imageAlt: propsRaw.imageAlt.slice(0, 120) } : {}),
     ...(propsRaw.imageFit === 'contain' || propsRaw.imageFit === 'cover'
       ? { imageFit: propsRaw.imageFit }
       : {}),
+    ...(propsRaw.cropTopPercent !== undefined
+      ? { cropTopPercent: Math.round(clampNumber(propsRaw.cropTopPercent, 0, 45, 0)) }
+      : {}),
+    ...(propsRaw.cropRightPercent !== undefined
+      ? { cropRightPercent: Math.round(clampNumber(propsRaw.cropRightPercent, 0, 45, 0)) }
+      : {}),
+    ...(propsRaw.cropBottomPercent !== undefined
+      ? { cropBottomPercent: Math.round(clampNumber(propsRaw.cropBottomPercent, 0, 45, 0)) }
+      : {}),
+    ...(propsRaw.cropLeftPercent !== undefined
+      ? { cropLeftPercent: Math.round(clampNumber(propsRaw.cropLeftPercent, 0, 45, 0)) }
+      : {}),
+    ...(sanitizedRuns && sanitizedRuns.length > 0 ? { formattedRuns: sanitizedRuns } : {}),
+    ...(typeof propsRaw.allowWrap === 'boolean' ? { allowWrap: propsRaw.allowWrap } : {}),
     ...(typeof propsRaw.placeholderText === 'string'
       ? { placeholderText: propsRaw.placeholderText.slice(0, 80) }
       : {}),
@@ -1502,13 +1854,13 @@ export const normalizeHeaderElement = (
     zIndex: Math.round(clampNumber(raw.zIndex, 1, 200, 10)),
     lockAspectRatio: Boolean(raw.lockAspectRatio),
     minWidthPercent: minW,
-    maxWidthPercent: maxW,
+    maxWidthPercent: Math.max(maxW, type === 'site_title' ? 98 : maxW),
     minHeightPx: minH,
     maxHeightPx: maxH,
     layout: {
-      desktop: clampElementResponsiveLayout(raw.layout?.desktop, minW, maxW, minH, maxH),
-      tablet: clampElementResponsiveLayout(raw.layout?.tablet, minW, maxW, minH, maxH),
-      mobile: clampElementResponsiveLayout(raw.layout?.mobile, minW, maxW, minH, maxH)
+      desktop: clampElementResponsiveLayout(raw.layout?.desktop, minW, Math.max(maxW, type === 'site_title' ? 98 : maxW), minH, maxH),
+      tablet: clampElementResponsiveLayout(raw.layout?.tablet, minW, Math.max(maxW, type === 'site_title' ? 98 : maxW), minH, maxH),
+      mobile: clampElementResponsiveLayout(raw.layout?.mobile, minW, Math.max(maxW, type === 'site_title' ? 98 : maxW), minH, maxH)
     },
     style,
     props
@@ -1605,6 +1957,11 @@ export const normalizeVisualHeaderDesignConfig = (
     return el;
   });
 
+  const mobileLayoutMode: MobileHeaderLayoutMode =
+    raw.mobileLayoutMode === 'two-row' || raw.mobileLayoutMode === 'custom'
+      ? raw.mobileLayoutMode
+      : 'one-row';
+
   return {
     enabled: typeof raw.enabled === 'boolean' ? raw.enabled : fallback.enabled,
     sticky: typeof raw.sticky === 'boolean' ? raw.sticky : fallback.sticky,
@@ -1613,6 +1970,8 @@ export const normalizeVisualHeaderDesignConfig = (
     backgroundColor: sanitizeColorOrTransparent(raw.backgroundColor, fallback.backgroundColor),
     borderBottomColor: sanitizeColorOrTransparent(raw.borderBottomColor, fallback.borderBottomColor),
     borderBottomWidthPx: Math.round(clampNumber(raw.borderBottomWidthPx, 0, 8, fallback.borderBottomWidthPx)),
+    mobileLayoutMode,
+    mobilePreviewWidthPx: Math.round(clampNumber(raw.mobilePreviewWidthPx, 320, 480, 390)),
     canvas: {
       desktop: normalizeCanvasBp(raw.canvas?.desktop, fallback.canvas.desktop, false),
       tablet: normalizeCanvasBp(raw.canvas?.tablet, fallback.canvas.tablet, false),

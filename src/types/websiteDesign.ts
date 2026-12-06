@@ -380,6 +380,17 @@ export interface HeaderElementResponsiveLayout {
   widthPercent: number;
   heightPx: number;
   visible: boolean;
+  fontSizePx?: number;
+  textAlign?: 'left' | 'center' | 'right';
+  paddingPx?: number;
+}
+
+export interface HeaderFormattedRun {
+  text: string;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  href?: string;
 }
 
 export interface HeaderElementStyle {
@@ -387,6 +398,8 @@ export interface HeaderElementStyle {
   textColor: string;
   fontSizePx: number;
   fontWeight: '400' | '500' | '600' | '700' | '800';
+  fontFamily?: string;
+  lineHeight?: number;
   textAlign: 'left' | 'center' | 'right';
   borderWidthPx: number;
   borderColor: string;
@@ -394,6 +407,7 @@ export interface HeaderElementStyle {
   paddingPx: number;
   marginPx: number;
   opacity: number;
+  rotationDeg?: number;
   shadow: 'none' | 'sm' | 'md';
 }
 
@@ -413,6 +427,12 @@ export interface HeaderElementProps {
   imageUrl?: string;
   imageAlt?: string;
   imageFit?: 'cover' | 'contain';
+  cropTopPercent?: number;
+  cropRightPercent?: number;
+  cropBottomPercent?: number;
+  cropLeftPercent?: number;
+  formattedRuns?: HeaderFormattedRun[];
+  allowWrap?: boolean;
   placeholderText?: string;
   dividerOrientation?: 'horizontal' | 'vertical';
   menuLinks?: HeaderMenuLinkEntry[];
@@ -476,6 +496,8 @@ export interface HeaderCanvasBreakpointConfig {
   paddingY: number;
 }
 
+export type MobileHeaderLayoutMode = 'one-row' | 'two-row' | 'custom';
+
 export interface VisualHeaderDesignConfig {
   enabled: boolean;
   sticky: boolean;
@@ -484,6 +506,8 @@ export interface VisualHeaderDesignConfig {
   backgroundColor: string;
   borderBottomColor: string;
   borderBottomWidthPx: number;
+  mobileLayoutMode?: MobileHeaderLayoutMode;
+  mobilePreviewWidthPx?: number;
   canvas: Record<HeaderDeviceViewport, HeaderCanvasBreakpointConfig>;
   rows: HeaderDesignerRow[];
   elements: HeaderDesignerElement[];

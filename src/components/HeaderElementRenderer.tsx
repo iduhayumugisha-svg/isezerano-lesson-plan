@@ -40,6 +40,7 @@ import {
   resolveCategoryNavItemStyle
 } from '../utils/websiteDesignUtils';
 import { sanitizeSafeColumnUrl } from '../utils/layoutBuilderUtils';
+import { sanitizeClipboardUrl } from '../utils/clipboardSanitizer';
 import type { WebsitePage } from './WebsiteHeader';
 
 const INTERNAL_PAGES = new Set<string>([
@@ -192,19 +193,26 @@ export const HeaderElementRenderer: React.FC<HeaderElementRendererProps> = ({
     }
   };
 
+  const effectiveFontSize = bpLayout.fontSizePx ?? style.fontSizePx;
+  const effectiveTextAlign = bpLayout.textAlign ?? style.textAlign;
+  const effectivePadding = bpLayout.paddingPx ?? style.paddingPx;
+
   const baseBoxStyle: React.CSSProperties = {
     backgroundColor: style.backgroundColor,
     color: style.textColor,
-    fontSize: `${style.fontSizePx}px`,
+    fontSize: `${effectiveFontSize}px`,
     fontWeight: Number(style.fontWeight) || 600,
-    textAlign: style.textAlign,
+    ...(style.fontFamily ? { fontFamily: style.fontFamily } : {}),
+    ...(style.lineHeight ? { lineHeight: style.lineHeight } : {}),
+    textAlign: effectiveTextAlign,
     borderWidth: `${style.borderWidthPx}px`,
     borderStyle: style.borderWidthPx > 0 ? 'solid' : 'none',
     borderColor: style.borderColor,
     borderRadius: `${style.borderRadiusPx}px`,
-    padding: `${style.paddingPx}px`,
+    padding: `${effectivePadding}px`,
     margin: `${style.marginPx}px`,
     opacity: style.opacity,
+    ...(style.rotationDeg ? { transform: `rotate(${style.rotationDeg}deg)` } : {}),
     boxShadow:
       style.shadow === 'md'
         ? '0 4px 12px rgba(15, 23, 42, 0.12)'
@@ -431,7 +439,25 @@ export const HeaderElementRenderer: React.FC<HeaderElementRendererProps> = ({
 
     case 'site_title': {
       const websiteNameFont =
-        typography?.websiteNameFontFamily || "'Times New Roman', Times, Baskerville, Georgia, serif";
+        style.fontFamily ||
+        typography?.websiteNameFontFamily ||
+        "'Times New Roman', Times, Baskerville, Georgia, serif";
+      const allowWrap = props.allowWrap !== false;
+      const mobileTitleSize =
+        bpLayout.fontSizePx !== undefined
+          ? `clamp(12px, 3.8vw, ${bpLayout.fontSizePx}px)`
+          : 'clamp(13px, 4vw, 16px)';
+      const titleFontCss = viewport === 'mobile' ? mobileTitleSize : `${effectiveFontSize || 24}px`;
+      const showDesc =
+        props.showDescription !== false &&
+        branding?.showWebsiteDescription !== false &&
+        Boolean(branding?.websiteDescription?.trim()) &&
+        !(viewport === 'mobile' && bpLayout.heightPx < 54);
+      const showSub =
+        props.showSubtitle !== false &&
+        Boolean(props.subtitle || branding?.platformSubtitle) &&
+        !(viewport === 'mobile' && bpLayout.heightPx < 44);
+
       return (
         <div
           onClick={() => !isEditorMode && handleLinkAction(props.href || 'home')}
@@ -445,42 +471,42 @@ export const HeaderElementRenderer: React.FC<HeaderElementRendererProps> = ({
         >
           {branding?.showWebsiteName !== false && (
             <span
-              className="font-extrabold tracking-tight leading-tight truncate block"
+              className={`font-extrabold tracking-tight block ${
+                allowWrap ? 'whitespace-normal break-words leading-[1.12]' : 'leading-tight truncate'
+              }`}
               style={{
                 fontFamily: websiteNameFont,
-                fontSize: `${style.fontSizePx || 24}px`,
+                fontSize: titleFontCss,
                 fontWeight: Number(style.fontWeight) || 800,
                 color: style.textColor || colors.headerText || '#0f172a',
-                textAlign: style.textAlign
+                textAlign: effectiveTextAlign
               }}
             >
               {props.text || branding?.platformTitle || 'ISEZERANO ONLINE'}
             </span>
           )}
-          {props.showSubtitle !== false && (props.subtitle || branding?.platformSubtitle) && (
+          {showSub && (
             <span
-              className="font-semibold tracking-wider uppercase leading-none mt-0.5 text-[11px] truncate block"
+              className="font-semibold tracking-wider uppercase leading-none mt-0.5 text-[10px] sm:text-[11px] truncate block"
               style={{
                 color: 'var(--app-nav-link-active)',
-                textAlign: style.textAlign
+                textAlign: effectiveTextAlign
               }}
             >
-              {props.subtitle || branding.platformSubtitle}
+              {props.subtitle || branding?.platformSubtitle}
             </span>
           )}
-          {props.showDescription !== false &&
-            branding?.showWebsiteDescription !== false &&
-            branding?.websiteDescription?.trim() && (
-              <span
-                className="text-[11px] leading-snug truncate block mt-0.5"
-                style={{
-                  color: 'var(--app-muted-text)',
-                  textAlign: style.textAlign
-                }}
-              >
-                {branding.websiteDescription}
-              </span>
-            )}
+          {showDesc && (
+            <span
+              className="text-[11px] leading-snug truncate block mt-0.5"
+              style={{
+                color: 'var(--app-muted-text)',
+                textAlign: effectiveTextAlign
+              }}
+            >
+              {branding?.websiteDescription}
+            </span>
+          )}
         </div>
       );
     }
@@ -692,20 +718,59 @@ export const HeaderElementRenderer: React.FC<HeaderElementRendererProps> = ({
     case 'text': {
       const Tag = type === 'heading' ? 'h2' : 'span';
       const clickable = Boolean(props.href) && !isEditorMode;
+      const runs = Array.isArray(props.formattedRuns) && props.formattedRuns.length > 0 ? props.formattedRuns : null;
+      const wrapClass = props.allowWrap !== false ? 'whitespace-pre-wrap break-words leading-tight' : 'truncate leading-tight';
+
+      const renderRuns = () =>
+        runs!.map((run, idx) => {
+          let node: React.ReactNode = run.text;
+          if (run.underline) node = <u>{node}</u>;
+          if (run.italic) node = <em>{node}</em>;
+          if (run.bold) node = <strong>{node}</strong>;
+          if (run.href) {
+            const safeRunUrl = sanitizeClipboardUrl(run.href, false);
+            if (safeRunUrl) {
+              return (
+                <a
+                  key={idx}
+                  href={isEditorMode ? undefined : safeRunUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => {
+                    if (isEditorMode) e.preventDefault();
+                    else e.stopPropagation();
+                  }}
+                  className="underline hover:opacity-80"
+                >
+                  {node}
+                </a>
+              );
+            }
+          }
+          return <React.Fragment key={idx}>{node}</React.Fragment>;
+        });
+
       return (
         <div
           onClick={() => clickable && handleLinkAction(props.href, props.openInNewTab)}
           style={baseBoxStyle}
           className={`w-full h-full flex items-center overflow-hidden ${
-            style.textAlign === 'center'
+            effectiveTextAlign === 'center'
               ? 'justify-center'
-              : style.textAlign === 'right'
+              : effectiveTextAlign === 'right'
               ? 'justify-end'
               : 'justify-start'
           } ${clickable ? 'cursor-pointer hover:opacity-85' : isEditorMode ? 'pointer-events-none' : ''}`}
         >
-          <Tag className="truncate w-full leading-tight" style={{ fontWeight: Number(style.fontWeight) || 600 }}>
-            {props.text || (type === 'heading' ? 'Heading Text' : 'Text Label')}
+          <Tag
+            className={`${wrapClass} w-full`}
+            style={{
+              fontWeight: Number(style.fontWeight) || 600,
+              fontFamily: style.fontFamily || undefined,
+              textAlign: effectiveTextAlign
+            }}
+          >
+            {runs ? renderRuns() : props.text || (type === 'heading' ? 'Heading Text' : 'Text Label')}
           </Tag>
         </div>
       );
@@ -727,7 +792,11 @@ export const HeaderElementRenderer: React.FC<HeaderElementRendererProps> = ({
       );
 
     case 'image': {
-      const src = sanitizeSafeColumnUrl(props.imageUrl || '', true);
+      const rawUrl = (props.imageUrl || '').trim();
+      const src =
+        isEditorMode && rawUrl.startsWith('blob:')
+          ? rawUrl
+          : sanitizeClipboardUrl(rawUrl, true) || sanitizeSafeColumnUrl(rawUrl, true);
       if (!src || imgError) {
         if (!isEditorMode) return null;
         return (
@@ -740,6 +809,12 @@ export const HeaderElementRenderer: React.FC<HeaderElementRendererProps> = ({
           </div>
         );
       }
+      const cTop = Math.min(45, Math.max(0, Number(props.cropTopPercent) || 0));
+      const cRight = Math.min(45, Math.max(0, Number(props.cropRightPercent) || 0));
+      const cBottom = Math.min(45, Math.max(0, Number(props.cropBottomPercent) || 0));
+      const cLeft = Math.min(45, Math.max(0, Number(props.cropLeftPercent) || 0));
+      const hasCrop = cTop > 0 || cRight > 0 || cBottom > 0 || cLeft > 0;
+
       return (
         <div
           onClick={() => !isEditorMode && props.href && handleLinkAction(props.href, props.openInNewTab)}
@@ -751,6 +826,11 @@ export const HeaderElementRenderer: React.FC<HeaderElementRendererProps> = ({
           <img
             src={src}
             alt={props.imageAlt || element.name}
+            style={
+              hasCrop
+                ? { clipPath: `inset(${cTop}% ${cRight}% ${cBottom}% ${cLeft}%)` }
+                : undefined
+            }
             className={`w-full h-full ${props.imageFit === 'contain' ? 'object-contain' : 'object-cover'}`}
             referrerPolicy="no-referrer"
             onError={() => setImgError(true)}
