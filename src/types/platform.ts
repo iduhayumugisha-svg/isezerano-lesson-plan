@@ -178,12 +178,15 @@ export interface MonetagVignetteConfig {
   updatedAt?: string;
 }
 
+export const IN_PAGE_PUSH_POLICY_VERSION = 2;
+
 export interface MonetagInPagePushConfig {
   enabled: boolean;
   zoneId: string;
   scriptUrl: string;
   mobileEnabled: boolean;
   desktopEnabled: boolean;
+  policyVersion?: number;
   updatedAt?: string;
 }
 
@@ -315,7 +318,8 @@ export const DEFAULT_MONETAG_IN_PAGE_PUSH_CONFIG: MonetagInPagePushConfig = {
   zoneId: '',
   scriptUrl: '',
   mobileEnabled: true,
-  desktopEnabled: true
+  desktopEnabled: true,
+  policyVersion: IN_PAGE_PUSH_POLICY_VERSION
 };
 
 export const DEFAULT_MONETAG_ONCLICK_CONFIG: MonetagOnclickConfig = {

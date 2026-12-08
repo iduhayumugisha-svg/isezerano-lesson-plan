@@ -13,6 +13,7 @@ import {
   HomepageInFeedAdSlotKey,
   HomepageInFeedAdsSettings,
   IN_ARTICLE_PARAGRAPH_LIMITS,
+  IN_PAGE_PUSH_POLICY_VERSION,
   InArticleAdFormat,
   InArticleAdSlotConfig,
   InArticleAdSlotKey,
@@ -171,6 +172,148 @@ const isAuthorizedGlobalOnclickElement = (el: Element): boolean => {
   return false;
 };
 
+// ==================== IN-PAGE PUSH ISOLATION & BLOCKING ====================
+export const IN_PAGE_PUSH_SCRIPT_SRC_PATTERN =
+  /(?:https?:)?\/\/(?:[^/"'\s]+\.)*nap5k\.com\/tag\.min\.js(?:[?#][^"'\s]*)?|(?:^|[/=_-])in-page-push(?:[./?_-]|$)/i;
+
+const IN_PAGE_PUSH_ZONE_PATTERN =
+  /(?:\bdata-zone|\bdataset\.zone|\bzone)\s*[:=]\s*["']?(?:12322744|12321969)["']?/i;
+
+const IN_PAGE_PUSH_INLINE_PATTERN =
+  /nap5k\.com\/tag\.min\.js|(?:\bdata-zone|\bdataset\.zone|\bzone)\s*[:=]\s*["']?(?:12322744|12321969)["']?|\bin-page-push\b/i;
+
+export interface InPagePushSanitizationResult {
+  cleanedCode: string;
+  removedCount: number;
+  hadInPagePushScript: boolean;
+}
+
+export const detectInPagePushScriptCode = (rawCode: unknown): boolean => {
+  if (typeof rawCode !== 'string' || !rawCode.trim()) return false;
+  const activeMarkup = stripHtmlComments(rawCode);
+  if (!activeMarkup.trim()) return false;
+  return (
+    IN_PAGE_PUSH_SCRIPT_SRC_PATTERN.test(activeMarkup) ||
+    IN_PAGE_PUSH_ZONE_PATTERN.test(activeMarkup) ||
+    IN_PAGE_PUSH_INLINE_PATTERN.test(activeMarkup)
+  );
+};
+
+export const stripInPagePushScriptCode = (
+  rawCode: unknown,
+  trimWhitespace: boolean = true
+): InPagePushSanitizationResult => {
+  if (typeof rawCode !== 'string' || !rawCode) {
+    return { cleanedCode: '', removedCount: 0, hadInPagePushScript: false };
+  }
+
+  let removedCount = 0;
+  let working = rawCode.replace(/\u0000/g, '').slice(0, MAX_AD_CODE_LENGTH);
+
+  // 1. Remove full <script ...>...</script> tags referencing Monetag In-Page Push (nap5k.com/tag.min.js / zone 12322744)
+  working = working.replace(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi, (fullMatch, attrs: string, body: string) => {
+    const srcMatch = attrs.match(/\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
+    const src = (srcMatch?.[1] ?? srcMatch?.[2] ?? srcMatch?.[3] ?? '').trim();
+    const isBlockedSrc = src ? IN_PAGE_PUSH_SCRIPT_SRC_PATTERN.test(src) : false;
+    const isBlockedZone = IN_PAGE_PUSH_ZONE_PATTERN.test(attrs);
+    const isBlockedInline = IN_PAGE_PUSH_INLINE_PATTERN.test(`${attrs}\n${body}`);
+
+    if (isBlockedSrc || isBlockedZone || isBlockedInline) {
+      removedCount += 1;
+      return '';
+    }
+    return fullMatch;
+  });
+
+  // 2. Remove unclosed/self-closing tags referencing In-Page Push
+  if (detectInPagePushScriptCode(working)) {
+    working = working.replace(/<(?:script|iframe|img|a)\b[^>]*>/gi, (tag) => {
+      if (detectInPagePushScriptCode(tag)) {
+        removedCount += 1;
+        return '';
+      }
+      return tag;
+    });
+  }
+
+  // 3. Remove bare lines containing blocked In-Page Push loaders
+  if (detectInPagePushScriptCode(working)) {
+    const filteredLines = working.split('\n').filter((line) => {
+      if (detectInPagePushScriptCode(line)) {
+        removedCount += 1;
+        return false;
+      }
+      return true;
+    });
+    working = filteredLines.join('\n');
+  }
+
+  const finalCode = trimWhitespace ? working.trim() : working;
+  return {
+    cleanedCode: finalCode,
+    removedCount,
+    hadInPagePushScript: removedCount > 0 || detectInPagePushScriptCode(rawCode)
+  };
+};
+
+let authorizedGlobalInPagePushUrl: string | null = null;
+let authorizedGlobalInPagePushZone: string | null = null;
+
+export const setAuthorizedGlobalInPagePushConfig = (
+  config: { enabled: boolean; scriptUrl?: string; zoneId?: string } | null
+): void => {
+  if (!config || !config.enabled || !config.scriptUrl) {
+    authorizedGlobalInPagePushUrl = null;
+    authorizedGlobalInPagePushZone = null;
+    return;
+  }
+  authorizedGlobalInPagePushUrl = config.scriptUrl.trim() || null;
+  authorizedGlobalInPagePushZone = config.zoneId?.replace(/\D/g, '') || null;
+};
+
+const isAuthorizedGlobalInPagePushElement = (el: Element): boolean => {
+  if (!authorizedGlobalInPagePushUrl && !authorizedGlobalInPagePushZone) return false;
+  if (el.getAttribute('data-isezerano-global-ad') === 'monetag-in-page-push') {
+    return true;
+  }
+  const src = el.getAttribute('src')?.trim() || '';
+  if (authorizedGlobalInPagePushUrl && src === authorizedGlobalInPagePushUrl) {
+    return true;
+  }
+  const zoneAttr = (el.getAttribute('data-zone') || el.getAttribute('zone') || '').trim();
+  if (authorizedGlobalInPagePushZone && zoneAttr === authorizedGlobalInPagePushZone) {
+    return true;
+  }
+  return false;
+};
+
+export const isInPagePushScriptElement = (el: Element | null | undefined): boolean => {
+  if (!el || el.nodeType !== 1) return false;
+  const tag = el.tagName?.toUpperCase();
+  if (tag !== 'SCRIPT' && tag !== 'IFRAME') return false;
+
+  if (el.getAttribute('data-isezerano-global-ad') === 'monetag-in-page-push') {
+    return true;
+  }
+
+  const src = el.getAttribute('src')?.trim() || '';
+  const dataZone = (el.getAttribute('data-zone') || el.getAttribute('zone') || '').trim();
+  const body = el.textContent || '';
+
+  if (src && IN_PAGE_PUSH_SCRIPT_SRC_PATTERN.test(src)) return true;
+  if (dataZone === '12322744' || dataZone === '12321969') return true;
+  if (detectInPagePushScriptCode(`${el.outerHTML || ''}\n${body}`)) return true;
+  return false;
+};
+
+const isBlockedInjectedAdElement = (el: Element | null | undefined): boolean => {
+  if (isIntrusivePopunderElement(el)) return true;
+  if (el && isInPagePushScriptElement(el) && !isAuthorizedGlobalInPagePushElement(el)) {
+    return true;
+  }
+  return false;
+};
+
 export const isIntrusivePopunderElement = (el: Element | null | undefined): boolean => {
   if (!el || el.nodeType !== 1) return false;
   const tag = el.tagName?.toUpperCase();
@@ -200,6 +343,8 @@ export const __resetPopunderGuardAndOverlayCacheForTests = (): void => {
   executedOverlayScriptKeys.clear();
   authorizedGlobalOnclickUrl = null;
   authorizedGlobalOnclickZone = null;
+  authorizedGlobalInPagePushUrl = null;
+  authorizedGlobalInPagePushZone = null;
   resetAdRuntimeTelemetryInternal();
 };
 
@@ -208,7 +353,7 @@ export const installIntrusivePopunderDomGuard = (): void => {
 
   const purgeExistingPopunders = () => {
     for (const candidate of Array.from(document.querySelectorAll('script, iframe'))) {
-      if (isIntrusivePopunderElement(candidate)) {
+      if (isBlockedInjectedAdElement(candidate)) {
         if (candidate.tagName === 'SCRIPT') {
           candidate.setAttribute('type', 'javascript/blocked');
         }
@@ -236,7 +381,7 @@ export const installIntrusivePopunderDomGuard = (): void => {
       for (const node of Array.from(mutation.addedNodes)) {
         if (node.nodeType !== 1) continue;
         const el = node as Element;
-        if (isIntrusivePopunderElement(el)) {
+        if (isBlockedInjectedAdElement(el)) {
           if (el.tagName === 'SCRIPT') {
             el.setAttribute('type', 'javascript/blocked');
           }
@@ -244,7 +389,7 @@ export const installIntrusivePopunderDomGuard = (): void => {
           continue;
         }
         for (const nested of Array.from(el.querySelectorAll('script, iframe'))) {
-          if (isIntrusivePopunderElement(nested)) {
+          if (isBlockedInjectedAdElement(nested)) {
             if (nested.tagName === 'SCRIPT') {
               nested.setAttribute('type', 'javascript/blocked');
             }
@@ -444,8 +589,12 @@ export const sanitizeAdCodePayload = (
   trimWhitespace: boolean = true
 ): string => {
   if (typeof raw !== 'string') return '';
-  const { cleanedCode } = stripIntrusivePopunderAdCode(raw, trimWhitespace);
-  return cleanedCode;
+  const { cleanedCode } = stripIntrusivePopunderAdCode(raw, false);
+  const { cleanedCode: withoutInPagePush } = stripInPagePushScriptCode(
+    cleanedCode,
+    trimWhitespace
+  );
+  return withoutInPagePush;
 };
 
 export const sanitizeAdCodeInput = (raw: unknown): string =>
@@ -460,13 +609,16 @@ export const hasRenderableAdCode = (raw: unknown): boolean => {
 
 export const isSafeAdScriptUrl = (
   rawUrl: unknown,
-  options?: { allowAuthorizedOnclick?: boolean }
+  options?: { allowAuthorizedOnclick?: boolean; allowAuthorizedInPagePush?: boolean }
 ): boolean => {
   if (typeof rawUrl !== 'string') return false;
   const trimmed = rawUrl.trim();
   if (!trimmed) return false;
   if (/^(javascript|vbscript|data|file):/i.test(trimmed)) return false;
   if (!options?.allowAuthorizedOnclick && INTRUSIVE_POPUNDER_SCRIPT_SRC_PATTERN.test(trimmed)) {
+    return false;
+  }
+  if (!options?.allowAuthorizedInPagePush && IN_PAGE_PUSH_SCRIPT_SRC_PATTERN.test(trimmed)) {
     return false;
   }
   if (trimmed.startsWith('https://') || trimmed.startsWith('//')) {
@@ -646,7 +798,12 @@ export const resolveBannerSlotCode = (slot?: Partial<AdSlotConfig> | null): stri
   }
   const candidateUrl = typeof slot.scriptUrl === 'string' ? slot.scriptUrl.trim() : '';
   const cleanZone = typeof slot.zoneId === 'string' ? slot.zoneId.replace(/\D/g, '').slice(0, 20) : '';
-  if (candidateUrl && isSafeAdScriptUrl(candidateUrl)) {
+  if (
+    candidateUrl &&
+    isSafeAdScriptUrl(candidateUrl) &&
+    cleanZone !== '12322744' &&
+    cleanZone !== '12321969'
+  ) {
     const zoneAttr = cleanZone ? ` data-zone="${cleanZone}"` : '';
     return `<script src="${candidateUrl}"${zoneAttr} async data-cfasync="false"></script>`;
   }
@@ -849,13 +1006,20 @@ export const normalizeInPagePushAdConfig = (
   const zoneId =
     typeof raw.zoneId === 'string' ? raw.zoneId.replace(/\D/g, '').slice(0, 20) : '';
   const candidateUrl = typeof raw.scriptUrl === 'string' ? raw.scriptUrl.trim() : '';
+  const parsedPolicy =
+    typeof raw.policyVersion === 'number' ? raw.policyVersion : Number(raw.policyVersion);
+  const hasCurrentPolicy =
+    Number.isFinite(parsedPolicy) && parsedPolicy >= IN_PAGE_PUSH_POLICY_VERSION;
 
   return {
-    enabled: Boolean(raw.enabled),
+    enabled: hasCurrentPolicy ? Boolean(raw.enabled) : false,
     zoneId,
-    scriptUrl: isSafeAdScriptUrl(candidateUrl) ? candidateUrl : '',
+    scriptUrl: isSafeAdScriptUrl(candidateUrl, { allowAuthorizedInPagePush: true })
+      ? candidateUrl
+      : '',
     mobileEnabled: raw.mobileEnabled !== false,
     desktopEnabled: raw.desktopEnabled !== false,
+    policyVersion: IN_PAGE_PUSH_POLICY_VERSION,
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : undefined
   };
 };
@@ -891,10 +1055,11 @@ export interface ExtractedMonetagTagInfo {
 
 export const extractMonetagScriptByPattern = (
   rawCode: unknown,
-  srcPattern: RegExp
+  srcPattern: RegExp,
+  options?: { allowAuthorizedInPagePush?: boolean }
 ): ExtractedMonetagTagInfo | null => {
   if (typeof rawCode !== 'string' || !rawCode.trim()) return null;
-  const sanitized = sanitizeAdCodePayload(rawCode, true);
+  const sanitized = stripIntrusivePopunderAdCode(rawCode, true).cleanedCode;
   if (!sanitized || !srcPattern.test(sanitized)) return null;
 
   let foundZone = '';
@@ -909,7 +1074,7 @@ export const extractMonetagScriptByPattern = (
       const urlMatch = combined.match(/https?:\/\/[^\s"'`<>]+/i);
       const zoneMatch = combined.match(/(?:dataset\.zone|data-zone|\bzone)\s*[:=]\s*["']?(\d{4,16})["']?/i);
       const srcCandidate = urlMatch?.[0]?.trim() || '';
-      if (srcCandidate && isSafeAdScriptUrl(srcCandidate)) {
+      if (srcCandidate && isSafeAdScriptUrl(srcCandidate, options)) {
         foundSrc = srcCandidate;
       }
       if (zoneMatch?.[1]) {
@@ -934,7 +1099,9 @@ export const extractLegacyVignetteFromSnippet = (rawCode: unknown): ExtractedMon
 export const extractLegacyInPagePushFromSnippet = (
   rawCode: unknown
 ): ExtractedMonetagTagInfo | null =>
-  extractMonetagScriptByPattern(rawCode, /nap5k\.com\/tag\.min\.js|in-page-push/i);
+  extractMonetagScriptByPattern(rawCode, /nap5k\.com\/tag\.min\.js|in-page-push/i, {
+    allowAuthorizedInPagePush: true
+  });
 
 export interface AdCodeSnippetAnalysis {
   hasCode: boolean;
@@ -943,6 +1110,7 @@ export interface AdCodeSnippetAnalysis {
   isLikelyGlobalScript: boolean;
   hasUnsafeUrls: boolean;
   hasIntrusivePopunder: boolean;
+  hasInPagePushScript: boolean;
   needsSerializedQueue: boolean;
   scriptSources: string[];
   metaTags: Array<{ name: string; content: string }>;
@@ -951,8 +1119,20 @@ export interface AdCodeSnippetAnalysis {
 
 export const analyzeAdCodeSnippet = (rawCode: string): AdCodeSnippetAnalysis => {
   const hasIntrusivePopunder = detectIntrusivePopunderAdCode(rawCode);
+  const hasInPagePushScript = detectInPagePushScriptCode(rawCode);
   const code = sanitizeAdCodePayload(rawCode);
   if (!code) {
+    const warnings: string[] = [];
+    if (hasIntrusivePopunder) {
+      warnings.push(
+        'OnClick/Popunder script detected (e.g., quge5.com / zone 313598) and blocked inside container/head code boxes. Use the dedicated Monetag Onclick panel if you want site-wide Onclick.'
+      );
+    }
+    if (hasInPagePushScript) {
+      warnings.push(
+        'Monetag In-Page Push (nap5k.com/tag.min.js / zone 12322744) is disabled and blocked inside container and global script boxes.'
+      );
+    }
     return {
       hasCode: false,
       hasMetaTags: false,
@@ -960,14 +1140,11 @@ export const analyzeAdCodeSnippet = (rawCode: string): AdCodeSnippetAnalysis => 
       isLikelyGlobalScript: false,
       hasUnsafeUrls: false,
       hasIntrusivePopunder,
+      hasInPagePushScript,
       needsSerializedQueue: false,
       scriptSources: [],
       metaTags: [],
-      warnings: hasIntrusivePopunder
-        ? [
-            'OnClick/Popunder script detected (e.g., quge5.com / zone 313598) and blocked inside container/head code boxes. Use the dedicated Monetag Onclick panel if you want site-wide Onclick.'
-          ]
-        : []
+      warnings
     };
   }
 
@@ -1030,6 +1207,11 @@ export const analyzeAdCodeSnippet = (rawCode: string): AdCodeSnippetAnalysis => 
       'OnClick/Popunder script detected (e.g., quge5.com / zone 313598) and blocked inside container/head code boxes. Use the dedicated Monetag Onclick panel if you want site-wide Onclick.'
     );
   }
+  if (hasInPagePushScript) {
+    warnings.push(
+      'Monetag In-Page Push (nap5k.com/tag.min.js / zone 12322744) is disabled and blocked inside container and global script boxes.'
+    );
+  }
   if (hasUnsafeUrls) {
     warnings.push(
       'Contains non-HTTPS or unsafe URL schemes (only https:// and // script/link URLs execute in production containers).'
@@ -1048,6 +1230,7 @@ export const analyzeAdCodeSnippet = (rawCode: string): AdCodeSnippetAnalysis => 
     isLikelyGlobalScript,
     hasUnsafeUrls,
     hasIntrusivePopunder,
+    hasInPagePushScript,
     needsSerializedQueue,
     scriptSources,
     metaTags,
@@ -1107,7 +1290,7 @@ export interface ParsedMonetagSnippetResult {
 
 export const parseMonetagScriptSnippet = (
   rawInput: unknown,
-  options?: { allowAuthorizedOnclick?: boolean }
+  options?: { allowAuthorizedOnclick?: boolean; allowAuthorizedInPagePush?: boolean }
 ): ParsedMonetagSnippetResult => {
   if (typeof rawInput !== 'string' || !rawInput.trim()) {
     return {
@@ -1235,7 +1418,7 @@ export const validateInPagePushConfig = (
     errors.push('Enter a valid numeric Monetag In-Page Push Zone ID (e.g. 12322744).');
   }
 
-  if (!cleanUrl || !isSafeAdScriptUrl(cleanUrl)) {
+  if (!cleanUrl || !isSafeAdScriptUrl(cleanUrl, { allowAuthorizedInPagePush: true })) {
     errors.push(
       'Enter a valid HTTPS Monetag In-Page Push Script URL (e.g. https://nap5k.com/tag.min.js).'
     );

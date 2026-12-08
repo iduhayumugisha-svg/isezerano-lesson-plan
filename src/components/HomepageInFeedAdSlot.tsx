@@ -9,6 +9,7 @@ import {
   getProviderDisplayName,
   hasRenderableAdCode,
   installIntrusivePopunderDomGuard,
+  isInPagePushScriptElement,
   isIntrusivePopunderElement,
   isSafeAdScriptUrl,
   sanitizeAdCodePayload,
@@ -43,7 +44,7 @@ function enqueueHomepageInFeedExecution(task: () => Promise<void>): void {
 }
 
 function buildExecutableScriptElement(oldScript: HTMLScriptElement): HTMLScriptElement | null {
-  if (isIntrusivePopunderElement(oldScript)) {
+  if (isIntrusivePopunderElement(oldScript) || isInPagePushScriptElement(oldScript)) {
     return null;
   }
   const src = oldScript.getAttribute('src')?.trim() || '';

@@ -8,6 +8,7 @@ import {
 import {
   analyzeAdCodeSnippet,
   installIntrusivePopunderDomGuard,
+  isInPagePushScriptElement,
   isIntrusivePopunderElement,
   isSafeAdScriptUrl,
   normalizeInPagePushAdConfig,
@@ -15,6 +16,7 @@ import {
   releaseOverlayScriptKey,
   reportAdRuntimeState,
   sanitizeAdCodePayload,
+  setAuthorizedGlobalInPagePushConfig,
   setAuthorizedGlobalOnclickConfig,
   shouldExecuteThirdPartyAdScripts,
   shouldSkipDuplicateOverlayScript
@@ -174,7 +176,7 @@ export const GlobalAdScripts: React.FC<GlobalAdScriptsProps> = ({ currentPage })
     onclickConfig.desktopEnabled
   ]);
 
-  // Dedicated Monetag In-Page Push injection (native in-page notification banner)
+  // Dedicated Monetag In-Page Push injection (disabled by default; cleans up any stray In-Page Push scripts when OFF)
   useEffect(() => {
     if (typeof document === 'undefined' || typeof window === 'undefined') return;
     const isAdminRoute =
@@ -182,19 +184,27 @@ export const GlobalAdScripts: React.FC<GlobalAdScriptsProps> = ({ currentPage })
 
     const cleanupInPagePush = (exceptKey?: string) => {
       document
-        .querySelectorAll('script[data-isezerano-global-ad="monetag-in-page-push"]')
+        .querySelectorAll('script, iframe')
         .forEach((node) => {
-          const el = node as HTMLScriptElement;
+          const el = node as HTMLScriptElement | HTMLIFrameElement;
+          if (!isInPagePushScriptElement(el)) return;
           const nodeSrc = el.getAttribute('src')?.trim() || '';
           const nodeZone = (el.getAttribute('data-zone') || el.dataset?.zone || 'default').trim();
           const key = `in-page-push::${nodeSrc}::${nodeZone}`;
-          if (exceptKey && key === exceptKey) return;
+          if (exceptKey && key === exceptKey && el.getAttribute('data-isezerano-global-ad') === 'monetag-in-page-push') {
+            return;
+          }
           releaseOverlayScriptKey(nodeSrc, nodeZone === 'default' ? '' : nodeZone);
           executedGlobalScriptSources.delete(key);
+          if (el.tagName === 'SCRIPT') {
+            el.setAttribute('type', 'javascript/blocked');
+          }
           el.remove();
         });
       if (!exceptKey) {
         releaseOverlayScriptKey(inPagePushConfig.scriptUrl, inPagePushConfig.zoneId);
+        releaseOverlayScriptKey('https://nap5k.com/tag.min.js', '12322744');
+        releaseOverlayScriptKey('https://nap5k.com/tag.min.js', '12321969');
         for (const k of Array.from(executedGlobalScriptSources)) {
           if (k.startsWith('in-page-push::')) {
             executedGlobalScriptSources.delete(k);
@@ -202,6 +212,35 @@ export const GlobalAdScripts: React.FC<GlobalAdScriptsProps> = ({ currentPage })
         }
       }
     };
+
+    const canExecuteThirdPartyAds = shouldExecuteThirdPartyAdScripts();
+    const viewportMobile = window.innerWidth < 768;
+    const deviceAllowed = viewportMobile
+      ? inPagePushConfig.mobileEnabled
+      : inPagePushConfig.desktopEnabled;
+    const hasValidInPageUrl = Boolean(
+      inPagePushConfig.scriptUrl &&
+        isSafeAdScriptUrl(inPagePushConfig.scriptUrl, { allowAuthorizedInPagePush: true })
+    );
+
+    const shouldAllowInPagePush = Boolean(
+      !isAdminRoute &&
+        adsSettings.masterEnabled &&
+        inPagePushConfig.enabled &&
+        canExecuteThirdPartyAds &&
+        hasValidInPageUrl &&
+        deviceAllowed
+    );
+
+    if (shouldAllowInPagePush) {
+      setAuthorizedGlobalInPagePushConfig({
+        enabled: true,
+        scriptUrl: inPagePushConfig.scriptUrl,
+        zoneId: inPagePushConfig.zoneId
+      });
+    } else {
+      setAuthorizedGlobalInPagePushConfig(null);
+    }
 
     if (isAdminRoute) {
       cleanupInPagePush();
@@ -244,7 +283,7 @@ export const GlobalAdScripts: React.FC<GlobalAdScriptsProps> = ({ currentPage })
       return;
     }
 
-    if (!shouldExecuteThirdPartyAdScripts()) {
+    if (!canExecuteThirdPartyAds) {
       cleanupInPagePush();
       reportAdRuntimeState('inPagePush', {
         scriptStatus: 'suppressed_preview',
@@ -257,7 +296,7 @@ export const GlobalAdScripts: React.FC<GlobalAdScriptsProps> = ({ currentPage })
       return;
     }
 
-    if (!inPagePushConfig.scriptUrl || !isSafeAdScriptUrl(inPagePushConfig.scriptUrl)) {
+    if (!hasValidInPageUrl) {
       cleanupInPagePush();
       reportAdRuntimeState('inPagePush', {
         scriptStatus: 'error',
@@ -270,10 +309,6 @@ export const GlobalAdScripts: React.FC<GlobalAdScriptsProps> = ({ currentPage })
       return;
     }
 
-    const viewportMobile = window.innerWidth < 768;
-    const deviceAllowed = viewportMobile
-      ? inPagePushConfig.mobileEnabled
-      : inPagePushConfig.desktopEnabled;
     if (!deviceAllowed) {
       cleanupInPagePush();
       reportAdRuntimeState('inPagePush', {
@@ -434,7 +469,7 @@ export const GlobalAdScripts: React.FC<GlobalAdScriptsProps> = ({ currentPage })
     const scripts = Array.from(tempDiv.querySelectorAll('script'));
 
     for (const oldScript of scripts) {
-      if (isIntrusivePopunderElement(oldScript)) continue;
+      if (isIntrusivePopunderElement(oldScript) || isInPagePushScriptElement(oldScript)) continue;
 
       const src = oldScript.getAttribute('src')?.trim() || '';
       const zoneAttr = oldScript.getAttribute('data-zone')?.trim() || '';

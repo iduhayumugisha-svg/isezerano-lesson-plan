@@ -9,6 +9,7 @@ import {
   DEFAULT_ADS_SETTINGS,
   DEFAULT_HOMEPAGE_IN_FEED_ADS_SETTINGS,
   DEFAULT_HOMEPAGE_IN_FEED_SLOT_POSITIONS,
+  IN_PAGE_PUSH_POLICY_VERSION,
   VERIFIED_MONETAG_PRESETS,
   AdsSettings
 } from '../src/types/platform';
@@ -16,6 +17,7 @@ import {
   __resetPopunderGuardAndOverlayCacheForTests,
   analyzeAdCodeSnippet,
   clampHomepageInFeedPosition,
+  detectInPagePushScriptCode,
   detectIntrusivePopunderAdCode,
   hasRenderableAdCode,
   isSafeAdScriptUrl,
@@ -23,6 +25,7 @@ import {
   normalizeHomepageInFeedAdSlotConfig,
   normalizeHomepageInFeedAdsSettings,
   normalizeInArticleAdSlotConfig,
+  normalizeInPagePushAdConfig,
   normalizeStandardAdSlotConfig,
   sanitizeAdCodePayload,
   stripIntrusivePopunderAdCode
@@ -90,8 +93,12 @@ function testPopunderIsolationAndMonetagPreservation(): void {
     false
   );
 
-  // URL validator preserves all legitimate Monetag script URLs while isolating quge5 to explicit onclick opt-in
-  assert.equal(isSafeAdScriptUrl(VERIFIED_MONETAG_PRESETS.inPagePush.scriptUrl), true);
+  // URL validator preserves all approved Monetag script URLs while isolating In-Page Push and quge5 popunders
+  assert.equal(isSafeAdScriptUrl(VERIFIED_MONETAG_PRESETS.inPagePush.scriptUrl), false);
+  assert.equal(
+    isSafeAdScriptUrl(VERIFIED_MONETAG_PRESETS.inPagePush.scriptUrl, { allowAuthorizedInPagePush: true }),
+    true
+  );
   assert.equal(isSafeAdScriptUrl(VERIFIED_MONETAG_PRESETS.vignette.scriptUrl), true);
   assert.equal(isSafeAdScriptUrl(VERIFIED_MONETAG_PRESETS.classicPush.importUrl), true);
   assert.equal(isSafeAdScriptUrl('https://alwingulla.com/88/tag.min.js'), true);
@@ -294,14 +301,15 @@ async function testRuntimeMonetagExecutionAndContainerPopunderBlocking(): Promis
 
     await new Promise((r) => setTimeout(r, 160));
 
-    // Vignette, In-Page Push & <meta name="monetag"> mount cleanly; unauthorized quge5 does NOT
+    // Vignette & <meta name="monetag"> mount cleanly; un-versioned legacy In-Page Push & unauthorized quge5 stay blocked
     assert.ok(
       dom.window.document.querySelector(`script[src="${VERIFIED_MONETAG_PRESETS.vignette.scriptUrl}"]`),
       'Monetag Vignette script must execute when enabled'
     );
-    assert.ok(
-      dom.window.document.head.querySelector(`script[src="${VERIFIED_MONETAG_PRESETS.inPagePush.scriptUrl}"]`),
-      'Monetag In-Page Push script must execute when enabled'
+    assert.equal(
+      dom.window.document.querySelectorAll('script[src*="nap5k.com"], script[data-zone="12322744"], script[data-zone="12321969"]').length,
+      0,
+      'Legacy un-versioned Monetag In-Page Push must stay disabled by default'
     );
     assert.equal(
       dom.window.document.head.querySelector('meta[name="monetag"]')?.getAttribute('content'),
@@ -738,13 +746,18 @@ async function testOptInGlobalOnclickVsDomGuardAndLinkSafety(): Promise<void> {
 
 function testAdsManagerSaveReloadNormalizationWithMonetag(): void {
   const monetagInPagePushTag =
-    "<script>(function(s){s.dataset.zone='12321969',s.src='https://nap5k.com/tag.min.js'})([document.documentElement, document.body].filter(Boolean).pop().appendChild(document.createElement('script')))</script>";
+    "<script>(function(s){s.dataset.zone='12322744',s.src='https://nap5k.com/tag.min.js'})([document.documentElement, document.body].filter(Boolean).pop().appendChild(document.createElement('script')))</script>";
   const commentedNativeBanner =
     '<!-- Monetag Native Banner (no popunder) -->\n<div class="native-slot"><script src="https://cdn.example.com/native-unit.js" async></script></div>';
 
   assert.equal(detectIntrusivePopunderAdCode(monetagInPagePushTag), false);
-  assert.equal(isSafeAdScriptUrl('https://nap5k.com/tag.min.js'), true);
-  assert.equal(sanitizeAdCodePayload(monetagInPagePushTag), monetagInPagePushTag);
+  assert.equal(detectInPagePushScriptCode(monetagInPagePushTag), true);
+  assert.equal(isSafeAdScriptUrl('https://nap5k.com/tag.min.js'), false);
+  assert.equal(
+    isSafeAdScriptUrl('https://nap5k.com/tag.min.js', { allowAuthorizedInPagePush: true }),
+    true
+  );
+  assert.equal(sanitizeAdCodePayload(monetagInPagePushTag), '');
 
   assert.equal(detectIntrusivePopunderAdCode(commentedNativeBanner), false);
   const commentBannerAnalysis = analyzeAdCodeSnippet(commentedNativeBanner);
@@ -756,12 +769,27 @@ function testAdsManagerSaveReloadNormalizationWithMonetag(): void {
   );
   assert.equal(
     normalizeStandardAdSlotConfig({ enabled: true, type: 'code', code: monetagInPagePushTag }).code,
-    monetagInPagePushTag
+    ''
   );
   assert.equal(
-    normalizeGlobalAdScriptConfig({ enabled: true, code: monetagInPagePushTag }).code,
-    monetagInPagePushTag
+    normalizeGlobalAdScriptConfig({
+      enabled: true,
+      code: `<meta name="monetag" content="verify-keep" />\n${monetagInPagePushTag}`
+    }).code,
+    '<meta name="monetag" content="verify-keep" />'
   );
+
+  // Explicit admin opt-in with policyVersion preserves toggleable config cleanly
+  const optedIn = normalizeInPagePushAdConfig({
+    enabled: true,
+    zoneId: '12322744',
+    scriptUrl: 'https://nap5k.com/tag.min.js',
+    mobileEnabled: true,
+    desktopEnabled: true,
+    policyVersion: IN_PAGE_PUSH_POLICY_VERSION
+  });
+  assert.equal(optedIn.enabled, true);
+  assert.equal(optedIn.policyVersion, IN_PAGE_PUSH_POLICY_VERSION);
 
   // AdsManager normalizes Vignette, In-Page Push, Onclick & Footer configs cleanly
   const adsMgrSrc = fs.readFileSync(path.resolve('src/components/AdsManager.tsx'), 'utf8');
@@ -770,7 +798,7 @@ function testAdsManagerSaveReloadNormalizationWithMonetag(): void {
   assert.match(adsMgrSrc, /normalizeInPagePushAdConfig\(/);
   assert.match(adsMgrSrc, /normalizeOnclickAdConfig\(/);
 
-  console.log('✓ 6. Monetag scripts preserved & AdsManager save/reload normalization verified');
+  console.log('✓ 6. In-Page Push stripped from generic slots, native banners preserved & AdsManager normalization verified');
 }
 
 async function run(): Promise<void> {

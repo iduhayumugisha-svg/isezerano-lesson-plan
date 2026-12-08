@@ -12,6 +12,7 @@ import {
   DEFAULT_MONETAG_IN_PAGE_PUSH_CONFIG,
   DEFAULT_MONETAG_ONCLICK_CONFIG,
   DEFAULT_MONETAG_VIGNETTE_CONFIG,
+  IN_PAGE_PUSH_POLICY_VERSION,
   VERIFIED_MONETAG_PRESETS
 } from '../src/types/platform';
 import {
@@ -69,6 +70,8 @@ import {
   normalizeAdsSettingsPayload
 } from '../src/services/siteSettingsService';
 import { AdSlot } from '../src/components/AdSlot';
+import { HomepageInFeedAdSlot } from '../src/components/HomepageInFeedAdSlot';
+import { InArticleAdManagerSection } from '../src/components/InArticleAdManagerSection';
 import { updateBlogPostSeo } from '../src/services/seoService';
 import { BlogPost } from '../src/types/blog';
 
@@ -183,9 +186,13 @@ function testConfigNormalizationValidationAndSecurity(): void {
   assert.equal(isSafeAdScriptUrl('http://insecure.example.com/tag.js'), false);
   assert.equal(isSafeAdAssetOrClickUrl('data:text/html,<script>1</script>'), false);
 
-  // Verified Monetag URLs & verification meta pass cleanly
+  // Verified Monetag URLs & verification meta pass cleanly; In-Page Push is isolated from generic containers
   assert.equal(isSafeAdScriptUrl(VERIFIED_MONETAG_PRESETS.vignette.scriptUrl), true);
-  assert.equal(isSafeAdScriptUrl(VERIFIED_MONETAG_PRESETS.inPagePush.scriptUrl), true);
+  assert.equal(isSafeAdScriptUrl(VERIFIED_MONETAG_PRESETS.inPagePush.scriptUrl), false);
+  assert.equal(
+    isSafeAdScriptUrl(VERIFIED_MONETAG_PRESETS.inPagePush.scriptUrl, { allowAuthorizedInPagePush: true }),
+    true
+  );
   assert.equal(isSafeAdScriptUrl(VERIFIED_MONETAG_PRESETS.classicPush.importUrl), true);
   assert.equal(isSafeDirectLinkUrl(VERIFIED_MONETAG_PRESETS.directLink.url), true);
 
@@ -200,11 +207,12 @@ function testConfigNormalizationValidationAndSecurity(): void {
   const analysis = analyzeAdCodeSnippet(monetagVerifyAndBannerTag);
   assert.equal(analysis.hasCode, true);
   assert.equal(analysis.hasMetaTags, true);
+  assert.equal(analysis.hasInPagePushScript, true);
   assert.equal(analysis.isLikelyGlobalScript, true);
   assert.equal(analysis.hasUnsafeUrls, false);
   assert.equal(analysis.hasIntrusivePopunder, false);
   assert.deepEqual(analysis.metaTags, [{ name: 'monetag', content: 'abc123def' }]);
-  assert.equal(sanitizeAdCodePayload(monetagVerifyAndBannerTag), monetagVerifyAndBannerTag);
+  assert.equal(sanitizeAdCodePayload(monetagVerifyAndBannerTag), '<meta name="monetag" content="abc123def">');
 
   const unsafeAnalysis = analyzeAdCodeSnippet(`<script src="javascript:alert(1)"></script><a href="javascript:void(0)">click</a>`);
   assert.equal(unsafeAnalysis.hasUnsafeUrls, true);
@@ -281,7 +289,7 @@ function testDynamicInArticlePlacementAcrossArticleLengthsAndRichMarkup(): void 
         provider: 'monetag',
         afterParagraph: 3,
         label: 'Kwamamaza',
-        code: '<script data-zone="12321969" src="https://nap5k.com/tag.min.js"></script>'
+        code: '<div class="monetag-unit-1"><script src="https://cdn.example.com/inarticle-slot1.js" data-zone="888111"></script></div>'
       },
       slot2: {
         ...DEFAULT_IN_ARTICLE_ADS_SETTINGS.slot2,
@@ -568,7 +576,8 @@ async function testGlobalAdScriptsVignetteAndPreviewSuppressionRuntime(): Promis
       zoneId: VERIFIED_MONETAG_PRESETS.inPagePush.zoneId,
       scriptUrl: VERIFIED_MONETAG_PRESETS.inPagePush.scriptUrl,
       mobileEnabled: true,
-      desktopEnabled: true
+      desktopEnabled: true,
+      policyVersion: IN_PAGE_PUSH_POLICY_VERSION
     },
     onclickAd: {
       enabled: false,
@@ -950,7 +959,7 @@ async function testMonetagDirectLinkCardsAndLegacyMigration(): Promise<void> {
 
   assert.equal('belowHeaderAd' in migrated, false, 'Removed belowHeaderAd must not be exposed on normalized AdsSettings');
   assert.equal('belowArticleAd' in migrated, false, 'Removed belowArticleAd must not be exposed on normalized AdsSettings');
-  assert.equal(migrated.inPagePushAd?.enabled, true);
+  assert.equal(migrated.inPagePushAd?.enabled, false, 'Legacy snippets must NEVER auto-enable In-Page Push');
   assert.equal(migrated.inPagePushAd?.zoneId, '12321969');
   assert.equal(migrated.inPagePushAd?.scriptUrl, 'https://nap5k.com/tag.min.js');
   assert.equal(migrated.vignetteAd?.zoneId, '12322670');
@@ -1085,8 +1094,15 @@ async function testAuditRepairsValidationMisplacementAndRuntimeReloads(): Promis
   assert.equal(parsedVignette.zoneId, '12322670');
   assert.equal(parsedVignette.scriptUrl, 'https://n6wxm.com/vignette.min.js');
 
+  assert.equal(
+    parseMonetagScriptSnippet(
+      `<script>(function(s){s.dataset.zone='12322744',s.src='https://nap5k.com/tag.min.js'})()</script>`
+    ).isValid,
+    false
+  );
   const parsedPush = parseMonetagScriptSnippet(
-    `<script>(function(s){s.dataset.zone='12322744',s.src='https://nap5k.com/tag.min.js'})([document.documentElement, document.body].filter(Boolean).pop().appendChild(document.createElement('script')))</script>`
+    `<script>(function(s){s.dataset.zone='12322744',s.src='https://nap5k.com/tag.min.js'})([document.documentElement, document.body].filter(Boolean).pop().appendChild(document.createElement('script')))</script>`,
+    { allowAuthorizedInPagePush: true }
   );
   assert.equal(parsedPush.isValid, true);
   assert.equal(parsedPush.zoneId, '12322744');
@@ -1273,7 +1289,8 @@ async function testAuditRepairsValidationMisplacementAndRuntimeReloads(): Promis
       zoneId: '12322744',
       scriptUrl: 'https://nap5k.com/tag.min.js',
       mobileEnabled: true,
-      desktopEnabled: true
+      desktopEnabled: true,
+      policyVersion: IN_PAGE_PUSH_POLICY_VERSION
     }
   };
 
@@ -1505,6 +1522,7 @@ async function testRemovedHeaderAndBelowArticlePlacementsWithPreservedMonetag():
   assert.equal(fullNormalized.masterEnabled, true);
   assert.equal(fullNormalized.vignetteAd?.zoneId, '12322670');
   assert.equal(fullNormalized.vignetteAd?.scriptUrl, 'https://n6wxm.com/vignette.min.js');
+  assert.equal(fullNormalized.inPagePushAd?.enabled, false, 'Un-versioned In-Page Push must auto-disable');
   assert.equal(fullNormalized.inPagePushAd?.zoneId, '12322744');
   assert.equal(fullNormalized.inPagePushAd?.scriptUrl, 'https://nap5k.com/tag.min.js');
   assert.equal(fullNormalized.inArticleAds?.slot1.directLinkCard?.directLinkUrl, 'https://uplcm.com/4/12329910');
@@ -1720,6 +1738,318 @@ async function testRemovedHeaderAndBelowArticlePlacementsWithPreservedMonetag():
   console.log('✓ 10. Removed below_header & below_article verified; preserved Monetag Vignette/In-Page Push/In-Article & DOM telemetry passed');
 }
 
+async function testInPagePushCompleteDisablementAndPersistence(): Promise<void> {
+  // 1. Verify default & un-versioned Firestore/localStorage configs force In-Page Push OFF while keeping Master, Vignette (12322670), In-Article Slots 1-2 & Below-Article/Above-Footer active
+  assert.equal(DEFAULT_MONETAG_IN_PAGE_PUSH_CONFIG.enabled, false);
+  assert.equal(DEFAULT_MONETAG_IN_PAGE_PUSH_CONFIG.policyVersion, IN_PAGE_PUSH_POLICY_VERSION);
+
+  const legacyUnversionedPublicDoc: AdsSettings = {
+    masterEnabled: true,
+    vignetteAd: {
+      enabled: true,
+      zoneId: '12322670',
+      scriptUrl: 'https://n6wxm.com/vignette.min.js',
+      mobileEnabled: true,
+      desktopEnabled: true
+    },
+    inPagePushAd: {
+      enabled: true,
+      zoneId: '12322744',
+      scriptUrl: 'https://nap5k.com/tag.min.js',
+      mobileEnabled: true,
+      desktopEnabled: true
+    },
+    aboveFooterAd: {
+      enabled: true,
+      type: 'code',
+      label: 'Sponsored Content',
+      code:
+        '<script src="https://nap5k.com/tag.min.js" data-zone="12322744"></script>' +
+        '<div class="below-article-banner"><script src="https://cdn.example.com/footer-approved.js" data-zone="444"></script></div>'
+    },
+    globalScripts: {
+      enabled: true,
+      provider: 'monetag',
+      mobileEnabled: true,
+      desktopEnabled: true,
+      code:
+        '<meta name="monetag" content="verify-site-2026" />' +
+        '<script>(function(s){s.dataset.zone="12322744",s.src="https://nap5k.com/tag.min.js"})()</script>'
+    },
+    inArticleAds: {
+      slot1: {
+        ...DEFAULT_IN_ARTICLE_ADS_SETTINGS.slot1,
+        enabled: true,
+        adFormat: 'direct_link',
+        afterParagraph: 3,
+        directLinkCard: {
+          directLinkUrl: 'https://uplcm.com/4/12329910',
+          headline: 'Slot 1 Active Offer',
+          ctaText: 'Learn More',
+          disclosureLabel: 'Sponsored'
+        }
+      },
+      slot2: {
+        ...DEFAULT_IN_ARTICLE_ADS_SETTINGS.slot2,
+        enabled: true,
+        adFormat: 'code',
+        afterParagraph: 7,
+        code: '<script src="https://nap5k.com/tag.min.js" data-zone="12322744"></script><div class="slot2-ok">Slot 2 Banner</div>'
+      },
+      slot3: {
+        ...DEFAULT_IN_ARTICLE_ADS_SETTINGS.slot3,
+        enabled: false
+      }
+    },
+    homepageInFeedAds: {
+      slot1: {
+        enabled: true,
+        provider: 'monetag',
+        afterPost: 4,
+        mobileEnabled: true,
+        desktopEnabled: true,
+        label: 'Advertisement',
+        code: '<script src="https://nap5k.com/tag.min.js" data-zone="12322744"></script><div class="feed-ok">Feed Safe Banner</div>'
+      },
+      slot2: {
+        enabled: false,
+        provider: 'monetag',
+        afterPost: 8,
+        mobileEnabled: true,
+        desktopEnabled: true,
+        label: 'Advertisement',
+        code: ''
+      },
+      slot3: {
+        enabled: false,
+        provider: 'monetag',
+        afterPost: 12,
+        mobileEnabled: true,
+        desktopEnabled: true,
+        label: 'Advertisement',
+        code: ''
+      }
+    }
+  };
+
+  __resetAdsSettingsCacheForTests(true);
+  const normalizedPublic = normalizeAdsSettingsPayload(legacyUnversionedPublicDoc);
+  assert.equal(normalizedPublic.masterEnabled, true);
+  assert.equal(normalizedPublic.inPagePushAd?.enabled, false);
+  assert.equal(normalizedPublic.inPagePushAd?.policyVersion, IN_PAGE_PUSH_POLICY_VERSION);
+  assert.equal(normalizedPublic.vignetteAd?.enabled, true);
+  assert.equal(normalizedPublic.vignetteAd?.zoneId, '12322670');
+  assert.doesNotMatch(normalizedPublic.globalScripts?.code || '', /nap5k\.com|12322744/);
+  assert.match(normalizedPublic.globalScripts?.code || '', /name="monetag"/);
+  assert.doesNotMatch(normalizedPublic.aboveFooterAd.code || '', /nap5k\.com|12322744/);
+  assert.match(normalizedPublic.aboveFooterAd.code || '', /footer-approved\.js/);
+  assert.doesNotMatch(normalizedPublic.inArticleAds?.slot2.code || '', /nap5k\.com|12322744/);
+  assert.match(normalizedPublic.inArticleAds?.slot2.code || '', /slot2-ok/);
+  assert.doesNotMatch(normalizedPublic.homepageInFeedAds?.slot1.code || '', /nap5k\.com|12322744/);
+  assert.match(normalizedPublic.homepageInFeedAds?.slot1.code || '', /feed-ok/);
+
+  // 2. Render public pages (homepage & article) across Desktop (1280px) & Mobile (375px), plus verify pre-existing nap5k script removal
+  __resetGlobalAdScriptsCacheForTests();
+  __resetMonetagVignetteCacheForTests();
+  __resetAdsSettingsCacheForTests(true);
+  __resetPopunderGuardAndOverlayCacheForTests();
+  __resetAdRuntimeStatusForTests();
+
+  const dom = new JSDOM(
+    '<!doctype html><html><head><script id="preexisting-ipp" src="https://nap5k.com/tag.min.js" data-zone="12322744"></script></head><body><div id="root"></div></body></html>',
+    { url: 'https://isezerano.online/' }
+  );
+  const prevWindow = (globalThis as any).window;
+  const prevDocument = (globalThis as any).document;
+  const prevLocalStorage = (globalThis as any).localStorage;
+  const prevSessionStorage = (globalThis as any).sessionStorage;
+  const prevFetch = (globalThis as any).fetch;
+  const prevMutationObserver = (globalThis as any).MutationObserver;
+  const prevResizeObserver = (globalThis as any).ResizeObserver;
+  const prevCSS = (globalThis as any).CSS;
+  const prevRAF = (globalThis as any).requestAnimationFrame;
+  const prevCAF = (globalThis as any).cancelAnimationFrame;
+
+  const toFirestoreRestFields = (val: any): any => {
+    if (val === null || val === undefined) return { nullValue: null };
+    if (typeof val === 'boolean') return { booleanValue: val };
+    if (typeof val === 'number') return Number.isInteger(val) ? { integerValue: String(val) } : { doubleValue: val };
+    if (typeof val === 'string') return { stringValue: val };
+    if (Array.isArray(val)) return { arrayValue: { values: val.map(toFirestoreRestFields) } };
+    if (typeof val === 'object') {
+      const fields: Record<string, any> = {};
+      for (const [k, v] of Object.entries(val)) {
+        if (v !== undefined) fields[k] = toFirestoreRestFields(v);
+      }
+      return { mapValue: { fields } };
+    }
+    return { stringValue: String(val) };
+  };
+
+  let storedJson: string | null = JSON.stringify(legacyUnversionedPublicDoc);
+  const memSession = new Map<string, string>();
+  (dom.window as any).requestAnimationFrame = (cb: FrameRequestCallback) =>
+    dom.window.setTimeout(() => cb(Date.now()), 0);
+  (dom.window as any).cancelAnimationFrame = (id: number) => dom.window.clearTimeout(id);
+  (globalThis as any).window = dom.window;
+  (globalThis as any).document = dom.window.document;
+  (globalThis as any).CSS = { escape: (v: string) => v };
+  (globalThis as any).MutationObserver = dom.window.MutationObserver;
+  (globalThis as any).ResizeObserver = undefined;
+  (globalThis as any).requestAnimationFrame = (dom.window as any).requestAnimationFrame;
+  (globalThis as any).cancelAnimationFrame = (dom.window as any).cancelAnimationFrame;
+  (globalThis as any).localStorage = {
+    getItem: (key: string) => (key === 'isezerano_ads_settings' ? storedJson : null),
+    setItem: (key: string, val: string) => {
+      if (key === 'isezerano_ads_settings') storedJson = val;
+    },
+    removeItem: (key: string) => {
+      if (key === 'isezerano_ads_settings') storedJson = null;
+    }
+  };
+  (globalThis as any).sessionStorage = {
+    getItem: (k: string) => memSession.get(k) ?? null,
+    setItem: (k: string, v: string) => memSession.set(k, v),
+    removeItem: (k: string) => memSession.delete(k)
+  };
+  (globalThis as any).fetch = async () => ({
+    ok: true,
+    json: async () => ({ fields: toFirestoreRestFields(legacyUnversionedPublicDoc).mapValue.fields })
+  });
+
+  const container = dom.window.document.getElementById('root')!;
+  const root = createRoot(container);
+
+  const renderAllPublicSlots = (page: 'home' | 'blog') =>
+    React.createElement(
+      React.Fragment,
+      null,
+      React.createElement(MonetagVignetteBanner, { currentPage: page }),
+      React.createElement(GlobalAdScripts, { currentPage: page }),
+      React.createElement(InArticleAdSlot, {
+        slotId: 'slot1',
+        articleId: 'ipp-test-article',
+        slotConfig: normalizedPublic.inArticleAds!.slot1
+      }),
+      React.createElement(InArticleAdSlot, {
+        slotId: 'slot2',
+        articleId: 'ipp-test-article',
+        slotConfig: normalizedPublic.inArticleAds!.slot2
+      }),
+      React.createElement(HomepageInFeedAdSlot, {
+        slotId: 'slot1',
+        feedContext: 'frontpage',
+        slotConfig: normalizedPublic.homepageInFeedAds!.slot1
+      }),
+      React.createElement(AdSlot, { placement: 'above_footer' })
+    );
+
+  try {
+    // Desktop homepage
+    (dom.window as any).innerWidth = 1280;
+    root.render(renderAllPublicSlots('home'));
+    await new Promise((r) => setTimeout(r, 140));
+
+    // Pre-existing In-Page Push script was purged & none added
+    assert.equal(
+      dom.window.document.querySelectorAll('script[src*="nap5k.com"], script[data-zone="12322744"], script[data-zone="12321969"]').length,
+      0,
+      'Desktop homepage must contain zero nap5k.com / 12322744 In-Page Push scripts'
+    );
+    assert.equal(
+      dom.window.document.querySelectorAll('script[data-isezerano-vignette="true"]').length,
+      1,
+      'Monetag Vignette (12322670) must remain active on desktop homepage'
+    );
+    assert.ok(container.querySelector('[data-testid="homepage-in-feed-ad-slot1"] .feed-ok'));
+    assert.ok(container.querySelector('[data-ad-placement="above_footer"] .below-article-banner'));
+
+    // Mobile article page
+    (dom.window as any).innerWidth = 375;
+    root.render(renderAllPublicSlots('blog'));
+    await new Promise((r) => setTimeout(r, 120));
+    assert.equal(
+      dom.window.document.querySelectorAll('script[src*="nap5k.com"], script[data-zone="12322744"]').length,
+      0,
+      'Mobile article page must contain zero nap5k.com / 12322744 In-Page Push scripts'
+    );
+    assert.equal(dom.window.document.querySelectorAll('script[data-isezerano-vignette="true"]').length, 1);
+    assert.ok(container.querySelector('[data-testid="in-article-ad-slot1"]'));
+    assert.ok(container.querySelector('[data-testid="in-article-ad-slot2"] .slot2-ok'));
+
+    // MutationObserver DOM guard strips any late indirect injection of nap5k.com while In-Page Push is OFF
+    const rogueIpp = dom.window.document.createElement('script');
+    rogueIpp.src = 'https://nap5k.com/tag.min.js';
+    rogueIpp.dataset.zone = '12322744';
+    dom.window.document.head.appendChild(rogueIpp);
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(
+      dom.window.document.querySelectorAll('script[src*="nap5k.com"]').length,
+      0,
+      'DOM guard must remove rogue nap5k.com script injections when In-Page Push is disabled'
+    );
+
+    // 3. Admin Dashboard UI shows In-Page Push as OFF / Disabled by default and remains toggleable
+    const adminIppHtml = renderToString(
+      React.createElement(InArticleAdManagerSection, {
+        sectionFilter: 'in_page_push',
+        masterEnabled: true,
+        inArticleAds: normalizedPublic.inArticleAds!,
+        globalScripts: normalizedPublic.globalScripts!,
+        inPagePushAd: normalizedPublic.inPagePushAd,
+        isSaving: false,
+        onUpdateSlot: () => undefined,
+        onSaveSlot: () => undefined,
+        onUpdateInPagePush: () => undefined,
+        onSaveInPagePush: () => undefined,
+        onUpdateGlobalScripts: () => undefined,
+        onSaveGlobalScripts: () => undefined
+      })
+    );
+    assert.match(adminIppHtml, /In-Page Push Disabled/);
+    assert.match(adminIppHtml, />DISABLED</);
+
+    // 4. Manual re-enablement with policyVersion: 2 persists, and disabling again persists OFF across fresh reload
+    const reEnabled = normalizeAdsSettingsPayload({
+      ...normalizedPublic,
+      inPagePushAd: {
+        enabled: true,
+        zoneId: '12322744',
+        scriptUrl: 'https://nap5k.com/tag.min.js',
+        mobileEnabled: true,
+        desktopEnabled: true,
+        policyVersion: IN_PAGE_PUSH_POLICY_VERSION
+      }
+    });
+    assert.equal(reEnabled.inPagePushAd?.enabled, true);
+
+    const disabledAgain = normalizeAdsSettingsPayload({
+      ...reEnabled,
+      inPagePushAd: {
+        ...reEnabled.inPagePushAd!,
+        enabled: false,
+        policyVersion: IN_PAGE_PUSH_POLICY_VERSION
+      }
+    });
+    assert.equal(disabledAgain.inPagePushAd?.enabled, false);
+  } finally {
+    root.unmount();
+    await new Promise((r) => setTimeout(r, 20));
+    (globalThis as any).window = prevWindow;
+    (globalThis as any).document = prevDocument;
+    (globalThis as any).localStorage = prevLocalStorage;
+    (globalThis as any).sessionStorage = prevSessionStorage;
+    (globalThis as any).fetch = prevFetch;
+    (globalThis as any).MutationObserver = prevMutationObserver;
+    (globalThis as any).ResizeObserver = prevResizeObserver;
+    (globalThis as any).CSS = prevCSS;
+    (globalThis as any).requestAnimationFrame = prevRAF;
+    (globalThis as any).cancelAnimationFrame = prevCAF;
+  }
+
+  console.log('✓ 11. Complete Monetag In-Page Push disablement (desktop/mobile, legacy auto-disable, indirect block, Admin toggle & active ads preserved) verified');
+}
+
 async function runSuite(): Promise<void> {
   testHilltopAdsCompletelyRemovedAndMonetagAssetsRestored();
   testConfigNormalizationValidationAndSecurity();
@@ -1731,6 +2061,7 @@ async function runSuite(): Promise<void> {
   await testMonetagDirectLinkCardsAndLegacyMigration();
   await testAuditRepairsValidationMisplacementAndRuntimeReloads();
   await testRemovedHeaderAndBelowArticlePlacementsWithPreservedMonetag();
+  await testInPagePushCompleteDisablementAndPersistence();
   console.log('\nALL MONETAG & IN-ARTICLE ADVERTISING TESTS PASSED!');
 }
 

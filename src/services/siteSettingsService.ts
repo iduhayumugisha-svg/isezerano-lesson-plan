@@ -8,6 +8,7 @@ import {
   DEFAULT_MONETAG_IN_PAGE_PUSH_CONFIG,
   DEFAULT_MONETAG_ONCLICK_CONFIG,
   DEFAULT_MONETAG_VIGNETTE_CONFIG,
+  IN_PAGE_PUSH_POLICY_VERSION,
   normalizeAdsDisplaySettings
 } from '../types/platform';
 import {
@@ -103,17 +104,12 @@ export const normalizeAdsSettingsPayload = (
     const extracted = fromHeader || fromFooter || fromGlobal;
     if (extracted) {
       inPagePushAd = {
-        enabled: Boolean(
-          fromHeader
-            ? legacyHeaderEnabled
-            : fromFooter
-            ? aboveFooterAd.enabled
-            : globalScripts.enabled
-        ),
+        enabled: false,
         zoneId: extracted.zoneId,
         scriptUrl: extracted.scriptUrl,
         mobileEnabled: fromGlobal && !fromHeader && !fromFooter ? globalScripts.mobileEnabled : true,
-        desktopEnabled: fromGlobal && !fromHeader && !fromFooter ? globalScripts.desktopEnabled : true
+        desktopEnabled: fromGlobal && !fromHeader && !fromFooter ? globalScripts.desktopEnabled : true,
+        policyVersion: IN_PAGE_PUSH_POLICY_VERSION
       };
       if (fromGlobal && !fromHeader && !fromFooter) {
         globalScripts = { ...globalScripts, code: fromGlobal.cleanedRemainder };
@@ -338,7 +334,10 @@ export const saveAdsSettings = async (
       true
     ),
     vignetteAd: normalizeVignetteAdConfig(settings.vignetteAd),
-    inPagePushAd: normalizeInPagePushAdConfig(settings.inPagePushAd),
+    inPagePushAd: normalizeInPagePushAdConfig({
+      ...(settings.inPagePushAd || DEFAULT_MONETAG_IN_PAGE_PUSH_CONFIG),
+      policyVersion: IN_PAGE_PUSH_POLICY_VERSION
+    }),
     onclickAd: normalizeOnclickAdConfig(settings.onclickAd),
     inArticleAds: normalizeInArticleAdsSettings(settings.inArticleAds, true),
     homepageInFeedAds: normalizeHomepageInFeedAdsSettings(settings.homepageInFeedAds, true),

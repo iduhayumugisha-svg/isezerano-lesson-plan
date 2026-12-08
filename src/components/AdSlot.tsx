@@ -15,6 +15,7 @@ import {
   extractBareSafeDirectLinkUrl,
   hasRenderableAdCode,
   installIntrusivePopunderDomGuard,
+  isInPagePushScriptElement,
   isIntrusivePopunderElement,
   isPlaceholderAdImageUrl,
   isSafeAdAssetOrClickUrl,
@@ -60,7 +61,7 @@ function buildExecutableScriptElement(
     onExternalError?: (src: string) => void;
   }
 ): HTMLScriptElement | null {
-  if (isIntrusivePopunderElement(oldScript)) {
+  if (isIntrusivePopunderElement(oldScript) || isInPagePushScriptElement(oldScript)) {
     return null;
   }
   const src = oldScript.getAttribute('src')?.trim() || '';

@@ -36,6 +36,7 @@ import {
   GlobalAdScriptConfig,
   HomepageInFeedAdSlotConfig,
   HomepageInFeedAdSlotKey,
+  IN_PAGE_PUSH_POLICY_VERSION,
   InArticleAdSlotConfig,
   InArticleAdSlotKey,
   MonetagInPagePushConfig,
@@ -240,7 +241,8 @@ export const AdsManager: React.FC = () => {
       ...prev,
       inPagePushAd: {
         ...normalizeInPagePushAdConfig(prev.inPagePushAd),
-        ...patch
+        ...patch,
+        policyVersion: IN_PAGE_PUSH_POLICY_VERSION
       }
     }));
   };
@@ -463,11 +465,10 @@ export const AdsManager: React.FC = () => {
       ...settings,
       inPagePushAd: {
         ...currentInPagePushAd,
-        enabled: true,
+        enabled: false,
+        policyVersion: IN_PAGE_PUSH_POLICY_VERSION,
         zoneId: extracted.zoneId || VERIFIED_MONETAG_PRESETS.inPagePush.zoneId,
-        scriptUrl: extracted.scriptUrl || VERIFIED_MONETAG_PRESETS.inPagePush.scriptUrl,
-        mobileEnabled: true,
-        desktopEnabled: true
+        scriptUrl: extracted.scriptUrl || VERIFIED_MONETAG_PRESETS.inPagePush.scriptUrl
       },
       aboveFooterAd: {
         ...settings.aboveFooterAd,
@@ -531,7 +532,7 @@ export const AdsManager: React.FC = () => {
     currentInPagePushAd.enabled &&
       currentInPagePushAd.zoneId &&
       currentInPagePushAd.scriptUrl &&
-      isSafeAdScriptUrl(currentInPagePushAd.scriptUrl)
+      isSafeAdScriptUrl(currentInPagePushAd.scriptUrl, { allowAuthorizedInPagePush: true })
   );
   const readyInArticleSlots = (['slot1', 'slot2', 'slot3'] as const).filter((k) =>
     isInArticleSlotRenderable(currentInArticleAds[k])
@@ -761,7 +762,9 @@ export const AdsManager: React.FC = () => {
                     : 'bg-slate-200 text-slate-700'
                 }`}
               >
-                {inPagePushConfigReady
+                {!currentInPagePushAd.enabled
+                  ? 'DISABLED (OFF)'
+                  : inPagePushConfigReady
                   ? settings.masterEnabled
                     ? 'Config Saved'
                     : 'Paused (Master OFF)'
@@ -849,7 +852,7 @@ export const AdsManager: React.FC = () => {
             {misplacedAds.inPagePushInFooter && (
               <li className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-white/80 border border-amber-200">
                 <span>
-                  <strong>In-Page Push Pasted in Banner Slot:</strong> Monetag In-Page Push (<code className="font-mono font-bold">{misplacedAds.inPagePushInFooter.zoneId || '12322744'}</code>) was pasted into the Footer box, creating a blank box while In-Page Push remained disabled.
+                  <strong>In-Page Push Pasted in Banner Slot:</strong> Monetag In-Page Push (<code className="font-mono font-bold">{misplacedAds.inPagePushInFooter.zoneId || '12322744'}</code>) was pasted into the Footer box. Clear it from the Footer slot while keeping In-Page Push disabled.
                 </span>
                 <button
                   type="button"
@@ -858,7 +861,7 @@ export const AdsManager: React.FC = () => {
                   data-testid="ads-move-inpage-push-btn"
                   className="px-3 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-600 text-white font-bold text-xs cursor-pointer shrink-0 disabled:opacity-50"
                 >
-                  Move to Section 2 (In-Page Push) &amp; Save
+                  Remove from Footer Banner &amp; Save
                 </button>
               </li>
             )}

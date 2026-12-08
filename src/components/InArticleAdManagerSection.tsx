@@ -25,6 +25,7 @@ import {
   DEFAULT_MONETAG_ONCLICK_CONFIG,
   GlobalAdScriptConfig,
   IN_ARTICLE_PARAGRAPH_LIMITS,
+  IN_PAGE_PUSH_POLICY_VERSION,
   InArticleAdFormat,
   InArticleAdSlotConfig,
   InArticleAdSlotKey,
@@ -242,7 +243,7 @@ export const InArticleAdManagerSection: React.FC<InArticleAdManagerSectionProps>
   const inPagePushReady = Boolean(
     inPagePushAd.enabled &&
       inPagePushAd.scriptUrl &&
-      isSafeAdScriptUrl(inPagePushAd.scriptUrl) &&
+      isSafeAdScriptUrl(inPagePushAd.scriptUrl, { allowAuthorizedInPagePush: true }) &&
       (inPagePushAd.desktopEnabled || inPagePushAd.mobileEnabled)
   );
   const inPagePushNeedsConfig = inPagePushAd.enabled && !inPagePushValidation.isValid;
@@ -265,7 +266,7 @@ export const InArticleAdManagerSection: React.FC<InArticleAdManagerSectionProps>
 
   const handleApplyInPageSnippet = () => {
     if (!onUpdateInPagePush) return;
-    const parsed = parseMonetagScriptSnippet(inPageSnippetDraft);
+    const parsed = parseMonetagScriptSnippet(inPageSnippetDraft, { allowAuthorizedInPagePush: true });
     if (!parsed.isValid) {
       setInPageValidationError(parsed.error || 'Could not extract Zone ID and Script URL.');
       return;
@@ -362,7 +363,10 @@ export const InArticleAdManagerSection: React.FC<InArticleAdManagerSectionProps>
               type="button"
               onClick={() => {
                 setInPageValidationError(null);
-                onUpdateInPagePush({ enabled: !inPagePushAd.enabled });
+                onUpdateInPagePush({
+                  enabled: !inPagePushAd.enabled,
+                  policyVersion: IN_PAGE_PUSH_POLICY_VERSION
+                });
               }}
               data-testid="ads-in-page-push-enable-toggle"
               className={`px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center space-x-1.5 transition-all cursor-pointer self-start sm:self-center shrink-0 ${
@@ -911,6 +915,7 @@ export const InArticleAdManagerSection: React.FC<InArticleAdManagerSectionProps>
           </div>
 
           {(globalAnalysis.hasIntrusivePopunder ||
+            globalAnalysis.hasInPagePushScript ||
             globalAnalysis.hasUnsafeUrls ||
             globalAnalysis.hasBareJavaScript) && (
             <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-[11px] text-rose-800 flex items-start gap-2">
@@ -1547,6 +1552,7 @@ const InArticleSlotCard: React.FC<InArticleSlotCardProps> = ({
           )}
 
           {(analysis.hasIntrusivePopunder ||
+            analysis.hasInPagePushScript ||
             analysis.hasUnsafeUrls ||
             analysis.hasBareJavaScript) && (
             <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-[11px] text-rose-800 flex flex-wrap items-center justify-between gap-2">
