@@ -383,6 +383,18 @@ class FirestoreRulesEngine {
     );
   }
 
+  public canUploadHeaderVideo(
+    auth: AuthContext | null,
+    contentType: string,
+    sizeBytes: number
+  ): boolean {
+    return (
+      this.isAdmin(auth) &&
+      /^video\/(mp4|webm|quicktime)$/.test(contentType) &&
+      sizeBytes < 25 * 1024 * 1024
+    );
+  }
+
 }
 
 export function runSecurityAuditTests() {
@@ -869,6 +881,16 @@ export function runSecurityAuditTests() {
   assert('Verified Admin CAN upload valid post image (<15MB)', engine.canUploadStorageMedia(admin, 'image/jpeg', 500_000, 15 * 1024 * 1024));
   assert('Random authenticated Google user CANNOT upload to Storage', !engine.canUploadStorageMedia(randomGoogleUser, 'image/jpeg', 500_000, 15 * 1024 * 1024));
   assert('Attacker with spoofed token.admin claim CANNOT upload to Storage', !engine.canUploadStorageMedia(maliciousAdminClaim, 'image/jpeg', 500_000, 15 * 1024 * 1024));
+  assert(
+    'storage.rules permits verified Admin video uploads (mp4/webm/quicktime < 25MB) under website_assets/header-videos/ and rejects non-admin/oversized/invalid formats',
+    storageRulesSrc.includes('match /website_assets/header-videos/{allPaths=**}') &&
+      storageRulesSrc.includes("video/(mp4|webm|quicktime)") &&
+      engine.canUploadHeaderVideo(admin, 'video/mp4', 5 * 1024 * 1024) &&
+      engine.canUploadHeaderVideo(admin, 'video/webm', 5 * 1024 * 1024) &&
+      !engine.canUploadHeaderVideo(randomGoogleUser, 'video/mp4', 5 * 1024 * 1024) &&
+      !engine.canUploadHeaderVideo(admin, 'video/mp4', 26 * 1024 * 1024) &&
+      !engine.canUploadHeaderVideo(admin, 'application/x-msdownload', 5000)
+  );
 
   // 6. Removed Mini Shop / Top Showcase Collection Default-Deny & AppSettings Isolation
   console.log('\n--- 6. REMOVED MINI SHOP SHOWCASE DEFAULT-DENY & SETTINGS ISOLATION ---');

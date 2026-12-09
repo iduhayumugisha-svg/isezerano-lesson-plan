@@ -37,14 +37,31 @@ import {
   initFirestoreAsync,
   getFirebaseAuthAsync,
   getFirebaseAppAsync,
+  getFirebaseConfig,
   CANONICAL_FIREBASE_CONFIG
 } from '../config/firebase';
 import { isAuthorizedAdminEmail } from '../context/AuthContext';
 
 const DESIGN_STORAGE_KEY = 'isezerano_website_design';
 
-// Cache session flag when Storage bucket is confirmed unprovisioned (404) so uploads save instantly to Firestore
-let logoStorageBucketUnavailable = false;
+// Cache unavailable buckets by bucket name with short TTL so switching/provisioning Storage recovers cleanly
+const unavailableStorageBuckets = new Map<string, number>();
+
+const resolveConfiguredStorageBucket = (): string => {
+  const cfg = getFirebaseConfig();
+  const raw = (cfg.storageBucket || CANONICAL_FIREBASE_CONFIG.storageBucket || 'isezerano-news.firebasestorage.app').trim();
+  return raw.replace(/^gs:\/\//i, '').replace(/\/+$/, '');
+};
+
+const isBucketRecentlyUnavailable = (bucketName: string): boolean => {
+  const ts = unavailableStorageBuckets.get(bucketName);
+  if (!ts) return false;
+  if (Date.now() - ts > 60_000) {
+    unavailableStorageBuckets.delete(bucketName);
+    return false;
+  }
+  return true;
+};
 
 /**
  * Recursively removes keys with `undefined` values so Firestore setDoc never rejects payloads.
@@ -472,21 +489,38 @@ export const saveWebsiteDesignSettings = async (
 
   let payload = buildPayload(updatedHistory);
   try {
-    // Strip large embedded data-URI logos from older history snapshots first if needed
+    // Strip large embedded data-URI logos & video posters from older history snapshots first if needed
     if (JSON.stringify(payload).length > 680_000) {
       updatedHistory = updatedHistory.map((ver, idx) => {
         if (idx === 0) return ver;
         const logoUrl = ver?.snapshot?.logo?.logoUrl;
-        if (typeof logoUrl === 'string' && logoUrl.startsWith('data:') && logoUrl.length > 4096) {
-          return {
-            ...ver,
-            snapshot: {
-              ...ver.snapshot,
-              logo: { ...ver.snapshot.logo, logoUrl: '' }
-            }
-          };
-        }
-        return ver;
+        const trimmedLogo =
+          typeof logoUrl === 'string' && logoUrl.startsWith('data:') && logoUrl.length > 4096
+            ? ''
+            : logoUrl;
+        const hdEls = ver?.snapshot?.headerDesigner?.elements;
+        const trimmedHd =
+          ver?.snapshot?.headerDesigner && Array.isArray(hdEls)
+            ? {
+                ...ver.snapshot.headerDesigner,
+                elements: hdEls.map((el) =>
+                  el.type === 'video' &&
+                  typeof el.props?.posterUrl === 'string' &&
+                  el.props.posterUrl.startsWith('data:') &&
+                  el.props.posterUrl.length > 4096
+                    ? { ...el, props: { ...el.props, posterUrl: '' } }
+                    : el
+                )
+              }
+            : ver.snapshot.headerDesigner;
+        return {
+          ...ver,
+          snapshot: {
+            ...ver.snapshot,
+            logo: { ...ver.snapshot.logo, logoUrl: trimmedLogo },
+            ...(trimmedHd ? { headerDesigner: trimmedHd } : {})
+          }
+        };
       });
       payload = buildPayload(updatedHistory);
     }
@@ -729,7 +763,7 @@ export const uploadAndSaveWebsiteLogo = async (
   }
 
   const app = await getFirebaseAppAsync();
-  const bucketName = CANONICAL_FIREBASE_CONFIG.storageBucket || 'isezerano-news.firebasestorage.app';
+  const bucketName = resolveConfiguredStorageBucket();
 
   const rawExt = file.name.split('.').pop()?.toLowerCase() || 'png';
   const cleanExt = rawExt === 'jpeg' ? 'jpg' : rawExt;
@@ -741,8 +775,8 @@ export const uploadAndSaveWebsiteLogo = async (
   let isFallbackDataUri = false;
   let storageErrorNotice: string | null = null;
 
-  // 3. Attempt Firebase Storage if not already confirmed unprovisioned in this session
-  if (app && !logoStorageBucketUnavailable) {
+  // 3. Attempt Firebase Storage if not recently confirmed unprovisioned
+  if (app && !isBucketRecentlyUnavailable(bucketName)) {
     try {
       onProgress?.({
         percent: 25,
@@ -788,7 +822,7 @@ export const uploadAndSaveWebsiteLogo = async (
         message: 'Cloud Storage upload successful. Saving logo to Firestore...'
       });
     } catch (storageErr: any) {
-      logoStorageBucketUnavailable = true;
+      unavailableStorageBuckets.set(bucketName, Date.now());
       const errCode = storageErr?.code || 'storage/error';
       if (errCode === 'storage/bucket-not-found' || storageErr?.status === 404) {
         storageErrorNotice = `Cloud Storage bucket "${bucketName}" is not provisioned. Saving compressed logo directly to Cloud Firestore.`;
@@ -1024,10 +1058,10 @@ export const uploadHeaderDesignerAsset = async (
   const auth = await getFirebaseAuthAsync();
   const currentUser = auth?.currentUser;
   const app = await getFirebaseAppAsync();
-  const bucketName = CANONICAL_FIREBASE_CONFIG.storageBucket || 'isezerano-news.firebasestorage.app';
+  const bucketName = resolveConfiguredStorageBucket();
 
   // Require authorized Admin session before attempting Firebase Storage write
-  if (app && currentUser && isAuthorizedAdminEmail(currentUser.email) && !logoStorageBucketUnavailable) {
+  if (app && currentUser && isAuthorizedAdminEmail(currentUser.email) && !isBucketRecentlyUnavailable(bucketName)) {
     try {
       const safeStem = suggestedName.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 28) || 'header';
       const storagePath = `website_assets/header-assets/${safeStem}_${Date.now()}_${Math.random()
@@ -1058,7 +1092,7 @@ export const uploadHeaderDesignerAsset = async (
       return { success: true, url: downloadUrl, isStorage: true };
     } catch (err: any) {
       if (err?.code === 'storage/bucket-not-found' || err?.status === 404) {
-        logoStorageBucketUnavailable = true;
+        unavailableStorageBuckets.set(bucketName, Date.now());
       }
       // Fall through only to strictly compact (<110KB) fallback below
     }
@@ -1188,7 +1222,7 @@ export const uploadHeaderVideoAsset = async (
   const auth = await getFirebaseAuthAsync();
   const currentUser = auth?.currentUser;
   const app = await getFirebaseAppAsync();
-  const bucketName = CANONICAL_FIREBASE_CONFIG.storageBucket || 'isezerano-news.firebasestorage.app';
+  const bucketName = resolveConfiguredStorageBucket();
 
   if (!currentUser || !isAuthorizedAdminEmail(currentUser.email)) {
     const posterUrl = await posterPromise;
@@ -1197,11 +1231,12 @@ export const uploadHeaderVideoAsset = async (
       posterUrl,
       mimeType: mime,
       code: 'auth/required',
-      error: 'Administrator authentication (twizerefelix90@gmail.com) is required to upload persistent videos to Firebase Storage.'
+      error:
+        'Administrator Google sign-in (twizerefelix90@gmail.com) is required to upload videos to Firebase Storage.'
     };
   }
 
-  if (app && !logoStorageBucketUnavailable) {
+  if (app) {
     try {
       const safeStem = suggestedName.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 28) || 'header_vid';
       const storagePath = `website_assets/header-videos/${safeStem}_${Date.now()}_${Math.random()
@@ -1210,8 +1245,8 @@ export const uploadHeaderVideoAsset = async (
       const { getStorage, ref, uploadBytes, getDownloadURL } = await import('firebase/storage');
       const storage = getStorage(app, `gs://${bucketName}`);
       try {
-        storage.maxUploadRetryTime = 8000;
-        storage.maxOperationRetryTime = 8000;
+        storage.maxUploadRetryTime = 6000;
+        storage.maxOperationRetryTime = 6000;
       } catch {
         // ignore
       }
@@ -1225,13 +1260,18 @@ export const uploadHeaderVideoAsset = async (
         }
       });
       const timeoutPromise = new Promise<never>((_, reject) => {
-        setTimeout(() => reject(new Error('Video Storage upload timed out.')), 8000);
+        setTimeout(() => {
+          const timeoutErr: any = new Error('Video Storage upload timed out.');
+          timeoutErr.code = 'storage/timeout';
+          reject(timeoutErr);
+        }, 12000);
       });
       const uploadRes = await Promise.race([uploadPromise, timeoutPromise]);
       const [downloadUrl, posterUrl] = await Promise.all([
         getDownloadURL(uploadRes.ref),
         posterPromise
       ]);
+      unavailableStorageBuckets.delete(bucketName);
       return {
         success: true,
         url: downloadUrl,
@@ -1241,26 +1281,38 @@ export const uploadHeaderVideoAsset = async (
       };
     } catch (err: any) {
       const posterUrl = await posterPromise;
-      if (err?.code === 'storage/bucket-not-found' || err?.status === 404) {
-        logoStorageBucketUnavailable = true;
+      const errCode = String(err?.code || '');
+      const errMsg = String(err?.message || '');
+      const isBucketMissing =
+        errCode === 'storage/bucket-not-found' ||
+        err?.status === 404 ||
+        /bucket.*not\s*found|not\s*exist|404/i.test(errMsg);
+      if (isBucketMissing) {
+        unavailableStorageBuckets.set(bucketName, Date.now());
+        return {
+          success: false,
+          posterUrl,
+          mimeType: mime,
+          code: 'storage/bucket-not-found',
+          error: `Video could not be saved permanently because Firebase Storage bucket "${bucketName}" is not provisioned (HTTP 404). Enable Firebase Storage in Firebase Console and deploy storage.rules, or use "Video URL" with a hosted HTTPS MP4/WebM or YouTube/Vimeo link.`
+        };
       }
-      if (err?.code === 'storage/unauthorized') {
+      if (errCode === 'storage/unauthorized' || /unauthorized|permission/i.test(errMsg)) {
         return {
           success: false,
           posterUrl,
           mimeType: mime,
           code: 'storage/unauthorized',
           error:
-            'Video plays in local editor preview, but Firebase Storage rules currently permit images only under website_assets/. To publish uploaded video files globally, either allow video/* on website_assets/header-videos/ in Storage rules or use a hosted HTTPS MP4/WebM/YouTube/Vimeo URL.'
+            'Firebase Storage blocked the video upload (storage/unauthorized). Deploy storage.rules allowing video/mp4, video/webm, and video/quicktime under website_assets/header-videos/, or use "Video URL" with a hosted HTTPS MP4/WebM or YouTube/Vimeo link.'
         };
       }
       return {
         success: false,
         posterUrl,
         mimeType: mime,
-        code: err?.code || 'storage/upload-failed',
-        error:
-          'Video plays in current preview session, but Cloud Storage is unavailable for video upload. Paste a hosted HTTPS MP4/WebM/YouTube/Vimeo URL to save permanently across visitors.'
+        code: errCode || 'storage/upload-failed',
+        error: `Cloud Storage video upload failed (${errMsg || 'network or server error'}). Check Firebase Storage configuration or use "Video URL" with a hosted HTTPS MP4/WebM or YouTube/Vimeo link.`
       };
     }
   }
@@ -1270,9 +1322,9 @@ export const uploadHeaderVideoAsset = async (
     success: false,
     posterUrl,
     mimeType: mime,
-    code: 'storage/bucket-not-found',
+    code: 'storage/not-configured',
     error:
-      'Video plays in current preview session, but Cloud Storage bucket is unavailable. Use a hosted HTTPS MP4/WebM/YouTube/Vimeo URL to publish to all visitors.'
+      'Firebase app is not initialized for Storage upload. Configure Firebase settings or use "Video URL" with a hosted HTTPS MP4/WebM/YouTube/Vimeo link.'
   };
 };
 

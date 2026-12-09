@@ -38,10 +38,14 @@ import {
   saveHeaderDesignerSessionDraft
 } from '../src/utils/headerDesignerUtils';
 import {
+  VIDEO_CLIPBOARD_REFERENCE_MESSAGE,
   dataUriToImageFile,
+  dataUriToVideoFile,
+  detectVideoClipboardReference,
   extractClipboardPayloadFromDataTransfer,
   resolveSafeVideoInputUrl,
   sanitizeClipboardUrl,
+  sanitizePastedHtmlDetailed,
   sanitizePastedHtmlToBlocks,
   validateClipboardImageFile,
   validateClipboardVideoFile
@@ -903,6 +907,199 @@ async function test20_HeaderVideoRendererDirectAndEmbedDom() {
   (globalThis as any).fetch = prevFetch;
 }
 
+function test21_ClipboardVideoCodecsDataUriHtmlWrapperAndReferenceRejection() {
+  const { dom } = setupDom();
+  const FileCtor = dom.window.File;
+
+  // 1. Video File with codec parameter (video/webm;codecs=vp8) validates & extracts cleanly
+  const webmFile = new FileCtor([new Uint8Array([26, 69, 223, 163, 1, 2, 3])], '', {
+    type: 'video/webm; codecs="vp8"'
+  });
+  const dtBinary = {
+    items: [{ kind: 'file', type: 'video/webm; codecs="vp8"', getAsFile: () => webmFile }],
+    files: [webmFile],
+    getData: () => ''
+  } as unknown as DataTransfer;
+  const binPayload = extractClipboardPayloadFromDataTransfer(dtBinary);
+  assert.equal(binPayload.videoFiles.length, 1, 'Binary video with codecs param must be extracted');
+  assert.equal(binPayload.videoFiles[0].type, 'video/webm');
+  assert.equal(binPayload.rejectedReasons.length, 0);
+
+  // 2. Wrapped HTML <video> inside <div>/<figure> + Firebase Storage download URL with %2F
+  const storageUrl =
+    'https://firebasestorage.googleapis.com/v0/b/isezerano-news.firebasestorage.app/o/website_assets%2Fheader-videos%2Fclip_123.webm?alt=media&token=testtoken';
+  const wrappedHtml = `<figure class="clip"><div><video src="${storageUrl}" title="Promo"></video></div></figure>`;
+  const htmlDetailed = sanitizePastedHtmlDetailed(wrappedHtml);
+  assert.equal(htmlDetailed.blocks.length, 1, 'Wrapped <video> inside <figure><div> must not be dropped');
+  assert.equal(htmlDetailed.blocks[0].kind, 'video');
+  if (htmlDetailed.blocks[0].kind === 'video') {
+    assert.equal(htmlDetailed.blocks[0].src, storageUrl);
+    assert.equal(htmlDetailed.blocks[0].mimeType, 'video/webm');
+  }
+
+  // 3. data:video/mp4 base64 conversion
+  const b64Mp4 = Buffer.from([0, 0, 0, 24, 102, 116, 121, 112, 109, 112, 52, 50]).toString('base64');
+  const dataHtml = `<video><source src="data:video/mp4;base64,${b64Mp4}" type="video/mp4" /></video>`;
+  const dataDetailed = sanitizePastedHtmlDetailed(dataHtml);
+  assert.equal(dataDetailed.blocks.length, 1);
+  assert.equal(dataDetailed.blocks[0].kind, 'video');
+  if (dataDetailed.blocks[0].kind === 'video') {
+    assert.equal(dataDetailed.blocks[0].isDataUri, true);
+    const converted = dataUriToVideoFile(dataDetailed.blocks[0].src, 'inline-clip');
+    assert.ok(converted && converted.type === 'video/mp4' && converted.size > 0);
+  }
+
+  // 4. Reference-only clipboard payloads MUST reject clearly with ZERO fake video/text elements
+  const refCases: Array<{ label: string; dt: DataTransfer }> = [
+    {
+      label: 'file:// URI list',
+      dt: {
+        items: [],
+        files: [],
+        getData: (t: string) => (t === 'text/uri-list' ? 'file:///Users/felix/Movies/intro.mp4' : '')
+      } as unknown as DataTransfer
+    },
+    {
+      label: 'external blob: plain text',
+      dt: {
+        items: [],
+        files: [],
+        getData: (t: string) => (t === 'text/plain' ? 'blob:https://tiktok.com/abc-123' : '')
+      } as unknown as DataTransfer
+    },
+    {
+      label: 'HTML <video src="blob:..."> stream',
+      dt: {
+        items: [],
+        files: [],
+        getData: (t: string) =>
+          t === 'text/html' ? '<div><video src="blob:https://x.com/999-888"></video></div>' : ''
+      } as unknown as DataTransfer
+    },
+    {
+      label: 'bare filename intro.mp4',
+      dt: {
+        items: [],
+        files: [],
+        getData: (t: string) => (t === 'text/plain' ? 'intro.mp4' : '')
+      } as unknown as DataTransfer
+    },
+    {
+      label: 'Windows path C:\\Videos\\promo.mp4',
+      dt: {
+        items: [],
+        files: [],
+        getData: (t: string) => (t === 'text/plain' ? 'C:\\Users\\felix\\Videos\\promo.mp4' : '')
+      } as unknown as DataTransfer
+    },
+    {
+      label: 'Blocked OS file item (getAsFile returns null)',
+      dt: {
+        items: [{ kind: 'file', type: 'video/mp4', getAsFile: () => null }],
+        files: [],
+        getData: () => ''
+      } as unknown as DataTransfer
+    }
+  ];
+
+  for (const rc of refCases) {
+    const parsed = extractClipboardPayloadFromDataTransfer(rc.dt);
+    assert.equal(parsed.videoFiles.length, 0, `${rc.label}: must not fabricate binary file`);
+    assert.equal(parsed.blocks.length, 0, `${rc.label}: must not create fake empty video or text block`);
+    assert.ok(parsed.rejectedReasons.length > 0, `${rc.label}: must produce explicit error reason`);
+    assert.equal(
+      parsed.rejectedReasons[0],
+      VIDEO_CLIPBOARD_REFERENCE_MESSAGE,
+      `${rc.label}: must explain browser clipboard reference limitation`
+    );
+  }
+
+  assert.equal(detectVideoClipboardReference('https://isezerano.online/about'), null);
+}
+
+async function test22_PublishedFirebaseStorageVideoSurvivesNormalizationAndRendersPublicHeader() {
+  const { ls } = setupDom();
+  ls.clear();
+  const prevFetch = globalThis.fetch;
+  (globalThis as any).fetch = async () => ({ ok: false, status: 404 });
+
+  const cfg = createDefaultHeaderDesignerConfig(DEFAULT_WEBSITE_DESIGN);
+  const vidEl = createHeaderElementFromType('video', cfg.rows[0].id, cfg.rows[0].columns[0].id);
+  const storageDownloadUrl =
+    'https://firebasestorage.googleapis.com/v0/b/isezerano-news.firebasestorage.app/o/website_assets%2Fheader-videos%2Fbreaking_clip.mp4?alt=media&token=perm-token-123';
+  vidEl.props = {
+    ...vidEl.props,
+    videoSourceType: 'direct',
+    videoUrl: storageDownloadUrl,
+    videoMimeType: 'video/mp4',
+    autoplay: true,
+    muted: true,
+    loop: true,
+    playsInline: true
+  };
+
+  const publishedPayload = normalizeWebsiteDesignPayload({
+    ...DEFAULT_WEBSITE_DESIGN,
+    headerDesigner: {
+      ...cfg,
+      enabled: true,
+      elements: [...cfg.elements, vidEl]
+    }
+  });
+
+  const persistedVid = publishedPayload.headerDesigner!.elements.find((e) => e.id === vidEl.id)!;
+  assert.equal(
+    persistedVid.props.videoUrl,
+    storageDownloadUrl,
+    'Permanent Firebase Storage video URL must survive design normalization without stripping'
+  );
+
+  // Persist to localStorage (simulating fresh visitor / page reload) and mount public WebsiteHeader
+  ls.setItem('isezerano_website_design', JSON.stringify(publishedPayload));
+
+  const rootEl = document.getElementById('root')!;
+  const root = createRoot(rootEl);
+
+  await new Promise<void>((resolve) => {
+    root.render(
+      React.createElement(
+        AuthProvider,
+        null,
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(
+            WebsiteDesignProvider,
+            null,
+            React.createElement(WebsiteHeader, {
+              currentPage: 'home',
+              onNavigate: () => {}
+            })
+          )
+        )
+      )
+    );
+    setTimeout(resolve, 60);
+  });
+
+  const publicVidWrap = document.querySelector(`[data-testid="public-header-el-${vidEl.id}"]`);
+  assert.ok(publicVidWrap, 'Published video wrapper must render in public WebsiteHeader');
+  const videoNode = publicVidWrap!.querySelector('video') as HTMLVideoElement | null;
+  assert.ok(videoNode, 'Public WebsiteHeader must render actual <video> element instead of placeholder');
+  assert.equal(videoNode!.getAttribute('src'), storageDownloadUrl);
+  assert.equal(videoNode!.autoplay, true);
+  assert.equal(videoNode!.muted, true);
+  assert.equal(videoNode!.loop, true);
+  assert.equal(videoNode!.playsInline, true);
+  assert.ok(
+    !document.body.textContent?.includes('Drop MP4 / Upload Video'),
+    'Public header must NEVER show editor placeholder text'
+  );
+
+  root.unmount();
+  (globalThis as any).fetch = prevFetch;
+}
+
 async function runAll() {
   test1_MoveLogoHorizontalAndVertical();
   test2_ResizeLogoEdgesAndCorners();
@@ -923,8 +1120,10 @@ async function runAll() {
   test18_VideoElementAutoplayDefaultsAndBlobCleanup();
   await test19_MobileIsezeranoNewsFullVisibilityAndTuning();
   await test20_HeaderVideoRendererDirectAndEmbedDom();
+  test21_ClipboardVideoCodecsDataUriHtmlWrapperAndReferenceRejection();
+  await test22_PublishedFirebaseStorageVideoSurvivesNormalizationAndRendersPublicHeader();
 
-  console.log('ALL VISUAL HEADER DESIGNER TESTS PASSED (20/20 scenarios)');
+  console.log('ALL VISUAL HEADER DESIGNER TESTS PASSED (22/22 scenarios)');
 }
 
 runAll().catch((err) => {

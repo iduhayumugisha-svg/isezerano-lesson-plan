@@ -85,6 +85,8 @@ interface HeaderDesignerInspectorProps {
   onUpdateRow: (rowId: string, updater: (row: HeaderDesignerRow) => HeaderDesignerRow) => void;
   onAddColumnToRow: (rowId: string) => void;
   onRemoveColumnFromRow: (rowId: string, columnId: string) => void;
+  onVideoUploadStateChange?: (elementId: string, uploading: boolean) => void;
+  onStatusNotice?: (notice: { type: 'success' | 'info' | 'error'; text: string }) => void;
 }
 
 export const HeaderDesignerInspector: React.FC<HeaderDesignerInspectorProps> = ({
@@ -103,7 +105,9 @@ export const HeaderDesignerInspector: React.FC<HeaderDesignerInspectorProps> = (
   onUpdateCanvas,
   onUpdateRow,
   onAddColumnToRow,
-  onRemoveColumnFromRow
+  onRemoveColumnFromRow,
+  onVideoUploadStateChange,
+  onStatusNotice
 }) => {
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [isUploadingImage, setIsUploadingImage] = useState(false);
@@ -196,10 +200,15 @@ export const HeaderDesignerInspector: React.FC<HeaderDesignerInspectorProps> = (
   const handleVideoFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file || !primary) return;
+    const targetId = primary.id;
+    const targetName = primary.name || 'header-video';
+    const previousProps = { ...primary.props };
     setVideoUploadNotice(null);
     const validation = validateClipboardVideoFile(file);
     if (!validation.valid) {
-      setVideoUploadNotice({ type: 'error', text: validation.error || 'Unsupported video file.' });
+      const errText = validation.error || 'Unsupported video file.';
+      setVideoUploadNotice({ type: 'error', text: errText });
+      onStatusNotice?.({ type: 'error', text: errText });
       e.target.value = '';
       return;
     }
@@ -214,7 +223,7 @@ export const HeaderDesignerInspector: React.FC<HeaderDesignerInspectorProps> = (
 
     const posterThumb = await captureVideoPosterThumbnail(file).catch(() => '');
 
-    onUpdateElement(primary.id, (el) => ({
+    onUpdateElement(targetId, (el) => ({
       ...el,
       props: {
         ...el.props,
@@ -231,10 +240,20 @@ export const HeaderDesignerInspector: React.FC<HeaderDesignerInspectorProps> = (
     }));
 
     setIsUploadingVideo(true);
+    onVideoUploadStateChange?.(targetId, true);
     try {
-      const uploadRes = await uploadHeaderVideoAsset(file, primary.name || 'header-video');
+      const uploadRes = await uploadHeaderVideoAsset(file, targetName);
+      if (previewBlobUrl) {
+        try {
+          URL.revokeObjectURL(previewBlobUrl);
+        } catch {
+          // ignore
+        }
+        tempVideoPreviewUrlsRef.current.delete(previewBlobUrl);
+      }
+
       if (uploadRes.success && uploadRes.url) {
-        onUpdateElement(primary.id, (el) => ({
+        onUpdateElement(targetId, (el) => ({
           ...el,
           props: {
             ...el.props,
@@ -242,23 +261,52 @@ export const HeaderDesignerInspector: React.FC<HeaderDesignerInspectorProps> = (
             videoUrl: uploadRes.url,
             videoEmbedUrl: '',
             videoMimeType: uploadRes.mimeType || validation.mimeType,
-            ...(uploadRes.posterUrl ? { posterUrl: uploadRes.posterUrl } : {})
+            autoplay: el.props.autoplay !== false,
+            muted: true,
+            loop: el.props.loop !== false,
+            playsInline: true,
+            ...(uploadRes.posterUrl || posterThumb ? { posterUrl: uploadRes.posterUrl || posterThumb } : {})
           }
         }));
-        setVideoUploadNotice({
-          type: 'success',
-          text: 'Video uploaded to Firebase Storage and ready to publish.'
-        });
+        const okText = 'Video uploaded to Firebase Storage and ready to publish.';
+        setVideoUploadNotice({ type: 'success', text: okText });
+        onStatusNotice?.({ type: 'success', text: okText });
       } else {
-        setVideoUploadNotice({
-          type: uploadRes.code === 'auth/required' ? 'info' : 'error',
-          text:
-            uploadRes.error ||
-            'Playing in local editor preview. Paste a hosted HTTPS MP4/WebM/YouTube/Vimeo URL to publish globally.'
-        });
+        onUpdateElement(targetId, (el) => ({
+          ...el,
+          props: {
+            ...previousProps,
+            videoUrl: previousProps.videoUrl && !previousProps.videoUrl.startsWith('blob:') ? previousProps.videoUrl : ''
+          }
+        }));
+        const failText =
+          uploadRes.error ||
+          'Video upload failed. Use a hosted HTTPS MP4/WebM URL or ensure Firebase Storage is enabled before publishing.';
+        setVideoUploadNotice({ type: 'error', text: failText });
+        onStatusNotice?.({ type: 'error', text: failText });
       }
+    } catch (err: unknown) {
+      if (previewBlobUrl) {
+        try {
+          URL.revokeObjectURL(previewBlobUrl);
+        } catch {
+          // ignore
+        }
+        tempVideoPreviewUrlsRef.current.delete(previewBlobUrl);
+      }
+      onUpdateElement(targetId, (el) => ({
+        ...el,
+        props: {
+          ...previousProps,
+          videoUrl: previousProps.videoUrl && !previousProps.videoUrl.startsWith('blob:') ? previousProps.videoUrl : ''
+        }
+      }));
+      const failText = err instanceof Error ? err.message : 'Video upload failed.';
+      setVideoUploadNotice({ type: 'error', text: failText });
+      onStatusNotice?.({ type: 'error', text: failText });
     } finally {
       setIsUploadingVideo(false);
+      onVideoUploadStateChange?.(targetId, false);
       e.target.value = '';
     }
   };

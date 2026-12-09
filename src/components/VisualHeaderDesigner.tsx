@@ -64,6 +64,7 @@ import {
   normalizeVisualHeaderDesignConfig,
   pasteHeaderElements,
   removeColumnFromHeaderRow,
+  saveHeaderDesignerSessionDraft,
   removeHeaderRow,
   reorderHeaderElementZIndex,
   resizeAdjacentHeaderColumns,
@@ -73,10 +74,13 @@ import {
 import {
   HEADER_CLIPBOARD_MARKER_PREFIX,
   PastedClipboardBlock,
+  VIDEO_CLIPBOARD_REFERENCE_MESSAGE,
   dataUriToImageFile,
+  dataUriToVideoFile,
+  detectVideoClipboardReference,
   extractClipboardPayloadFromDataTransfer,
   resolveSafeVideoInputUrl,
-  sanitizePastedHtmlToBlocks,
+  sanitizePastedHtmlDetailed,
   validateClipboardImageFile,
   validateClipboardVideoFile
 } from '../utils/clipboardSanitizer';
@@ -158,6 +162,7 @@ export const VisualHeaderDesigner: React.FC = () => {
     type: 'success' | 'info' | 'error';
     text: string;
   } | null>(null);
+  const [uploadingVideoIds, setUploadingVideoIds] = useState<string[]>([]);
 
   const canvasUploadInputRef = useRef<HTMLInputElement>(null);
   const canvasVideoUploadInputRef = useRef<HTMLInputElement>(null);
@@ -187,25 +192,33 @@ export const VisualHeaderDesigner: React.FC = () => {
     if (!hasUnsavedChanges && headerDesigner) {
       const sessionDraft = loadHeaderDesignerSessionDraft();
       if (!sessionDraft) {
-        setConfig(normalizeVisualHeaderDesignConfig(headerDesigner, publishedSettings));
+        const synced = normalizeVisualHeaderDesignConfig(headerDesigner, publishedSettings);
+        latestConfigRef.current = synced;
+        setConfig(synced);
       }
     }
   }, [headerDesigner, hasUnsavedChanges, publishedSettings]);
 
   const commitConfig = useCallback(
     (next: VisualHeaderDesignConfig, pushUndo = true) => {
-      setConfig((prev) => {
-        if (pushUndo) {
-          setPast((p) => [...p.slice(-29), prev]);
-          setFuture([]);
-        }
-        return next;
-      });
+      const prevSnapshot = latestConfigRef.current;
+      latestConfigRef.current = next;
+      if (pushUndo) {
+        setPast((p) => [...p.slice(-29), prevSnapshot]);
+        setFuture([]);
+      }
+      setConfig(next);
       setHasUnsavedChanges(true);
       updateDraftHeaderDesigner(next);
     },
     [updateDraftHeaderDesigner]
   );
+
+  const trackVideoUploadState = useCallback((elementId: string, uploading: boolean) => {
+    setUploadingVideoIds((prev) =>
+      uploading ? (prev.includes(elementId) ? prev : [...prev, elementId]) : prev.filter((id) => id !== elementId)
+    );
+  }, []);
 
   const handleUndo = useCallback(() => {
     if (past.length === 0) return;
@@ -506,65 +519,96 @@ export const VisualHeaderDesigner: React.FC = () => {
       setSelectedElementIds([vidEl.id]);
       setSelectedRowId(rowId);
       setSelectedColumnId(columnId);
+      trackVideoUploadState(vidEl.id, true);
       setStatusBanner({
-        type: 'success',
-        text: `Added video "${vidEl.name}" with muted autoplay. Checking cloud storage upload...`
+        type: 'info',
+        text: `Uploading video "${vidEl.name}" to Firebase Storage... Wait for upload to complete before publishing.`
       });
+
+      const cleanupTemporaryPreview = () => {
+        if (previewUrl) {
+          try {
+            URL.revokeObjectURL(previewUrl);
+          } catch {
+            // ignore
+          }
+          tempBlobUrlsRef.current.delete(previewUrl);
+        }
+      };
+
+      const removeFailedTemporaryElement = () => {
+        const latest = latestConfigRef.current;
+        if (!latest.elements.some((el) => el.id === vidEl.id)) return;
+        const cleaned: VisualHeaderDesignConfig = {
+          ...latest,
+          elements: latest.elements.filter((el) => el.id !== vidEl.id)
+        };
+        commitConfig(cleaned, false);
+        setSelectedElementIds((prev) => prev.filter((id) => id !== vidEl.id));
+      };
 
       try {
         const uploadRes = await uploadHeaderVideoAsset(fileOrBlob, vidEl.name);
         if (uploadRes.success && uploadRes.url) {
           const latest = latestConfigRef.current;
-          commitConfig(
-            {
-              ...latest,
-              elements: latest.elements.map((el) =>
-                el.id === vidEl.id
-                  ? {
-                      ...el,
-                      props: {
-                        ...el.props,
-                        videoSourceType: 'direct',
-                        videoUrl: uploadRes.url,
-                        ...(uploadRes.posterUrl ? { posterUrl: uploadRes.posterUrl } : {})
-                      }
+          const updatedConfig: VisualHeaderDesignConfig = {
+            ...latest,
+            elements: latest.elements.map((el) =>
+              el.id === vidEl.id
+                ? {
+                    ...el,
+                    props: {
+                      ...el.props,
+                      videoSourceType: 'direct',
+                      videoUrl: uploadRes.url,
+                      videoEmbedUrl: '',
+                      videoMimeType: uploadRes.mimeType || validation.mimeType,
+                      autoplay: el.props.autoplay !== false,
+                      muted: true,
+                      loop: el.props.loop !== false,
+                      playsInline: true,
+                      ...(uploadRes.posterUrl || posterThumb
+                        ? { posterUrl: uploadRes.posterUrl || posterThumb }
+                        : {})
                     }
-                  : el
-              )
-            },
-            false
-          );
-          if (previewUrl) {
-            try {
-              URL.revokeObjectURL(previewUrl);
-            } catch {
-              // ignore
-            }
-            tempBlobUrlsRef.current.delete(previewUrl);
+                  }
+                : el
+            )
+          };
+          commitConfig(updatedConfig, false);
+          if (loadHeaderDesignerSessionDraft()) {
+            saveHeaderDesignerSessionDraft(updatedConfig);
           }
+          cleanupTemporaryPreview();
           setStatusBanner({
             type: 'success',
             text: `Video "${vidEl.name}" uploaded to Firebase Storage with muted autoplay and ready to publish.`
           });
         } else {
+          cleanupTemporaryPreview();
+          removeFailedTemporaryElement();
           setStatusBanner({
-            type: 'info',
+            type: 'error',
             text:
               uploadRes.error ||
-              `Video "${vidEl.name}" is playing in local editor preview. Paste a hosted HTTPS MP4/WebM/YouTube/Vimeo URL to publish across all visitors.`
+              `Video "${vidEl.name}" could not be uploaded to permanent storage. Use "Upload Video" after configuring Firebase Storage or click "Video URL" to paste a hosted HTTPS MP4/WebM or YouTube/Vimeo link.`
           });
         }
       } catch (err: unknown) {
+        cleanupTemporaryPreview();
+        removeFailedTemporaryElement();
         setStatusBanner({
-          type: 'info',
+          type: 'error',
           text:
             err instanceof Error
               ? err.message
-              : `Video "${vidEl.name}" is playing in local preview; use a hosted HTTPS video URL to publish.`
+              : `Video "${vidEl.name}" could not be uploaded to permanent storage. Use "Video URL" to paste a hosted HTTPS video link.`
         });
+      } finally {
+        trackVideoUploadState(vidEl.id, false);
       }
     },
-    [resolveActiveSectionTarget, selectedElementIds, viewport, commitConfig]
+    [resolveActiveSectionTarget, selectedElementIds, viewport, commitConfig, trackVideoUploadState]
   );
 
   const insertVideoFromUrlToCanvas = useCallback(
@@ -739,24 +783,39 @@ export const VisualHeaderDesigner: React.FC = () => {
       if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.read === 'function') {
         const items = await navigator.clipboard.read();
         let plainText = '';
+        let uriListText = '';
         let htmlText = '';
         const foundImages: File[] = [];
         const foundVideos: File[] = [];
+        let sawUnsupportedVideoMime = '';
 
         for (const item of items) {
           for (const type of item.types) {
-            if (type === 'image/png' || type === 'image/jpeg' || type === 'image/webp' || type === 'image/gif') {
+            const baseType = type.toLowerCase().split(';')[0].trim();
+            if (
+              baseType === 'image/png' ||
+              baseType === 'image/jpeg' ||
+              baseType === 'image/jpg' ||
+              baseType === 'image/webp' ||
+              baseType === 'image/gif'
+            ) {
               const blob = await item.getType(type);
-              const ext = type.split('/')[1] || 'png';
-              foundImages.push(new File([blob], `clipboard_${Date.now()}.${ext}`, { type }));
-            } else if (type === 'video/mp4' || type === 'video/webm' || type === 'video/quicktime') {
+              const normalizedMime = baseType === 'image/jpg' ? 'image/jpeg' : baseType;
+              const ext = normalizedMime.split('/')[1] || 'png';
+              foundImages.push(new File([blob], `clipboard_${Date.now()}.${ext}`, { type: normalizedMime }));
+            } else if (baseType === 'video/mp4' || baseType === 'video/webm' || baseType === 'video/quicktime') {
               const blob = await item.getType(type);
-              const ext = type === 'video/quicktime' ? 'mov' : type.split('/')[1] || 'mp4';
-              foundVideos.push(new File([blob], `clipboard_video_${Date.now()}.${ext}`, { type }));
-            } else if (type === 'text/html' && !htmlText) {
+              const ext = baseType === 'video/quicktime' ? 'mov' : baseType.split('/')[1] || 'mp4';
+              foundVideos.push(new File([blob], `clipboard_video_${Date.now()}.${ext}`, { type: baseType }));
+            } else if (baseType.startsWith('video/')) {
+              sawUnsupportedVideoMime = baseType;
+            } else if (baseType === 'text/html' && !htmlText) {
               const blob = await item.getType(type);
               htmlText = await blob.text();
-            } else if (type === 'text/plain' && !plainText) {
+            } else if (baseType === 'text/uri-list' && !uriListText) {
+              const blob = await item.getType(type);
+              uriListText = await blob.text();
+            } else if (baseType === 'text/plain' && !plainText) {
               const blob = await item.getType(type);
               plainText = await blob.text();
             }
@@ -782,28 +841,76 @@ export const VisualHeaderDesigner: React.FC = () => {
           return;
         }
 
-        const htmlBlocks = htmlText ? sanitizePastedHtmlToBlocks(htmlText) : [];
+        const htmlRes = htmlText ? sanitizePastedHtmlDetailed(htmlText) : { blocks: [], rejectedReasons: [] };
+        const dataVideoBlocks = htmlRes.blocks.filter(
+          (b): b is Extract<PastedClipboardBlock, { kind: 'video' }> => b.kind === 'video' && Boolean(b.isDataUri)
+        );
+        const regularBlocks = htmlRes.blocks.filter(
+          (b) => !(b.kind === 'video' && b.isDataUri)
+        );
+
+        if (dataVideoBlocks.length > 0) {
+          for (const vBlk of dataVideoBlocks.slice(0, 2)) {
+            const file = dataUriToVideoFile(vBlk.src, vBlk.label || 'pasted-video');
+            if (file) {
+              await insertVideoFileToCanvas(file, { label: vBlk.label });
+            } else {
+              setStatusBanner({ type: 'error', text: VIDEO_CLIPBOARD_REFERENCE_MESSAGE });
+            }
+          }
+          if (regularBlocks.length > 0) {
+            insertClipboardBlocksToCanvas(regularBlocks);
+          }
+          return;
+        }
+
+        if (regularBlocks.length > 0) {
+          insertClipboardBlocksToCanvas(regularBlocks);
+          return;
+        }
+
+        if (htmlRes.rejectedReasons.length > 0) {
+          setStatusBanner({ type: 'error', text: htmlRes.rejectedReasons[0] });
+          return;
+        }
+
         const cleanPlain = plainText.replace(/\r\n/g, '\n').trim().slice(0, 500);
-        const videoFromUrl = cleanPlain && !htmlBlocks.length ? resolveSafeVideoInputUrl(cleanPlain) : null;
-        const blocks: PastedClipboardBlock[] =
-          htmlBlocks.length > 0
-            ? htmlBlocks
-            : videoFromUrl?.valid
-            ? [
-                {
-                  kind: 'video',
-                  src: videoFromUrl.videoUrl || cleanPlain,
-                  sourceType: videoFromUrl.sourceType || 'direct',
-                  embedUrl: videoFromUrl.videoEmbedUrl,
-                  mimeType: videoFromUrl.mimeType,
-                  label: videoFromUrl.sourceType === 'embed' ? 'Embedded Video' : 'Header Video'
-                }
-              ]
-            : cleanPlain
-            ? [{ kind: 'text', text: cleanPlain, runs: [{ text: cleanPlain }] }]
-            : [];
-        if (blocks.length > 0) {
-          insertClipboardBlocksToCanvas(blocks);
+        const uriCandidate = uriListText
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .find((l) => l.length > 0 && !l.startsWith('#')) || '';
+        const refError = detectVideoClipboardReference(uriCandidate || cleanPlain);
+        if (refError) {
+          setStatusBanner({ type: 'error', text: refError });
+          return;
+        }
+
+        if (sawUnsupportedVideoMime) {
+          setStatusBanner({
+            type: 'error',
+            text: `Unsupported clipboard video format (${sawUnsupportedVideoMime}). Use MP4, WebM, or MOV via "Upload Video" or paste a hosted "Video URL".`
+          });
+          return;
+        }
+
+        const candidateVideoUrl = uriCandidate || cleanPlain;
+        const videoFromUrl = candidateVideoUrl ? resolveSafeVideoInputUrl(candidateVideoUrl) : null;
+        if (videoFromUrl?.valid) {
+          insertClipboardBlocksToCanvas([
+            {
+              kind: 'video',
+              src: videoFromUrl.videoUrl || candidateVideoUrl,
+              sourceType: videoFromUrl.sourceType || 'direct',
+              embedUrl: videoFromUrl.videoEmbedUrl,
+              mimeType: videoFromUrl.mimeType,
+              label: videoFromUrl.sourceType === 'embed' ? 'Embedded Video' : 'Header Video'
+            }
+          ]);
+          return;
+        }
+
+        if (cleanPlain) {
+          insertClipboardBlocksToCanvas([{ kind: 'text', text: cleanPlain, runs: [{ text: cleanPlain }] }]);
           return;
         }
       } else if (typeof navigator !== 'undefined' && navigator.clipboard?.readText) {
@@ -813,6 +920,11 @@ export const VisualHeaderDesigner: React.FC = () => {
           return;
         }
         const cleanPlain = txt.replace(/\r\n/g, '\n').trim().slice(0, 500);
+        const refError = detectVideoClipboardReference(cleanPlain);
+        if (refError) {
+          setStatusBanner({ type: 'error', text: refError });
+          return;
+        }
         if (cleanPlain) {
           const videoCheck = resolveSafeVideoInputUrl(cleanPlain);
           if (videoCheck.valid) {
@@ -837,7 +949,7 @@ export const VisualHeaderDesigner: React.FC = () => {
     if (!handlePasteInternal()) {
       setStatusBanner({
         type: 'info',
-        text: 'Clipboard is empty or contains an OS file format blocked from direct clipboard reading. Copy an image, text, video URL, or use Upload Video / Drag & Drop onto the canvas.'
+        text: 'Clipboard has no pasteable content or blocked OS file access. For video files from your device, use "Upload Video" (or drag & drop) or paste a hosted "Video URL".'
       });
     }
   }, [
@@ -869,6 +981,13 @@ export const VisualHeaderDesigner: React.FC = () => {
       }
 
       const payload = extractClipboardPayloadFromDataTransfer(dt);
+      const dataVideoBlocks = payload.blocks.filter(
+        (b): b is Extract<PastedClipboardBlock, { kind: 'video' }> => b.kind === 'video' && Boolean(b.isDataUri)
+      );
+      const regularBlocks = payload.blocks.filter(
+        (b) => !(b.kind === 'video' && b.isDataUri)
+      );
+
       if (
         payload.rejectedReasons.length > 0 &&
         payload.imageFiles.length === 0 &&
@@ -880,16 +999,29 @@ export const VisualHeaderDesigner: React.FC = () => {
         return;
       }
 
-      if (payload.imageFiles.length > 0 || payload.videoFiles.length > 0 || payload.blocks.length > 0) {
+      if (
+        payload.imageFiles.length > 0 ||
+        payload.videoFiles.length > 0 ||
+        dataVideoBlocks.length > 0 ||
+        regularBlocks.length > 0
+      ) {
         e.preventDefault();
         for (const vfile of payload.videoFiles.slice(0, 2)) {
           await insertVideoFileToCanvas(vfile);
         }
+        for (const vBlk of dataVideoBlocks.slice(0, 2)) {
+          const file = dataUriToVideoFile(vBlk.src, vBlk.label || 'pasted-video');
+          if (file) {
+            await insertVideoFileToCanvas(file, { label: vBlk.label });
+          } else {
+            setStatusBanner({ type: 'error', text: VIDEO_CLIPBOARD_REFERENCE_MESSAGE });
+          }
+        }
         for (const file of payload.imageFiles.slice(0, 3)) {
           await insertImageFileToCanvas(file);
         }
-        if (payload.blocks.length > 0) {
-          insertClipboardBlocksToCanvas(payload.blocks);
+        if (regularBlocks.length > 0) {
+          insertClipboardBlocksToCanvas(regularBlocks);
         }
         return;
       }
@@ -1325,30 +1457,76 @@ export const VisualHeaderDesigner: React.FC = () => {
     setStatusBanner({ type: 'success', text: `Added "${created.name}" to header canvas.` });
   };
 
+  const findUnpublishedVideoProblem = (cfg: VisualHeaderDesignConfig): string | null => {
+    for (const el of cfg.elements) {
+      if (el.type !== 'video') continue;
+      const rawUrl = (el.props.videoUrl || '').trim();
+      const rawEmbed = (el.props.videoEmbedUrl || '').trim();
+      if (rawUrl.startsWith('blob:')) {
+        return `Cannot publish while video "${el.name}" still uses a temporary preview URL. Wait for Firebase Storage upload to finish, paste a hosted Video URL, or delete it.`;
+      }
+      const urlOk = resolveSafeVideoInputUrl(rawUrl).valid;
+      const embedOk = rawEmbed ? resolveSafeVideoInputUrl(rawEmbed).valid : false;
+      if (!urlOk && !embedOk) {
+        return `Cannot publish: Video element "${el.name}" has no uploaded video or hosted Video URL. Upload a video file, enter a hosted HTTPS/YouTube/Vimeo URL in Video URL, or delete the empty video element before publishing.`;
+      }
+    }
+    return null;
+  };
+
   const handleSaveDraft = () => {
-    const ok = saveHeaderDesignerDraft(config);
+    if (uploadingVideoIds.length > 0) {
+      setStatusBanner({
+        type: 'info',
+        text: 'Video upload is still in progress. Please wait a moment before saving draft.'
+      });
+      return;
+    }
+    const ok = saveHeaderDesignerDraft(latestConfigRef.current);
     setPreviewingDraft(true);
     setHasUnsavedChanges(true);
     setStatusBanner(
       ok
         ? {
             type: 'success',
-            text: 'Draft saved locally. Use "Preview Live Site" or click "Publish Changes" when ready.'
+            text: 'Draft saved locally. Use "Preview on Top Bar" or click "Publish Changes" when ready.'
           }
         : { type: 'error', text: 'Unable to save draft to browser storage.' }
     );
   };
 
   const handlePublish = async () => {
-    const nextToPublish: VisualHeaderDesignConfig = {
-      ...config,
-      enabled: true
-    };
+    if (uploadingVideoIds.length > 0) {
+      setStatusBanner({
+        type: 'info',
+        text: 'Please wait for the video upload to Firebase Storage to finish before publishing.'
+      });
+      return;
+    }
+
+    const currentCfg = latestConfigRef.current;
+    const videoProblem = findUnpublishedVideoProblem(currentCfg);
+    if (videoProblem) {
+      setStatusBanner({
+        type: 'error',
+        text: videoProblem
+      });
+      return;
+    }
+
+    const nextToPublish: VisualHeaderDesignConfig = normalizeVisualHeaderDesignConfig(
+      {
+        ...currentCfg,
+        enabled: true
+      },
+      publishedSettings
+    );
     const res = await saveHeaderDesignerSettings(
       nextToPublish,
       'Published Visual Header Designer layout'
     );
     if (res.success) {
+      latestConfigRef.current = nextToPublish;
       setConfig(nextToPublish);
       setHasUnsavedChanges(false);
       setStatusBanner({
@@ -1657,12 +1835,18 @@ export const VisualHeaderDesigner: React.FC = () => {
             <button
               type="button"
               data-testid="header-designer-publish-btn"
-              disabled={isPublishing}
+              disabled={isPublishing || uploadingVideoIds.length > 0}
               onClick={handlePublish}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold bg-teal-700 hover:bg-teal-600 disabled:opacity-60 text-white shadow-xs cursor-pointer"
             >
               <CheckCircle2 className="w-3.5 h-3.5" />
-              <span>{isPublishing ? 'Publishing...' : 'Publish Changes'}</span>
+              <span>
+                {uploadingVideoIds.length > 0
+                  ? 'Uploading Video...'
+                  : isPublishing
+                  ? 'Publishing...'
+                  : 'Publish Changes'}
+              </span>
             </button>
           </div>
         </div>
@@ -2492,12 +2676,13 @@ export const VisualHeaderDesigner: React.FC = () => {
           selectedRow={selectedRow}
           selectedColumn={selectedColumn}
           siteLogoUrl={logoUrl}
-          onUpdateElement={(id, updater) =>
+          onUpdateElement={(id, updater) => {
+            const latest = latestConfigRef.current;
             commitConfig({
-              ...config,
-              elements: config.elements.map((el) => (el.id === id ? updater(el) : el))
-            })
-          }
+              ...latest,
+              elements: latest.elements.map((el) => (el.id === id ? updater(el) : el))
+            });
+          }}
           onAlignSelected={(direction) =>
             commitConfig({
               ...config,
@@ -2543,6 +2728,8 @@ export const VisualHeaderDesigner: React.FC = () => {
           onRemoveColumnFromRow={(rowId, colId) =>
             commitConfig(removeColumnFromHeaderRow(config, rowId, colId))
           }
+          onVideoUploadStateChange={trackVideoUploadState}
+          onStatusNotice={setStatusBanner}
         />
       </div>
     </div>
