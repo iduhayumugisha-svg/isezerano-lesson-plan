@@ -75,6 +75,16 @@ export type PastedClipboardBlock =
 
 const SAFE_RASTER_DATA_URI_REGEX = /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i;
 const SAFE_VIDEO_DATA_URI_REGEX = /^data:video\/(mp4|webm|quicktime);base64,[A-Za-z0-9+/=\s]+$/i;
+export const FIRESTORE_VIDEO_URI_REGEX = /^firestore-video:\/\/(hdr_media_[a-zA-Z0-9_-]{4,80})$/;
+
+export const isFirestoreVideoUri = (rawUrl: string | null | undefined): boolean =>
+  typeof rawUrl === 'string' && FIRESTORE_VIDEO_URI_REGEX.test(rawUrl.trim());
+
+export const extractFirestoreVideoDocId = (rawUrl: string | null | undefined): string | null => {
+  if (typeof rawUrl !== 'string') return null;
+  const match = rawUrl.trim().match(FIRESTORE_VIDEO_URI_REGEX);
+  return match ? match[1] : null;
+};
 
 /**
  * Validates raster image File/Blob objects from clipboard, file input, or drag-and-drop.
@@ -160,9 +170,27 @@ export const validateClipboardVideoFile = (file: File | Blob): ClipboardVideoVal
   return { valid: true, mimeType: typedMime, extension };
 };
 
+const isDirectVideoPathnameOrMediaUrl = (parsed: URL, decodedPath: string): boolean => {
+  if (/\.(mp4|webm|mov|m4v|ogv)$/i.test(decodedPath)) {
+    return true;
+  }
+  const fullLower = parsed.toString().toLowerCase();
+  if (
+    parsed.hostname.toLowerCase().includes('firebasestorage.googleapis.com') &&
+    /\.(mp4|webm|mov|m4v)([?&]|$)/i.test(fullLower)
+  ) {
+    return true;
+  }
+  if (/\/video\/upload\//i.test(decodedPath) || parsed.searchParams.get('format') === 'mp4') {
+    return true;
+  }
+  return false;
+};
+
 /**
- * Validates and normalizes direct MP4/WebM/MOV video URLs and allowlisted YouTube/Vimeo embed URLs.
- * Rejects javascript:, vbscript:, data:, svg, file:, blob:, and unsafe schemes.
+ * Validates and normalizes direct MP4/WebM/MOV video URLs, Firestore persisted video URIs,
+ * and allowlisted YouTube/Vimeo embed URLs.
+ * Rejects javascript:, vbscript:, data:, svg, file:, blob:, and ordinary HTML webpage URLs.
  */
 export const resolveSafeVideoInputUrl = (rawUrl: string | null | undefined): ResolvedSafeVideoUrl => {
   if (typeof rawUrl !== 'string') {
@@ -173,16 +201,30 @@ export const resolveSafeVideoInputUrl = (rawUrl: string | null | undefined): Res
     return { valid: false, error: 'Video URL is required.' };
   }
 
+  if (FIRESTORE_VIDEO_URI_REGEX.test(trimmed)) {
+    return {
+      valid: true,
+      sourceType: 'direct',
+      videoUrl: trimmed
+    };
+  }
+
   const compact = trimmed.replace(/[\u0000-\u0020\u007F]+/g, '');
   if (/^(javascript|vbscript|data|file|blob):/i.test(compact)) {
     return { valid: false, error: 'Unsafe or temporary URL scheme is not allowed.' };
   }
 
-  // Allow root-relative hosted media paths (e.g. /media/promo.mp4)
+  // Allow root-relative hosted media paths strictly ending with a video extension (e.g. /media/promo.mp4)
   if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
     const cleanRel = sanitizeSafeColumnUrl(trimmed, false);
     if (!cleanRel) return { valid: false, error: 'Invalid video path.' };
-    const lowerRel = cleanRel.toLowerCase();
+    const lowerRel = cleanRel.toLowerCase().split(/[?#]/)[0];
+    if (!/\.(mp4|webm|mov|m4v|ogv)$/i.test(lowerRel)) {
+      return {
+        valid: false,
+        error: 'Video path must point directly to an MP4, WebM, or MOV video file.'
+      };
+    }
     const mime: 'video/mp4' | 'video/webm' | 'video/quicktime' = lowerRel.endsWith('.webm')
       ? 'video/webm'
       : lowerRel.endsWith('.mov')
@@ -251,7 +293,7 @@ export const resolveSafeVideoInputUrl = (rawUrl: string | null | undefined): Res
     };
   }
 
-  // 3. Direct hosted video file or Firebase Storage video URL
+  // 3. Direct hosted video file or Firebase Storage video URL (rejects ordinary HTML webpages)
   const safeCleanUrl = sanitizeSafeColumnUrl(trimmed, false);
   if (!safeCleanUrl) {
     return { valid: false, error: 'URL did not pass safety validation.' };
@@ -261,6 +303,13 @@ export const resolveSafeVideoInputUrl = (rawUrl: string | null | undefined): Res
     decodedPath = decodeURIComponent(parsed.pathname).toLowerCase();
   } catch {
     // keep undecoded path
+  }
+  if (!isDirectVideoPathnameOrMediaUrl(parsed, decodedPath)) {
+    return {
+      valid: false,
+      error:
+        'URL must point directly to an MP4, WebM, or MOV video file, or be a YouTube/Vimeo link.'
+    };
   }
   const mimeType: 'video/mp4' | 'video/webm' | 'video/quicktime' = decodedPath.endsWith('.webm')
     ? 'video/webm'
@@ -279,8 +328,9 @@ export const resolveSafeVideoInputUrl = (rawUrl: string | null | undefined): Res
 export const looksLikeVideoUrl = (rawText: string): boolean => {
   const trimmed = rawText.trim();
   if (!trimmed || /\s/.test(trimmed)) return false;
+  if (FIRESTORE_VIDEO_URI_REGEX.test(trimmed)) return true;
   if (!/^https?:\/\//i.test(trimmed)) return false;
-  if (/\.(mp4|webm|mov|m4v)([?#].*)?$/i.test(trimmed)) return true;
+  if (/\.(mp4|webm|mov|m4v|ogv)([?#].*)?$/i.test(trimmed)) return true;
   if (/firebasestorage\.googleapis\.com\/.*\.(mp4|webm|mov|m4v)/i.test(trimmed)) return true;
   if (/^https?:\/\/(?:www\.|m\.)?(?:youtube\.com\/(?:watch|shorts|embed|live)|youtu\.be\/|youtube-nocookie\.com\/embed\/|vimeo\.com\/(?:channels\/[^/]+\/)?\d+|player\.vimeo\.com\/video\/\d+)/i.test(trimmed)) {
     return true;

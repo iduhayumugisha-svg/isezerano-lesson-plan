@@ -2288,3 +2288,58 @@ export const clearHeaderDesignerSessionDraft = (): void => {
     // ignore
   }
 };
+
+export const hasValidHeaderVideoSource = (el: HeaderDesignerElement): boolean => {
+  if (el.type !== 'video') return true;
+  const rawUrl = (el.props.videoUrl || '').trim();
+  const rawEmbed = (el.props.videoEmbedUrl || '').trim();
+  if (!rawUrl && !rawEmbed) return false;
+  if (rawUrl.startsWith('blob:')) return false;
+  const urlOk = rawUrl ? resolveSafeVideoInputUrl(rawUrl).valid : false;
+  const embedOk = rawEmbed ? resolveSafeVideoInputUrl(rawEmbed).valid : false;
+  return urlOk || embedOk;
+};
+
+export const findHeaderDesignerVideoProblem = (config: VisualHeaderDesignConfig): string | null => {
+  if (!config || !Array.isArray(config.elements)) return null;
+  for (const el of config.elements) {
+    if (el.type !== 'video') continue;
+    const rawUrl = (el.props.videoUrl || '').trim();
+    const rawEmbed = (el.props.videoEmbedUrl || '').trim();
+    if (rawUrl.startsWith('blob:')) {
+      return `Cannot publish while video "${el.name}" still uses a temporary preview URL. Wait for the video upload to finish, paste a hosted Video URL, or delete it.`;
+    }
+    const urlOk = rawUrl ? resolveSafeVideoInputUrl(rawUrl).valid : false;
+    const embedOk = rawEmbed ? resolveSafeVideoInputUrl(rawEmbed).valid : false;
+    if (!urlOk && !embedOk) {
+      return `Cannot publish: Video element "${el.name}" has no uploaded video or hosted Video URL. Upload a video file, enter a hosted HTTPS/YouTube/Vimeo URL in Video URL, or delete the empty video element before publishing.`;
+    }
+  }
+  return null;
+};
+
+/**
+ * Strips temporary in-flight `blob:` videos (and optionally broken empty videos)
+ * before saving to session drafts, Undo stacks, or non-header Firestore settings publishes.
+ */
+export const stripTransientHeaderVideos = (
+  config: VisualHeaderDesignConfig,
+  options?: {
+    excludeIds?: Set<string>;
+    stripInvalidEmptyVideos?: boolean;
+  }
+): VisualHeaderDesignConfig => {
+  const excludeIds = options?.excludeIds;
+  const stripEmpty = Boolean(options?.stripInvalidEmptyVideos);
+  return {
+    ...config,
+    elements: config.elements.filter((el) => {
+      if (excludeIds && excludeIds.has(el.id)) return false;
+      if (el.type !== 'video') return true;
+      const rawUrl = (el.props.videoUrl || '').trim();
+      if (rawUrl.startsWith('blob:')) return false;
+      if (stripEmpty && !hasValidHeaderVideoSource(el)) return false;
+      return true;
+    })
+  };
+};

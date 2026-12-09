@@ -45,9 +45,14 @@ import {
 } from '../utils/websiteDesignUtils';
 import { sanitizeSafeColumnUrl } from '../utils/layoutBuilderUtils';
 import {
+  isFirestoreVideoUri,
   resolveSafeVideoInputUrl,
   sanitizeClipboardUrl
 } from '../utils/clipboardSanitizer';
+import {
+  getCachedFirestoreVideoUrl,
+  resolveFirestoreVideoPlaybackUrl
+} from '../services/websiteDesignService';
 import type { WebsitePage } from './WebsiteHeader';
 
 interface HeaderVideoPlayerProps {
@@ -111,10 +116,16 @@ const HeaderVideoPlayer: React.FC<HeaderVideoPlayerProps> = ({
   const [videoError, setVideoError] = useState(false);
 
   const rawVideoUrl = (props.videoUrl || '').trim();
+  const isFirestoreAsset = isFirestoreVideoUri(rawVideoUrl);
+  const cachedFirestoreSrc = isFirestoreAsset ? getCachedFirestoreVideoUrl(rawVideoUrl) || '' : '';
+  const [resolvedFirestoreSrc, setResolvedFirestoreSrc] = useState<string>(cachedFirestoreSrc);
+
   const resolvedSource = resolveSafeVideoInputUrl(rawVideoUrl);
   const isBlobPreview = isEditorMode && rawVideoUrl.startsWith('blob:');
   const safeDirectVideoUrl = isBlobPreview
     ? rawVideoUrl
+    : isFirestoreAsset
+    ? cachedFirestoreSrc || resolvedFirestoreSrc
     : resolvedSource.valid && resolvedSource.sourceType === 'direct'
     ? resolvedSource.videoUrl || ''
     : '';
@@ -139,25 +150,46 @@ const HeaderVideoPlayer: React.FC<HeaderVideoPlayerProps> = ({
   }, [rawVideoUrl, safeEmbedBaseUrl]);
 
   useEffect(() => {
+    if (!isFirestoreAsset) {
+      setResolvedFirestoreSrc('');
+      return;
+    }
+
+    const cached = getCachedFirestoreVideoUrl(rawVideoUrl);
+    if (cached) {
+      setResolvedFirestoreSrc(cached);
+      return;
+    }
+
+    let active = true;
+    resolveFirestoreVideoPlaybackUrl(rawVideoUrl, props.videoMimeType)
+      .then((blobUrl) => {
+        if (!active) return;
+        setResolvedFirestoreSrc(blobUrl);
+      })
+      .catch(() => {
+        if (!active) return;
+        setResolvedFirestoreSrc('');
+        setVideoError(true);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [isFirestoreAsset, rawVideoUrl, props.videoMimeType]);
+
+  useEffect(() => {
     const nextMuted = props.autoplay !== false ? true : props.muted !== false;
     setIsMuted(nextMuted);
     if (videoRef.current) {
+      videoRef.current.defaultMuted = nextMuted;
       videoRef.current.muted = nextMuted;
     }
   }, [props.muted, props.autoplay]);
 
-  // Trigger muted autoplay reliably on mount / source update
-  useEffect(() => {
-    if (effectiveSourceType !== 'direct' || !safeDirectVideoUrl) return;
-    const videoEl = videoRef.current;
-    if (!videoEl) return;
-
-    if (!shouldAutoplay) {
-      videoEl.pause();
-      setIsPlaying(false);
-      return;
-    }
-
+  const attemptMutedAutoplay = (videoEl: HTMLVideoElement | null) => {
+    if (!videoEl || !shouldAutoplay) return;
+    videoEl.defaultMuted = true;
     videoEl.muted = true;
     setIsMuted(true);
     const playPromise = videoEl.play();
@@ -172,6 +204,21 @@ const HeaderVideoPlayer: React.FC<HeaderVideoPlayerProps> = ({
           setIsPlaying(false);
         });
     }
+  };
+
+  // Trigger muted autoplay reliably on mount / source update
+  useEffect(() => {
+    if (effectiveSourceType !== 'direct' || !safeDirectVideoUrl) return;
+    const videoEl = videoRef.current;
+    if (!videoEl) return;
+
+    if (!shouldAutoplay) {
+      videoEl.pause();
+      setIsPlaying(false);
+      return;
+    }
+
+    attemptMutedAutoplay(videoEl);
   }, [effectiveSourceType, safeDirectVideoUrl, shouldAutoplay]);
 
   // Pause offscreen videos cleanly via IntersectionObserver on public site to save bandwidth/CPU
@@ -261,6 +308,25 @@ const HeaderVideoPlayer: React.FC<HeaderVideoPlayerProps> = ({
     );
   }
 
+  if (isFirestoreAsset && !safeDirectVideoUrl && !videoError) {
+    return (
+      <div
+        ref={containerRef}
+        style={baseBoxStyle}
+        data-testid={`header-video-loading-${element.id}`}
+        className="w-full h-full relative overflow-hidden bg-slate-950/90 flex items-center justify-center"
+      >
+        {safePosterUrl ? (
+          <img
+            src={safePosterUrl}
+            alt={props.imageAlt || element.name || 'Header video preview'}
+            className={`w-full h-full ${props.videoFit === 'contain' ? 'object-contain' : 'object-cover'}`}
+          />
+        ) : null}
+      </div>
+    );
+  }
+
   if (!safeDirectVideoUrl || videoError) {
     if (!isEditorMode) return null;
     return (
@@ -298,6 +364,11 @@ const HeaderVideoPlayer: React.FC<HeaderVideoPlayerProps> = ({
         controls={props.showControls === true && !isEditorMode}
         preload={effectivePreload}
         aria-label={props.imageAlt || element.name || 'Header video'}
+        onLoadedData={() => {
+          if (shouldAutoplay && videoRef.current?.paused) {
+            attemptMutedAutoplay(videoRef.current);
+          }
+        }}
         onPlay={() => {
           setIsPlaying(true);
           setAutoplayBlocked(false);

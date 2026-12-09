@@ -48,8 +48,10 @@ import {
 import {
   clearHeaderDesignerSessionDraft,
   createDefaultHeaderDesignerConfig,
+  findHeaderDesignerVideoProblem,
   normalizeVisualHeaderDesignConfig,
-  saveHeaderDesignerSessionDraft
+  saveHeaderDesignerSessionDraft,
+  stripTransientHeaderVideos
 } from '../utils/headerDesignerUtils';
 import {
   APPEARANCE_THEME_PRESETS,
@@ -1138,6 +1140,11 @@ export const WebsiteDesignProvider: React.FC<{ children: React.ReactNode }> = ({
       publishedSettings
     );
 
+    const videoProblem = findHeaderDesignerVideoProblem(normalized);
+    if (videoProblem) {
+      return { success: false, error: videoProblem };
+    }
+
     setIsPublishing(true);
     try {
       const nextPublished: WebsiteDesignSettings = {
@@ -1319,7 +1326,17 @@ export const WebsiteDesignProvider: React.FC<{ children: React.ReactNode }> = ({
     setIsPublishing(true);
     try {
       const adminUid = user?.uid || user?.email || 'admin';
-      const result = await saveWebsiteDesignSettings(draftSettings, adminUid, summaryNote);
+      const payloadToPublish: WebsiteDesignSettings = {
+        ...draftSettings,
+        ...(draftSettings.headerDesigner
+          ? {
+              headerDesigner: stripTransientHeaderVideos(draftSettings.headerDesigner, {
+                stripInvalidEmptyVideos: true
+              })
+            }
+          : {})
+      };
+      const result = await saveWebsiteDesignSettings(payloadToPublish, adminUid, summaryNote);
 
       if (!result.success) {
         return {
@@ -1329,14 +1346,15 @@ export const WebsiteDesignProvider: React.FC<{ children: React.ReactNode }> = ({
       }
 
       // Sync published state and DOM variables after confirmed Firestore save
-      setPublishedSettings(draftSettings);
+      setPublishedSettings(payloadToPublish);
+      setDraftSettings(payloadToPublish);
       setIsDraftDirty(false);
       isDraftDirtyRef.current = false;
       setIsPreviewingDraft(false);
-      applyDesignCssVariables(draftSettings);
+      applyDesignCssVariables(payloadToPublish);
 
-      if (draftSettings.logo.updateFavicon && draftSettings.logo.logoUrl) {
-        updateBrowserFavicon(draftSettings.logo.logoUrl);
+      if (payloadToPublish.logo.updateFavicon && payloadToPublish.logo.logoUrl) {
+        updateBrowserFavicon(payloadToPublish.logo.logoUrl);
       }
 
       return { success: true };

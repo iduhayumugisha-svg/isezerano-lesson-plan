@@ -58,6 +58,8 @@ import {
   cutHeaderElements,
   deleteHeaderElements,
   duplicateSelectedHeaderElements,
+  findHeaderDesignerVideoProblem,
+  hasValidHeaderVideoSource,
   loadHeaderDesignerSessionDraft,
   moveHeaderElementByDelta,
   moveHeaderElementsToSection,
@@ -69,7 +71,8 @@ import {
   reorderHeaderElementZIndex,
   resizeAdjacentHeaderColumns,
   resizeHeaderElementByHandle,
-  resolveHeaderCanvasContainerStyle
+  resolveHeaderCanvasContainerStyle,
+  stripTransientHeaderVideos
 } from '../utils/headerDesignerUtils';
 import {
   HEADER_CLIPBOARD_MARKER_PREFIX,
@@ -79,6 +82,7 @@ import {
   dataUriToVideoFile,
   detectVideoClipboardReference,
   extractClipboardPayloadFromDataTransfer,
+  looksLikeVideoUrl,
   resolveSafeVideoInputUrl,
   sanitizePastedHtmlDetailed,
   validateClipboardImageFile,
@@ -167,6 +171,8 @@ export const VisualHeaderDesigner: React.FC = () => {
   const canvasUploadInputRef = useRef<HTMLInputElement>(null);
   const canvasVideoUploadInputRef = useRef<HTMLInputElement>(null);
   const tempBlobUrlsRef = useRef<Set<string>>(new Set());
+  const uploadingVideoIdsRef = useRef<Set<string>>(new Set());
+  const failedVideoIdsRef = useRef<Set<string>>(new Set());
   const justFinishedInteractionRef = useRef(false);
 
   const [previewCategories, setPreviewCategories] = useState<BlogCategory[]>(
@@ -199,22 +205,41 @@ export const VisualHeaderDesigner: React.FC = () => {
     }
   }, [headerDesigner, hasUnsavedChanges, publishedSettings]);
 
+  const syncCleanDraftToContext = useCallback(
+    (cfg: VisualHeaderDesignConfig) => {
+      updateDraftHeaderDesigner(
+        stripTransientHeaderVideos(cfg, {
+          excludeIds: uploadingVideoIdsRef.current
+        })
+      );
+    },
+    [updateDraftHeaderDesigner]
+  );
+
   const commitConfig = useCallback(
     (next: VisualHeaderDesignConfig, pushUndo = true) => {
       const prevSnapshot = latestConfigRef.current;
       latestConfigRef.current = next;
       if (pushUndo) {
-        setPast((p) => [...p.slice(-29), prevSnapshot]);
+        const cleanUndoSnapshot = stripTransientHeaderVideos(prevSnapshot, {
+          excludeIds: uploadingVideoIdsRef.current
+        });
+        setPast((p) => [...p.slice(-29), cleanUndoSnapshot]);
         setFuture([]);
       }
       setConfig(next);
       setHasUnsavedChanges(true);
-      updateDraftHeaderDesigner(next);
+      syncCleanDraftToContext(next);
     },
-    [updateDraftHeaderDesigner]
+    [syncCleanDraftToContext]
   );
 
   const trackVideoUploadState = useCallback((elementId: string, uploading: boolean) => {
+    if (uploading) {
+      uploadingVideoIdsRef.current.add(elementId);
+    } else {
+      uploadingVideoIdsRef.current.delete(elementId);
+    }
     setUploadingVideoIds((prev) =>
       uploading ? (prev.includes(elementId) ? prev : [...prev, elementId]) : prev.filter((id) => id !== elementId)
     );
@@ -223,22 +248,30 @@ export const VisualHeaderDesigner: React.FC = () => {
   const handleUndo = useCallback(() => {
     if (past.length === 0) return;
     const previous = past[past.length - 1];
+    const cleanCurrent = stripTransientHeaderVideos(latestConfigRef.current, {
+      excludeIds: uploadingVideoIdsRef.current
+    });
+    latestConfigRef.current = previous;
     setPast((p) => p.slice(0, -1));
-    setFuture((f) => [latestConfigRef.current, ...f.slice(0, 29)]);
+    setFuture((f) => [cleanCurrent, ...f.slice(0, 29)]);
     setConfig(previous);
     setHasUnsavedChanges(true);
-    updateDraftHeaderDesigner(previous);
-  }, [past, updateDraftHeaderDesigner]);
+    syncCleanDraftToContext(previous);
+  }, [past, syncCleanDraftToContext]);
 
   const handleRedo = useCallback(() => {
     if (future.length === 0) return;
     const next = future[0];
+    const cleanCurrent = stripTransientHeaderVideos(latestConfigRef.current, {
+      excludeIds: uploadingVideoIdsRef.current
+    });
+    latestConfigRef.current = next;
     setFuture((f) => f.slice(1));
-    setPast((p) => [...p.slice(-29), latestConfigRef.current]);
+    setPast((p) => [...p.slice(-29), cleanCurrent]);
     setConfig(next);
     setHasUnsavedChanges(true);
-    updateDraftHeaderDesigner(next);
-  }, [future, updateDraftHeaderDesigner]);
+    syncCleanDraftToContext(next);
+  }, [future, syncCleanDraftToContext]);
 
   useEffect(() => {
     const blobSet = tempBlobUrlsRef.current;
@@ -503,7 +536,9 @@ export const VisualHeaderDesigner: React.FC = () => {
           vidEl.maxHeightPx
         ),
         mobile: clampElementResponsiveLayout(
-          { xPercent: Math.min(50, baseX), yPercent: baseY, widthPercent: 46, heightPx: 48, visible: true },
+          viewport === 'mobile'
+            ? { xPercent: Math.min(66, baseX), yPercent: baseY, widthPercent: 28, heightPx: 40, visible: true }
+            : { xPercent: 68, yPercent: 18, widthPercent: 19, heightPx: 38, visible: true },
           vidEl.minWidthPercent,
           vidEl.maxWidthPercent,
           vidEl.minHeightPx,
@@ -511,18 +546,22 @@ export const VisualHeaderDesigner: React.FC = () => {
         )
       };
 
+      const preInsertCfg = latestConfigRef.current;
       const nextConfig: VisualHeaderDesignConfig = {
-        ...latestConfigRef.current,
-        elements: [...latestConfigRef.current.elements, vidEl]
+        ...preInsertCfg,
+        elements: [...preInsertCfg.elements, vidEl]
       };
-      commitConfig(nextConfig);
+      // Show live blob preview immediately in the canvas WITHOUT pushing temporary blob: state into Undo history or context draftSettings
+      trackVideoUploadState(vidEl.id, true);
+      latestConfigRef.current = nextConfig;
+      setConfig(nextConfig);
+      setHasUnsavedChanges(true);
       setSelectedElementIds([vidEl.id]);
       setSelectedRowId(rowId);
       setSelectedColumnId(columnId);
-      trackVideoUploadState(vidEl.id, true);
       setStatusBanner({
         type: 'info',
-        text: `Uploading video "${vidEl.name}" to Firebase Storage... Wait for upload to complete before publishing.`
+        text: `Processing & uploading video "${vidEl.name}"... Wait for completion before publishing.`
       });
 
       const cleanupTemporaryPreview = () => {
@@ -537,20 +576,39 @@ export const VisualHeaderDesigner: React.FC = () => {
       };
 
       const removeFailedTemporaryElement = () => {
+        failedVideoIdsRef.current.add(vidEl.id);
         const latest = latestConfigRef.current;
-        if (!latest.elements.some((el) => el.id === vidEl.id)) return;
-        const cleaned: VisualHeaderDesignConfig = {
+        const filtered: VisualHeaderDesignConfig = {
           ...latest,
           elements: latest.elements.filter((el) => el.id !== vidEl.id)
         };
-        commitConfig(cleaned, false);
+        latestConfigRef.current = filtered;
+        setConfig(filtered);
+        setPast((prevPast) =>
+          prevPast.map((snap) => ({
+            ...snap,
+            elements: snap.elements.filter((el) => el.id !== vidEl.id)
+          }))
+        );
+        setFuture((prevFuture) =>
+          prevFuture.map((snap) => ({
+            ...snap,
+            elements: snap.elements.filter((el) => el.id !== vidEl.id)
+          }))
+        );
         setSelectedElementIds((prev) => prev.filter((id) => id !== vidEl.id));
+        syncCleanDraftToContext(filtered);
       };
 
       try {
         const uploadRes = await uploadHeaderVideoAsset(fileOrBlob, vidEl.name);
         if (uploadRes.success && uploadRes.url) {
           const latest = latestConfigRef.current;
+          if (!latest.elements.some((el) => el.id === vidEl.id)) {
+            // User deleted the video before upload finished
+            cleanupTemporaryPreview();
+            return;
+          }
           const updatedConfig: VisualHeaderDesignConfig = {
             ...latest,
             elements: latest.elements.map((el) =>
@@ -575,14 +633,30 @@ export const VisualHeaderDesigner: React.FC = () => {
                 : el
             )
           };
-          commitConfig(updatedConfig, false);
+          latestConfigRef.current = updatedConfig;
+          const cleanUndoSnap = stripTransientHeaderVideos(preInsertCfg, {
+            excludeIds: uploadingVideoIdsRef.current
+          });
+          setPast((p) => [...p.slice(-29), cleanUndoSnap]);
+          setFuture([]);
+          setConfig(updatedConfig);
+          setHasUnsavedChanges(true);
+          // Clear uploading flag before syncing draft so persistent URL is included
+          trackVideoUploadState(vidEl.id, false);
+          syncCleanDraftToContext(updatedConfig);
           if (loadHeaderDesignerSessionDraft()) {
-            saveHeaderDesignerSessionDraft(updatedConfig);
+            saveHeaderDesignerSessionDraft(
+              stripTransientHeaderVideos(updatedConfig, {
+                excludeIds: uploadingVideoIdsRef.current
+              })
+            );
           }
           cleanupTemporaryPreview();
           setStatusBanner({
             type: 'success',
-            text: `Video "${vidEl.name}" uploaded to Firebase Storage with muted autoplay and ready to publish.`
+            text: uploadRes.isFirestoreAsset
+              ? `Video "${vidEl.name}" saved persistently in Cloud Firestore with muted autoplay and ready to publish.`
+              : `Video "${vidEl.name}" uploaded to Firebase Storage with muted autoplay and ready to publish.`
           });
         } else {
           cleanupTemporaryPreview();
@@ -591,7 +665,7 @@ export const VisualHeaderDesigner: React.FC = () => {
             type: 'error',
             text:
               uploadRes.error ||
-              `Video "${vidEl.name}" could not be uploaded to permanent storage. Use "Upload Video" after configuring Firebase Storage or click "Video URL" to paste a hosted HTTPS MP4/WebM or YouTube/Vimeo link.`
+              `Video "${vidEl.name}" could not be uploaded to permanent storage. Use "Upload Video" or click "Video URL" to paste a hosted HTTPS MP4/WebM or YouTube/Vimeo link.`
           });
         }
       } catch (err: unknown) {
@@ -608,7 +682,7 @@ export const VisualHeaderDesigner: React.FC = () => {
         trackVideoUploadState(vidEl.id, false);
       }
     },
-    [resolveActiveSectionTarget, selectedElementIds, viewport, commitConfig, trackVideoUploadState]
+    [resolveActiveSectionTarget, selectedElementIds, viewport, syncCleanDraftToContext, trackVideoUploadState]
   );
 
   const insertVideoFromUrlToCanvas = useCallback(
@@ -639,6 +713,18 @@ export const VisualHeaderDesigner: React.FC = () => {
         showControls: false,
         showSoundToggle: true
       };
+      vidEl.layout = {
+        ...vidEl.layout,
+        mobile: clampElementResponsiveLayout(
+          viewport === 'mobile'
+            ? { xPercent: 66, yPercent: 18, widthPercent: 28, heightPx: 40, visible: true }
+            : { xPercent: 68, yPercent: 18, widthPercent: 19, heightPx: 38, visible: true },
+          vidEl.minWidthPercent,
+          vidEl.maxWidthPercent,
+          vidEl.minHeightPx,
+          vidEl.maxHeightPx
+        )
+      };
       commitConfig({ ...cfg, elements: [...cfg.elements, vidEl] });
       setSelectedElementIds([vidEl.id]);
       setSelectedRowId(rowId);
@@ -655,7 +741,7 @@ export const VisualHeaderDesigner: React.FC = () => {
       });
       return true;
     },
-    [resolveActiveSectionTarget, commitConfig]
+    [resolveActiveSectionTarget, commitConfig, viewport]
   );
 
   const insertClipboardBlocksToCanvas = useCallback(
@@ -894,7 +980,10 @@ export const VisualHeaderDesigner: React.FC = () => {
         }
 
         const candidateVideoUrl = uriCandidate || cleanPlain;
-        const videoFromUrl = candidateVideoUrl ? resolveSafeVideoInputUrl(candidateVideoUrl) : null;
+        const videoFromUrl =
+          candidateVideoUrl && looksLikeVideoUrl(candidateVideoUrl)
+            ? resolveSafeVideoInputUrl(candidateVideoUrl)
+            : null;
         if (videoFromUrl?.valid) {
           insertClipboardBlocksToCanvas([
             {
@@ -926,7 +1015,9 @@ export const VisualHeaderDesigner: React.FC = () => {
           return;
         }
         if (cleanPlain) {
-          const videoCheck = resolveSafeVideoInputUrl(cleanPlain);
+          const videoCheck = looksLikeVideoUrl(cleanPlain)
+            ? resolveSafeVideoInputUrl(cleanPlain)
+            : { valid: false };
           if (videoCheck.valid) {
             insertVideoFromUrlToCanvas(cleanPlain);
           } else {
@@ -1194,15 +1285,16 @@ export const VisualHeaderDesigner: React.FC = () => {
         const snapStep = act.snapshot.snapToGrid ? act.snapshot.gridStepPercent : 0;
 
         let centered = false;
-        const nextElements = act.snapshot.elements.map((el) => {
-          if (!act.activeIds.includes(el.id)) return el;
+        const movedById = new Map<string, HeaderDesignerElement>();
+        for (const el of act.snapshot.elements) {
+          if (!act.activeIds.includes(el.id)) continue;
           const moved = moveHeaderElementByDelta(el, viewport, dxPercent, dyPercent, snapStep);
           const center = moved.layout[viewport].xPercent + moved.layout[viewport].widthPercent / 2;
           if (Math.abs(center - 50) <= 1.2) {
             centered = true;
           }
-          return moved;
-        });
+          movedById.set(el.id, moved);
+        }
         setShowCenterGuide(centered);
 
         // Detect cross-column / cross-row drop target under pointer
@@ -1224,8 +1316,19 @@ export const VisualHeaderDesigner: React.FC = () => {
           }
         }
         setDropTargetColumn(detectedCol);
-        setConfig({ ...act.snapshot, elements: nextElements });
-        updateDraftHeaderDesigner({ ...act.snapshot, elements: nextElements });
+
+        // Merge ONLY geometry changes onto the live config so background video/image uploads aren't clobbered
+        const live = latestConfigRef.current;
+        const nextElements = live.elements
+          .filter((el) => !failedVideoIdsRef.current.has(el.id))
+          .map((liveEl) => {
+            const movedEl = movedById.get(liveEl.id);
+            return movedEl ? { ...liveEl, layout: movedEl.layout } : liveEl;
+          });
+        const nextLiveConfig = { ...live, elements: nextElements };
+        latestConfigRef.current = nextLiveConfig;
+        setConfig(nextLiveConfig);
+        syncCleanDraftToContext(nextLiveConfig);
         return;
       }
 
@@ -1235,21 +1338,31 @@ export const VisualHeaderDesigner: React.FC = () => {
         if (Math.abs(dxPx) > 1 || Math.abs(dyPx) > 1) act.moved = true;
         const dxPercent = (dxPx / Math.max(120, act.parentWidth)) * 100;
 
-        const nextElements = act.snapshot.elements.map((el) =>
-          el.id === act.elementId
-            ? resizeHeaderElementByHandle(
-                el,
-                viewport,
-                act.handle,
-                dxPercent,
-                dyPx,
-                act.parentWidth,
-                act.parentHeight
-              )
-            : el
-        );
-        setConfig({ ...act.snapshot, elements: nextElements });
-        updateDraftHeaderDesigner({ ...act.snapshot, elements: nextElements });
+        const baseTarget = act.snapshot.elements.find((el) => el.id === act.elementId);
+        const resizedTarget = baseTarget
+          ? resizeHeaderElementByHandle(
+              baseTarget,
+              viewport,
+              act.handle,
+              dxPercent,
+              dyPx,
+              act.parentWidth,
+              act.parentHeight
+            )
+          : null;
+
+        const live = latestConfigRef.current;
+        const nextElements = live.elements
+          .filter((el) => !failedVideoIdsRef.current.has(el.id))
+          .map((liveEl) =>
+            liveEl.id === act.elementId && resizedTarget
+              ? { ...liveEl, layout: resizedTarget.layout }
+              : liveEl
+          );
+        const nextLiveConfig = { ...live, elements: nextElements };
+        latestConfigRef.current = nextLiveConfig;
+        setConfig(nextLiveConfig);
+        syncCleanDraftToContext(nextLiveConfig);
         return;
       }
 
@@ -1257,16 +1370,19 @@ export const VisualHeaderDesigner: React.FC = () => {
         const dxPx = e.clientX - act.startX;
         if (Math.abs(dxPx) > 1) act.moved = true;
         const deltaPercent = (dxPx / Math.max(200, act.rowWidth)) * 100;
-        const nextRows = act.snapshot.rows.map((r) =>
-          r.id === act.rowId
-            ? {
-                ...r,
-                columns: resizeAdjacentHeaderColumns(r.columns, act.leftIndex, deltaPercent)
-              }
-            : r
+        const snapshotRow = act.snapshot.rows.find((r) => r.id === act.rowId);
+        const updatedCols = snapshotRow
+          ? resizeAdjacentHeaderColumns(snapshotRow.columns, act.leftIndex, deltaPercent)
+          : null;
+
+        const live = latestConfigRef.current;
+        const nextRows = live.rows.map((r) =>
+          r.id === act.rowId && updatedCols ? { ...r, columns: updatedCols } : r
         );
-        setConfig({ ...act.snapshot, rows: nextRows });
-        updateDraftHeaderDesigner({ ...act.snapshot, rows: nextRows });
+        const nextLiveConfig = { ...live, rows: nextRows };
+        latestConfigRef.current = nextLiveConfig;
+        setConfig(nextLiveConfig);
+        syncCleanDraftToContext(nextLiveConfig);
       }
     };
 
@@ -1277,7 +1393,11 @@ export const VisualHeaderDesigner: React.FC = () => {
       setShowCenterGuide(false);
 
       if (act.moved) {
-        let finalConfig = latestConfigRef.current;
+        const live = latestConfigRef.current;
+        let finalConfig: VisualHeaderDesignConfig = {
+          ...live,
+          elements: live.elements.filter((el) => !failedVideoIdsRef.current.has(el.id))
+        };
 
         if (act.mode === 'drag') {
           // Check if released over another row or column
@@ -1314,11 +1434,17 @@ export const VisualHeaderDesigner: React.FC = () => {
           justFinishedInteractionRef.current = false;
         }, 80);
 
-        setPast((p) => [...p.slice(-29), act.snapshot]);
+        const excludeIds = new Set([
+          ...uploadingVideoIdsRef.current,
+          ...failedVideoIdsRef.current
+        ]);
+        const cleanSnapshot = stripTransientHeaderVideos(act.snapshot, { excludeIds });
+        latestConfigRef.current = finalConfig;
+        setPast((p) => [...p.slice(-29), cleanSnapshot]);
         setFuture([]);
         setConfig(finalConfig);
         setHasUnsavedChanges(true);
-        updateDraftHeaderDesigner(finalConfig);
+        syncCleanDraftToContext(finalConfig);
       }
       setDropTargetColumn(null);
     };
@@ -1329,7 +1455,7 @@ export const VisualHeaderDesigner: React.FC = () => {
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
     };
-  }, [viewport, updateDraftHeaderDesigner]);
+  }, [viewport, syncCleanDraftToContext]);
 
   if (!isAdmin) {
     return (
@@ -1457,23 +1583,6 @@ export const VisualHeaderDesigner: React.FC = () => {
     setStatusBanner({ type: 'success', text: `Added "${created.name}" to header canvas.` });
   };
 
-  const findUnpublishedVideoProblem = (cfg: VisualHeaderDesignConfig): string | null => {
-    for (const el of cfg.elements) {
-      if (el.type !== 'video') continue;
-      const rawUrl = (el.props.videoUrl || '').trim();
-      const rawEmbed = (el.props.videoEmbedUrl || '').trim();
-      if (rawUrl.startsWith('blob:')) {
-        return `Cannot publish while video "${el.name}" still uses a temporary preview URL. Wait for Firebase Storage upload to finish, paste a hosted Video URL, or delete it.`;
-      }
-      const urlOk = resolveSafeVideoInputUrl(rawUrl).valid;
-      const embedOk = rawEmbed ? resolveSafeVideoInputUrl(rawEmbed).valid : false;
-      if (!urlOk && !embedOk) {
-        return `Cannot publish: Video element "${el.name}" has no uploaded video or hosted Video URL. Upload a video file, enter a hosted HTTPS/YouTube/Vimeo URL in Video URL, or delete the empty video element before publishing.`;
-      }
-    }
-    return null;
-  };
-
   const handleSaveDraft = () => {
     if (uploadingVideoIds.length > 0) {
       setStatusBanner({
@@ -1482,7 +1591,10 @@ export const VisualHeaderDesigner: React.FC = () => {
       });
       return;
     }
-    const ok = saveHeaderDesignerDraft(latestConfigRef.current);
+    const cleanDraft = stripTransientHeaderVideos(latestConfigRef.current, {
+      excludeIds: uploadingVideoIdsRef.current
+    });
+    const ok = saveHeaderDesignerDraft(cleanDraft);
     setPreviewingDraft(true);
     setHasUnsavedChanges(true);
     setStatusBanner(
@@ -1499,13 +1611,13 @@ export const VisualHeaderDesigner: React.FC = () => {
     if (uploadingVideoIds.length > 0) {
       setStatusBanner({
         type: 'info',
-        text: 'Please wait for the video upload to Firebase Storage to finish before publishing.'
+        text: 'Please wait for the video upload to finish before publishing.'
       });
       return;
     }
 
     const currentCfg = latestConfigRef.current;
-    const videoProblem = findUnpublishedVideoProblem(currentCfg);
+    const videoProblem = findHeaderDesignerVideoProblem(currentCfg);
     if (videoProblem) {
       setStatusBanner({
         type: 'error',
@@ -1589,7 +1701,9 @@ export const VisualHeaderDesigner: React.FC = () => {
 
   const renderElementOnCanvas = (el: HeaderDesignerElement) => {
     const bp = el.layout[viewport];
-    if (!bp.visible && isCleanPreview) return null;
+    if (isCleanPreview && (!bp.visible || (el.type === 'video' && !hasValidHeaderVideoSource(el)))) {
+      return null;
+    }
 
     const isSelected = selectedElementIds.includes(el.id) && !isCleanPreview;
     const isInlineEditable = el.type === 'text' || el.type === 'heading' || el.type === 'button' || el.type === 'nav_link';

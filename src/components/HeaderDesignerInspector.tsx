@@ -268,7 +268,9 @@ export const HeaderDesignerInspector: React.FC<HeaderDesignerInspectorProps> = (
             ...(uploadRes.posterUrl || posterThumb ? { posterUrl: uploadRes.posterUrl || posterThumb } : {})
           }
         }));
-        const okText = 'Video uploaded to Firebase Storage and ready to publish.';
+        const okText = uploadRes.isFirestoreAsset
+          ? 'Video saved persistently in Cloud Firestore and ready to publish.'
+          : 'Video uploaded to Firebase Storage and ready to publish.';
         setVideoUploadNotice({ type: 'success', text: okText });
         onStatusNotice?.({ type: 'success', text: okText });
       } else {
@@ -281,7 +283,7 @@ export const HeaderDesignerInspector: React.FC<HeaderDesignerInspectorProps> = (
         }));
         const failText =
           uploadRes.error ||
-          'Video upload failed. Use a hosted HTTPS MP4/WebM URL or ensure Firebase Storage is enabled before publishing.';
+          'Video upload failed. Use a hosted HTTPS MP4/WebM URL or ensure Cloud Firestore/Storage is available before publishing.';
         setVideoUploadNotice({ type: 'error', text: failText });
         onStatusNotice?.({ type: 'error', text: failText });
       }

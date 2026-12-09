@@ -21,6 +21,7 @@ import {
 } from '../utils/layoutBuilderUtils';
 import { normalizeVisualHeaderDesignConfig } from '../utils/headerDesignerUtils';
 import {
+  extractFirestoreVideoDocId,
   validateClipboardImageFile,
   validateClipboardVideoFile
 } from '../utils/clipboardSanitizer';
@@ -1131,9 +1132,419 @@ export interface HeaderVideoUploadResult {
   posterUrl?: string;
   mimeType?: 'video/mp4' | 'video/webm' | 'video/quicktime';
   isStorage?: boolean;
+  isFirestoreAsset?: boolean;
   error?: string;
   code?: string;
 }
+
+const FIRESTORE_VIDEO_CHUNK_RAW_BYTES = 450_000; // ~600 KB base64 per doc (well below Firestore's 1 MiB limit)
+const MAX_FIRESTORE_VIDEO_TOTAL_BYTES = 5 * 1024 * 1024; // Up to 5 MB across chunked docs
+
+const firestoreVideoObjectUrlCache = new Map<string, string>();
+const firestoreVideoResolvePromises = new Map<string, Promise<string>>();
+
+const uint8ToBase64 = (bytes: Uint8Array): string => {
+  const sliceSize = 0x4000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += sliceSize) {
+    const chunk = bytes.subarray(i, Math.min(i + sliceSize, bytes.length));
+    let sub = '';
+    for (let j = 0; j < chunk.length; j += 1) {
+      sub += String.fromCharCode(chunk[j]);
+    }
+    binary += sub;
+  }
+  return btoa(binary);
+};
+
+const base64ToUint8 = (b64: string): Uint8Array => {
+  const clean = b64.replace(/\s+/g, '');
+  const bin = atob(clean);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return bytes;
+};
+
+export const seedFirestoreVideoCache = (uri: string, fileOrBlob: Blob): string => {
+  if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return '';
+  const existing = firestoreVideoObjectUrlCache.get(uri);
+  if (existing) return existing;
+  const objUrl = URL.createObjectURL(fileOrBlob);
+  firestoreVideoObjectUrlCache.set(uri, objUrl);
+  return objUrl;
+};
+
+export const getCachedFirestoreVideoUrl = (uri: string | null | undefined): string | null => {
+  if (!uri) return null;
+  return firestoreVideoObjectUrlCache.get(uri.trim()) || null;
+};
+
+const fetchPublicWebsitePageDoc = async (docId: string): Promise<Record<string, any> | null> => {
+  const cfg = getFirebaseConfig();
+  const projectId = (cfg.projectId || CANONICAL_FIREBASE_CONFIG.projectId || 'isezerano-news').trim();
+  const restUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    projectId
+  )}/databases/(default)/documents/website_pages/${encodeURIComponent(docId)}`;
+
+  if (typeof fetch === 'function') {
+    try {
+      const res = await fetch(restUrl, { method: 'GET' });
+      if (res.ok) {
+        const json = await res.json();
+        if (json?.fields) {
+          const parsed: Record<string, any> = {};
+          for (const [k, v] of Object.entries(json.fields)) {
+            parsed[k] = parseDesignRestValue(v);
+          }
+          return parsed;
+        }
+      }
+    } catch {
+      // fall through to Firestore SDK lookup
+    }
+  }
+
+  const db = await initFirestoreAsync();
+  if (!db) return null;
+  try {
+    const { doc, getDoc } = await import('firebase/firestore');
+    const snap = await getDoc(doc(db, 'website_pages', docId));
+    return snap.exists() ? (snap.data() as Record<string, any>) : null;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Resolves a persisted `firestore-video://hdr_media_...` URI stored in Firestore
+ * into an in-memory playable `blob:` URL for public visitors and Admin preview.
+ */
+export const resolveFirestoreVideoPlaybackUrl = async (
+  uri: string,
+  fallbackMimeType?: string
+): Promise<string> => {
+  const trimmed = uri.trim();
+  const docId = extractFirestoreVideoDocId(trimmed);
+  if (!docId) {
+    throw new Error('Invalid Firestore video identifier.');
+  }
+
+  const cached = firestoreVideoObjectUrlCache.get(trimmed);
+  if (cached) return cached;
+
+  const inflight = firestoreVideoResolvePromises.get(trimmed);
+  if (inflight) return inflight;
+
+  const task = (async () => {
+    const manifest = await fetchPublicWebsitePageDoc(docId);
+    if (!manifest || manifest.kind !== 'header_video_asset') {
+      throw new Error('Header video asset not found in Cloud Firestore.');
+    }
+
+    const mimeType =
+      typeof manifest.mimeType === 'string' && manifest.mimeType.startsWith('video/')
+        ? manifest.mimeType
+        : fallbackMimeType || 'video/mp4';
+
+    const chunkArrays: Uint8Array[] = [];
+    if (typeof manifest.dataBase64 === 'string' && manifest.dataBase64.length > 0) {
+      chunkArrays.push(base64ToUint8(manifest.dataBase64));
+    } else {
+      const totalChunks = Math.max(0, Math.min(32, Number(manifest.totalChunks) || 0));
+      if (totalChunks === 0) {
+        throw new Error('Video manifest contains no media chunks.');
+      }
+      const chunkIds = Array.from({ length: totalChunks }, (_, idx) => `${docId}_c${idx}`);
+      const docs = await Promise.all(chunkIds.map((cId) => fetchPublicWebsitePageDoc(cId)));
+      for (const chunkDoc of docs) {
+        if (!chunkDoc || typeof chunkDoc.dataBase64 !== 'string' || !chunkDoc.dataBase64) {
+          throw new Error('A chunk of the header video asset failed to load.');
+        }
+        chunkArrays.push(base64ToUint8(chunkDoc.dataBase64));
+      }
+    }
+
+    const totalLen = chunkArrays.reduce((sum, arr) => sum + arr.length, 0);
+    if (totalLen === 0) {
+      throw new Error('Header video binary payload is empty.');
+    }
+    const merged = new Uint8Array(totalLen);
+    let offset = 0;
+    for (const part of chunkArrays) {
+      merged.set(part, offset);
+      offset += part.length;
+    }
+
+    const blob = new Blob([merged], { type: mimeType });
+    const objectUrl = URL.createObjectURL(blob);
+    firestoreVideoObjectUrlCache.set(trimmed, objectUrl);
+    return objectUrl;
+  })();
+
+  firestoreVideoResolvePromises.set(trimmed, task);
+  try {
+    return await task;
+  } finally {
+    firestoreVideoResolvePromises.delete(trimmed);
+  }
+};
+
+/**
+ * Downscales & re-encodes oversized clips (> 5 MB) in-browser into compact header-sized WebM
+ * when Firebase Storage is unavailable so clips can still persist cleanly in Cloud Firestore.
+ */
+const transcodeVideoClipForFirestore = (
+  file: Blob
+): Promise<{ blob: Blob; mimeType: 'video/webm' } | null> => {
+  if (
+    typeof document === 'undefined' ||
+    typeof MediaRecorder === 'undefined' ||
+    typeof URL === 'undefined' ||
+    typeof URL.createObjectURL !== 'function'
+  ) {
+    return Promise.resolve(null);
+  }
+
+  const candidateMime =
+    MediaRecorder.isTypeSupported('video/webm;codecs=vp8')
+      ? 'video/webm;codecs=vp8'
+      : MediaRecorder.isTypeSupported('video/webm')
+      ? 'video/webm'
+      : '';
+  if (!candidateMime) return Promise.resolve(null);
+
+  return new Promise((resolve) => {
+    const objUrl = URL.createObjectURL(file);
+    const video = document.createElement('video');
+    video.muted = true;
+    video.playsInline = true;
+    video.preload = 'auto';
+
+    let settled = false;
+    let recorder: MediaRecorder | null = null;
+    let hardTimer: number | undefined;
+    const cleanup = () => {
+      if (hardTimer) window.clearTimeout(hardTimer);
+      try {
+        video.pause();
+        video.removeAttribute('src');
+        video.load();
+      } catch {
+        // ignore
+      }
+      try {
+        URL.revokeObjectURL(objUrl);
+      } catch {
+        // ignore
+      }
+    };
+    const finish = (out: { blob: Blob; mimeType: 'video/webm' } | null) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(out);
+    };
+
+    hardTimer = window.setTimeout(() => {
+      try {
+        if (recorder && recorder.state !== 'inactive') recorder.stop();
+        else finish(null);
+      } catch {
+        finish(null);
+      }
+    }, 14_000);
+
+    video.onloadedmetadata = async () => {
+      try {
+        const srcW = video.videoWidth || 640;
+        const srcH = video.videoHeight || 360;
+        const scale = Math.min(1, 560 / Math.max(1, srcW), 320 / Math.max(1, srcH));
+        const width = Math.max(160, Math.round((srcW * scale) / 2) * 2);
+        const height = Math.max(90, Math.round((srcH * scale) / 2) * 2);
+
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        const captureStreamFn = (canvas as unknown as { captureStream?: (fps?: number) => MediaStream }).captureStream;
+        if (!ctx || typeof captureStreamFn !== 'function') {
+          finish(null);
+          return;
+        }
+
+        const stream = captureStreamFn.call(canvas, 20);
+        const chunks: BlobPart[] = [];
+        recorder = new MediaRecorder(stream, {
+          mimeType: candidateMime,
+          videoBitsPerSecond: 650_000
+        });
+        recorder.ondataavailable = (ev) => {
+          if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+        };
+        recorder.onstop = () => {
+          const outBlob = new Blob(chunks, { type: 'video/webm' });
+          if (outBlob.size > 0 && outBlob.size <= MAX_FIRESTORE_VIDEO_TOTAL_BYTES) {
+            finish({ blob: outBlob, mimeType: 'video/webm' });
+          } else {
+            finish(null);
+          }
+        };
+
+        let rafId = 0;
+        const drawFrame = () => {
+          if (settled || video.ended || video.paused) return;
+          ctx.drawImage(video, 0, 0, width, height);
+          rafId = window.requestAnimationFrame(drawFrame);
+        };
+
+        video.onended = () => {
+          if (rafId) window.cancelAnimationFrame(rafId);
+          if (recorder && recorder.state !== 'inactive') recorder.stop();
+        };
+
+        recorder.start(250);
+        await video.play();
+        drawFrame();
+
+        const maxClipMs = Math.min(12_000, Math.max(2000, Math.round((video.duration || 10) * 1000)));
+        window.setTimeout(() => {
+          if (rafId) window.cancelAnimationFrame(rafId);
+          if (recorder && recorder.state !== 'inactive') recorder.stop();
+        }, maxClipMs);
+      } catch {
+        finish(null);
+      }
+    };
+
+    video.onerror = () => finish(null);
+    video.src = objUrl;
+  });
+};
+
+const uploadVideoToFirestorePagesFallback = async (
+  file: File,
+  initialMime: 'video/mp4' | 'video/webm' | 'video/quicktime',
+  posterPromise: Promise<string>,
+  adminIdentifier: string
+): Promise<HeaderVideoUploadResult> => {
+  const posterUrl = await posterPromise;
+  const db = await initFirestoreAsync();
+  if (!db) {
+    return {
+      success: false,
+      posterUrl,
+      mimeType: initialMime,
+      code: 'firestore/not-configured',
+      error: 'Cloud Firestore is not configured to persist video assets.'
+    };
+  }
+
+  let uploadBlob: Blob = file;
+  let finalMime: 'video/mp4' | 'video/webm' | 'video/quicktime' = initialMime;
+
+  if (uploadBlob.size > MAX_FIRESTORE_VIDEO_TOTAL_BYTES) {
+    const transcoded = await transcodeVideoClipForFirestore(file);
+    if (transcoded && transcoded.blob.size <= MAX_FIRESTORE_VIDEO_TOTAL_BYTES) {
+      uploadBlob = transcoded.blob;
+      finalMime = transcoded.mimeType;
+    }
+  }
+
+  if (uploadBlob.size > MAX_FIRESTORE_VIDEO_TOTAL_BYTES) {
+    const sizeMb = (uploadBlob.size / (1024 * 1024)).toFixed(1);
+    return {
+      success: false,
+      posterUrl,
+      mimeType: finalMime,
+      code: 'video/too-large-for-firestore',
+      error: `Firebase Storage is not provisioned on this project and this video (${sizeMb} MB) exceeds the 5.0 MB Cloud Firestore media limit. Use a shorter clip under 5 MB or paste a hosted Video URL.`
+    };
+  }
+
+  try {
+    const { doc, setDoc } = await import('firebase/firestore');
+    const arrayBuffer = await uploadBlob.arrayBuffer();
+    const bytes = new Uint8Array(arrayBuffer);
+    if (bytes.length === 0) {
+      return {
+        success: false,
+        posterUrl,
+        mimeType: finalMime,
+        code: 'video/empty',
+        error: 'The pasted or uploaded video contains no binary data.'
+      };
+    }
+
+    const assetId = `hdr_media_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+    const createdAt = new Date().toISOString();
+    const totalChunks = Math.ceil(bytes.length / FIRESTORE_VIDEO_CHUNK_RAW_BYTES);
+
+    if (totalChunks === 1) {
+      await setDoc(doc(db, 'website_pages', assetId), {
+        kind: 'header_video_asset',
+        mimeType: finalMime,
+        byteSize: bytes.length,
+        totalChunks: 1,
+        dataBase64: uint8ToBase64(bytes),
+        createdAt,
+        createdBy: adminIdentifier
+      });
+    } else {
+      const chunks: Array<{ index: number; b64: string }> = [];
+      for (let i = 0; i < totalChunks; i += 1) {
+        const start = i * FIRESTORE_VIDEO_CHUNK_RAW_BYTES;
+        const end = Math.min(bytes.length, start + FIRESTORE_VIDEO_CHUNK_RAW_BYTES);
+        chunks.push({ index: i, b64: uint8ToBase64(bytes.subarray(start, end)) });
+      }
+
+      // Upload chunks in bounded batches of 3, then write manifest
+      for (let i = 0; i < chunks.length; i += 3) {
+        const batch = chunks.slice(i, i + 3);
+        await Promise.all(
+          batch.map((c) =>
+            setDoc(doc(db, 'website_pages', `${assetId}_c${c.index}`), {
+              kind: 'header_video_chunk',
+              assetId,
+              chunkIndex: c.index,
+              dataBase64: c.b64,
+              createdAt
+            })
+          )
+        );
+      }
+
+      await setDoc(doc(db, 'website_pages', assetId), {
+        kind: 'header_video_asset',
+        mimeType: finalMime,
+        byteSize: bytes.length,
+        totalChunks,
+        createdAt,
+        createdBy: adminIdentifier
+      });
+    }
+
+    const persistentUri = `firestore-video://${assetId}`;
+    seedFirestoreVideoCache(persistentUri, uploadBlob);
+    return {
+      success: true,
+      url: persistentUri,
+      posterUrl,
+      mimeType: finalMime,
+      isStorage: false,
+      isFirestoreAsset: true
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      posterUrl,
+      mimeType: finalMime,
+      code: err?.code || 'firestore/video-save-failed',
+      error: `Failed to save video persistently in Cloud Firestore: ${err?.message || 'Permission or size error'}`
+    };
+  }
+};
 
 /**
  * Generates a compact (< 40 KB) JPEG poster thumbnail from an uploaded/dropped browser Video Blob
@@ -1199,7 +1610,9 @@ export const captureVideoPosterThumbnail = (fileOrBlob: File | Blob): Promise<st
 /**
  * Securely uploads a validated lightweight video clip (MP4, WebM, QuickTime <= 25 MB)
  * into Firebase Storage under `website_assets/header-videos/` for verified Admin only.
- * Never embeds binary videos or large base64 blobs into Firestore documents.
+ * If Firebase Storage is unavailable (e.g. bucket not provisioned / HTTP 404),
+ * automatically persists the video binary in chunked Cloud Firestore documents (`website_pages/hdr_media_*`)
+ * and returns a permanent `firestore-video://...` URI readable by all public visitors.
  */
 export const uploadHeaderVideoAsset = async (
   fileOrBlob: File | Blob,
@@ -1232,11 +1645,11 @@ export const uploadHeaderVideoAsset = async (
       mimeType: mime,
       code: 'auth/required',
       error:
-        'Administrator Google sign-in (twizerefelix90@gmail.com) is required to upload videos to Firebase Storage.'
+        'Administrator Google sign-in (twizerefelix90@gmail.com) is required to upload persistent videos.'
     };
   }
 
-  if (app) {
+  if (app && !isBucketRecentlyUnavailable(bucketName)) {
     try {
       const safeStem = suggestedName.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 28) || 'header_vid';
       const storagePath = `website_assets/header-videos/${safeStem}_${Date.now()}_${Math.random()
@@ -1245,8 +1658,8 @@ export const uploadHeaderVideoAsset = async (
       const { getStorage, ref, uploadBytes, getDownloadURL } = await import('firebase/storage');
       const storage = getStorage(app, `gs://${bucketName}`);
       try {
-        storage.maxUploadRetryTime = 6000;
-        storage.maxOperationRetryTime = 6000;
+        storage.maxUploadRetryTime = 4500;
+        storage.maxOperationRetryTime = 4500;
       } catch {
         // ignore
       }
@@ -1264,7 +1677,7 @@ export const uploadHeaderVideoAsset = async (
           const timeoutErr: any = new Error('Video Storage upload timed out.');
           timeoutErr.code = 'storage/timeout';
           reject(timeoutErr);
-        }, 12000);
+        }, 5000);
       });
       const uploadRes = await Promise.race([uploadPromise, timeoutPromise]);
       const [downloadUrl, posterUrl] = await Promise.all([
@@ -1280,52 +1693,25 @@ export const uploadHeaderVideoAsset = async (
         isStorage: true
       };
     } catch (err: any) {
-      const posterUrl = await posterPromise;
       const errCode = String(err?.code || '');
       const errMsg = String(err?.message || '');
-      const isBucketMissing =
+      if (
         errCode === 'storage/bucket-not-found' ||
         err?.status === 404 ||
-        /bucket.*not\s*found|not\s*exist|404/i.test(errMsg);
-      if (isBucketMissing) {
+        /bucket.*not\s*found|not\s*exist|404/i.test(errMsg)
+      ) {
         unavailableStorageBuckets.set(bucketName, Date.now());
-        return {
-          success: false,
-          posterUrl,
-          mimeType: mime,
-          code: 'storage/bucket-not-found',
-          error: `Video could not be saved permanently because Firebase Storage bucket "${bucketName}" is not provisioned (HTTP 404). Enable Firebase Storage in Firebase Console and deploy storage.rules, or use "Video URL" with a hosted HTTPS MP4/WebM or YouTube/Vimeo link.`
-        };
       }
-      if (errCode === 'storage/unauthorized' || /unauthorized|permission/i.test(errMsg)) {
-        return {
-          success: false,
-          posterUrl,
-          mimeType: mime,
-          code: 'storage/unauthorized',
-          error:
-            'Firebase Storage blocked the video upload (storage/unauthorized). Deploy storage.rules allowing video/mp4, video/webm, and video/quicktime under website_assets/header-videos/, or use "Video URL" with a hosted HTTPS MP4/WebM or YouTube/Vimeo link.'
-        };
-      }
-      return {
-        success: false,
-        posterUrl,
-        mimeType: mime,
-        code: errCode || 'storage/upload-failed',
-        error: `Cloud Storage video upload failed (${errMsg || 'network or server error'}). Check Firebase Storage configuration or use "Video URL" with a hosted HTTPS MP4/WebM or YouTube/Vimeo link.`
-      };
+      // Fall through seamlessly to persistent Cloud Firestore chunked media storage
     }
   }
 
-  const posterUrl = await posterPromise;
-  return {
-    success: false,
-    posterUrl,
-    mimeType: mime,
-    code: 'storage/not-configured',
-    error:
-      'Firebase app is not initialized for Storage upload. Configure Firebase settings or use "Video URL" with a hosted HTTPS MP4/WebM/YouTube/Vimeo link.'
-  };
+  return uploadVideoToFirestorePagesFallback(
+    file,
+    mime,
+    posterPromise,
+    currentUser.email || currentUser.uid
+  );
 };
 
 /**

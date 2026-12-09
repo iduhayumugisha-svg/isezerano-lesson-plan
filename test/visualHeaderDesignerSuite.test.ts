@@ -24,6 +24,8 @@ import {
   cutHeaderElements,
   deleteHeaderElements,
   duplicateSelectedHeaderElements,
+  findHeaderDesignerVideoProblem,
+  hasValidHeaderVideoSource,
   loadHeaderDesignerSessionDraft,
   moveHeaderElementByDelta,
   moveHeaderElementsToSection,
@@ -35,7 +37,8 @@ import {
   resizeAdjacentHeaderColumns,
   resizeHeaderElementByHandle,
   resolveHeaderCanvasContainerStyle,
-  saveHeaderDesignerSessionDraft
+  saveHeaderDesignerSessionDraft,
+  stripTransientHeaderVideos
 } from '../src/utils/headerDesignerUtils';
 import {
   VIDEO_CLIPBOARD_REFERENCE_MESSAGE,
@@ -43,6 +46,8 @@ import {
   dataUriToVideoFile,
   detectVideoClipboardReference,
   extractClipboardPayloadFromDataTransfer,
+  isFirestoreVideoUri,
+  looksLikeVideoUrl,
   resolveSafeVideoInputUrl,
   sanitizeClipboardUrl,
   sanitizePastedHtmlDetailed,
@@ -53,7 +58,8 @@ import {
 import {
   DESIGN_PUBLIC_REST_URL,
   getCachedWebsiteDesignSettingsSync,
-  normalizeWebsiteDesignPayload
+  normalizeWebsiteDesignPayload,
+  resolveFirestoreVideoPlaybackUrl
 } from '../src/services/websiteDesignService';
 import { AuthProvider } from '../src/context/AuthContext';
 import { LanguageProvider } from '../src/i18n/LanguageContext';
@@ -1100,6 +1106,237 @@ async function test22_PublishedFirebaseStorageVideoSurvivesNormalizationAndRende
   (globalThis as any).fetch = prevFetch;
 }
 
+function test23_OrdinaryWebpageUrlRejectedAsVideoAndTreatedAsText() {
+  assert.equal(looksLikeVideoUrl('https://isezerano.online/about'), false);
+  assert.equal(looksLikeVideoUrl('https://example.com/news/breaking-story'), false);
+  assert.equal(resolveSafeVideoInputUrl('https://isezerano.online/about').valid, false);
+  assert.equal(resolveSafeVideoInputUrl('https://example.com/page').valid, false);
+
+  assert.equal(looksLikeVideoUrl('https://cdn.isezerano.online/promo.webm'), true);
+  assert.equal(looksLikeVideoUrl('https://youtu.be/dQw4w9WgXcQ'), true);
+  assert.equal(looksLikeVideoUrl('https://vimeo.com/76979871'), true);
+  assert.equal(looksLikeVideoUrl('firestore-video://hdr_media_123_abc'), true);
+  assert.equal(isFirestoreVideoUri('firestore-video://hdr_media_123_abc'), true);
+  assert.equal(isFirestoreVideoUri('firestore-video://invalid'), false);
+}
+
+async function test24_EmptyAndTransientVideoGuardsAndPublicHide() {
+  const { ls } = setupDom();
+  ls.clear();
+  const prevFetch = globalThis.fetch;
+  (globalThis as any).fetch = async () => ({ ok: false, status: 404 });
+
+  const cfg = createDefaultHeaderDesignerConfig(DEFAULT_WEBSITE_DESIGN);
+  const rowId = cfg.rows[0].id;
+  const colId = cfg.rows[0].columns[0].id;
+
+  const emptyVid = createHeaderElementFromType('video', rowId, colId);
+  emptyVid.id = 'el_mxg3bwtp_1_6fzi';
+  emptyVid.props.videoUrl = '';
+  emptyVid.props.videoEmbedUrl = '';
+
+  const blobVid = createHeaderElementFromType('video', rowId, colId);
+  blobVid.id = 'el_inflight_blob';
+  blobVid.props.videoUrl = 'blob:https://isezerano.online/temp-upload';
+
+  const validVid = createHeaderElementFromType('video', rowId, colId);
+  validVid.id = 'el_perm_firestore_vid';
+  validVid.props.videoUrl = 'firestore-video://hdr_media_valid_1';
+
+  // findHeaderDesignerVideoProblem blocks blob & empty
+  const cfgWithBlob: VisualHeaderDesignConfig = { ...cfg, enabled: true, elements: [...cfg.elements, blobVid] };
+  assert.ok(findHeaderDesignerVideoProblem(cfgWithBlob), 'blob: video must block publish');
+
+  const cfgWithEmpty: VisualHeaderDesignConfig = { ...cfg, enabled: true, elements: [...cfg.elements, emptyVid] };
+  assert.ok(findHeaderDesignerVideoProblem(cfgWithEmpty), 'empty video must block publish');
+
+  const cfgWithValid: VisualHeaderDesignConfig = { ...cfg, enabled: true, elements: [...cfg.elements, validVid] };
+  assert.equal(findHeaderDesignerVideoProblem(cfgWithValid), null, 'valid firestore-video URI passes publish check');
+
+  // stripTransientHeaderVideos removes in-flight blob and empty videos when requested, keeping valid ones
+  const stripped = stripTransientHeaderVideos(
+    { ...cfg, enabled: true, elements: [...cfg.elements, emptyVid, blobVid, validVid] },
+    { stripInvalidEmptyVideos: true }
+  );
+  assert.equal(stripped.elements.some((e) => e.id === 'el_inflight_blob'), false);
+  assert.equal(stripped.elements.some((e) => e.id === 'el_mxg3bwtp_1_6fzi'), false);
+  assert.equal(stripped.elements.some((e) => e.id === 'el_perm_firestore_vid'), true);
+  assert.equal(hasValidHeaderVideoSource(emptyVid), false);
+  assert.equal(hasValidHeaderVideoSource(blobVid), false);
+  assert.equal(hasValidHeaderVideoSource(validVid), true);
+
+  // Even if legacy publishedSettings has empty video (el_mxg3bwtp_1_6fzi), public WebsiteHeader renders ZERO DOM for it
+  const legacyPayload = normalizeWebsiteDesignPayload({
+    ...DEFAULT_WEBSITE_DESIGN,
+    headerDesigner: cfgWithEmpty
+  });
+  ls.setItem('isezerano_website_design', JSON.stringify(legacyPayload));
+
+  const rootEl = document.getElementById('root')!;
+  const root = createRoot(rootEl);
+  await new Promise<void>((resolve) => {
+    root.render(
+      React.createElement(
+        AuthProvider,
+        null,
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(
+            WebsiteDesignProvider,
+            null,
+            React.createElement(WebsiteHeader, {
+              currentPage: 'home',
+              onNavigate: () => {}
+            })
+          )
+        )
+      )
+    );
+    setTimeout(resolve, 60);
+  });
+
+  assert.equal(
+    document.querySelector('[data-testid="public-header-el-el_mxg3bwtp_1_6fzi"]'),
+    null,
+    'Public WebsiteHeader must not even allocate wrapper DOM for broken/empty video elements'
+  );
+  assert.equal(document.querySelectorAll('video').length, 0);
+  assert.ok(!document.body.textContent?.includes('Drop MP4 / Upload'));
+
+  root.unmount();
+  (globalThis as any).fetch = prevFetch;
+}
+
+async function test25_FirestoreVideoAssetUriNormalizationAndChunkedRestPlayback() {
+  const { dom, ls } = setupDom();
+  ls.clear();
+
+  let createdBlobCount = 0;
+  let lastCreatedBlobSize = 0;
+  let lastCreatedBlobType = '';
+  const origCreateObjectUrl = (globalThis.URL as any).createObjectURL;
+  (globalThis.URL as any).createObjectURL = (blob: Blob) => {
+    createdBlobCount += 1;
+    lastCreatedBlobSize = blob.size;
+    lastCreatedBlobType = blob.type;
+    return `blob:https://isezerano.online/resolved-media-${createdBlobCount}`;
+  };
+
+  // Multi-chunk WebM binary simulation via Firestore REST API
+  const part0 = Buffer.from([26, 69, 223, 163, 1, 2, 3, 4]).toString('base64');
+  const part1 = Buffer.from([5, 6, 7, 8, 9, 10, 11, 12]).toString('base64');
+  const assetUri = 'firestore-video://hdr_media_chunked_demo';
+
+  const prevFetch = globalThis.fetch;
+  (globalThis as any).fetch = async (url: string) => {
+    if (url.includes('/website_pages/hdr_media_chunked_demo_c0')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          fields: {
+            kind: { stringValue: 'header_video_chunk' },
+            dataBase64: { stringValue: part0 }
+          }
+        })
+      };
+    }
+    if (url.includes('/website_pages/hdr_media_chunked_demo_c1')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          fields: {
+            kind: { stringValue: 'header_video_chunk' },
+            dataBase64: { stringValue: part1 }
+          }
+        })
+      };
+    }
+    if (url.includes('/website_pages/hdr_media_chunked_demo')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          fields: {
+            kind: { stringValue: 'header_video_asset' },
+            mimeType: { stringValue: 'video/webm' },
+            totalChunks: { integerValue: '2' }
+          }
+        })
+      };
+    }
+    return { ok: false, status: 404 };
+  };
+
+  // 1. Direct resolution reassembles chunks into playable blob: URL
+  const resolvedBlobUrl = await resolveFirestoreVideoPlaybackUrl(assetUri, 'video/webm');
+  assert.ok(resolvedBlobUrl.startsWith('blob:https://isezerano.online/resolved-media-'));
+  assert.equal(lastCreatedBlobSize, 16, 'Merged multi-chunk binary size must equal 8 + 8 bytes');
+  assert.equal(lastCreatedBlobType, 'video/webm');
+
+  // 2. Normalization retains firestore-video:// URI & public WebsiteHeader renders <video> with resolved src
+  const cfg = createDefaultHeaderDesignerConfig(DEFAULT_WEBSITE_DESIGN);
+  const vidEl = createHeaderElementFromType('video', cfg.rows[0].id, cfg.rows[0].columns[0].id);
+  vidEl.id = 'vid_firestore_chunked';
+  vidEl.props = {
+    ...vidEl.props,
+    videoSourceType: 'direct',
+    videoUrl: assetUri,
+    videoMimeType: 'video/webm',
+    autoplay: true,
+    muted: true,
+    loop: true,
+    playsInline: true
+  };
+
+  const payload = normalizeWebsiteDesignPayload({
+    ...DEFAULT_WEBSITE_DESIGN,
+    headerDesigner: { ...cfg, enabled: true, elements: [...cfg.elements, vidEl] }
+  });
+  const normVid = payload.headerDesigner!.elements.find((e) => e.id === 'vid_firestore_chunked')!;
+  assert.equal(normVid.props.videoUrl, assetUri);
+
+  ls.setItem('isezerano_website_design', JSON.stringify(payload));
+  const rootEl = dom.window.document.getElementById('root')!;
+  const root = createRoot(rootEl);
+
+  await new Promise<void>((resolve) => {
+    root.render(
+      React.createElement(
+        AuthProvider,
+        null,
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(
+            WebsiteDesignProvider,
+            null,
+            React.createElement(WebsiteHeader, {
+              currentPage: 'home',
+              onNavigate: () => {}
+            })
+          )
+        )
+      )
+    );
+    setTimeout(resolve, 80);
+  });
+
+  const videoEl = document.querySelector('[data-testid="public-header-el-vid_firestore_chunked"] video') as HTMLVideoElement | null;
+  assert.ok(videoEl, 'Public WebsiteHeader must render <video> for firestore-video:// asset');
+  assert.equal(videoEl!.getAttribute('src'), resolvedBlobUrl);
+  assert.equal(videoEl!.autoplay, true);
+  assert.equal(videoEl!.loop, true);
+  assert.equal(videoEl!.playsInline, true);
+  assert.ok(!document.body.textContent?.includes('Drop MP4 / Upload'));
+
+  root.unmount();
+  (globalThis.URL as any).createObjectURL = origCreateObjectUrl;
+  (globalThis as any).fetch = prevFetch;
+}
+
 async function runAll() {
   test1_MoveLogoHorizontalAndVertical();
   test2_ResizeLogoEdgesAndCorners();
@@ -1122,8 +1359,11 @@ async function runAll() {
   await test20_HeaderVideoRendererDirectAndEmbedDom();
   test21_ClipboardVideoCodecsDataUriHtmlWrapperAndReferenceRejection();
   await test22_PublishedFirebaseStorageVideoSurvivesNormalizationAndRendersPublicHeader();
+  test23_OrdinaryWebpageUrlRejectedAsVideoAndTreatedAsText();
+  await test24_EmptyAndTransientVideoGuardsAndPublicHide();
+  await test25_FirestoreVideoAssetUriNormalizationAndChunkedRestPlayback();
 
-  console.log('ALL VISUAL HEADER DESIGNER TESTS PASSED (22/22 scenarios)');
+  console.log('ALL VISUAL HEADER DESIGNER TESTS PASSED (25/25 scenarios)');
 }
 
 runAll().catch((err) => {

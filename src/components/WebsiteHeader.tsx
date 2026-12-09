@@ -25,7 +25,7 @@ import {
   resolveCategoryNavItemStyle,
   scrollMainContentToTop
 } from '../utils/websiteDesignUtils';
-import { resolveHeaderCanvasContainerStyle } from '../utils/headerDesignerUtils';
+import { hasValidHeaderVideoSource, resolveHeaderCanvasContainerStyle } from '../utils/headerDesignerUtils';
 import { HeaderDeviceViewport } from '../types/websiteDesign';
 import { HeaderElementRenderer } from './HeaderElementRenderer';
 
@@ -248,7 +248,8 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
                           el.rowId === row.id &&
                           el.columnId === col.id &&
                           (!el.parentId || !validElementIds.has(el.parentId)) &&
-                          el.layout[activeViewport]?.visible !== false
+                          el.layout[activeViewport]?.visible !== false &&
+                          !(el.type === 'video' && !hasValidHeaderVideoSource(el))
                       )
                       .sort((a, b) => a.zIndex - b.zIndex);
 
