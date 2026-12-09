@@ -11,10 +11,12 @@ import {
   Copy,
   Eye,
   EyeOff,
+  Film,
   Grid,
   History,
   Image as ImageIcon,
   Layers,
+  Link2,
   Monitor,
   Plus,
   Redo2,
@@ -47,6 +49,7 @@ import {
   addHeaderRow,
   alignHeaderElements,
   applyMobileHeaderPreset,
+  applyMobileHeaderTuning,
   clampElementResponsiveLayout,
   cloneElementsForClipboard,
   createDefaultHeaderDesignerConfig,
@@ -72,10 +75,16 @@ import {
   PastedClipboardBlock,
   dataUriToImageFile,
   extractClipboardPayloadFromDataTransfer,
+  resolveSafeVideoInputUrl,
   sanitizePastedHtmlToBlocks,
-  validateClipboardImageFile
+  validateClipboardImageFile,
+  validateClipboardVideoFile
 } from '../utils/clipboardSanitizer';
-import { uploadHeaderDesignerAsset } from '../services/websiteDesignService';
+import {
+  captureVideoPosterThumbnail,
+  uploadHeaderDesignerAsset,
+  uploadHeaderVideoAsset
+} from '../services/websiteDesignService';
 import { HeaderElementRenderer } from './HeaderElementRenderer';
 import { HeaderDesignerLayersPane } from './HeaderDesignerLayersPane';
 import { HeaderDesignerInspector } from './HeaderDesignerInspector';
@@ -132,6 +141,9 @@ export const VisualHeaderDesigner: React.FC = () => {
   );
 
   const [showAddLibrary, setShowAddLibrary] = useState(false);
+  const [showVideoUrlModal, setShowVideoUrlModal] = useState(false);
+  const [videoUrlInputDraft, setVideoUrlInputDraft] = useState('');
+  const [videoUrlInputError, setVideoUrlInputError] = useState<string | null>(null);
   const [showVersionMenu, setShowVersionMenu] = useState(false);
   const [isCleanPreview, setIsCleanPreview] = useState(false);
   const [showCenterGuide, setShowCenterGuide] = useState(false);
@@ -148,6 +160,7 @@ export const VisualHeaderDesigner: React.FC = () => {
   } | null>(null);
 
   const canvasUploadInputRef = useRef<HTMLInputElement>(null);
+  const canvasVideoUploadInputRef = useRef<HTMLInputElement>(null);
   const tempBlobUrlsRef = useRef<Set<string>>(new Set());
   const justFinishedInteractionRef = useRef(false);
 
@@ -388,6 +401,219 @@ export const VisualHeaderDesigner: React.FC = () => {
     [resolveActiveSectionTarget, selectedElementIds, viewport, commitConfig]
   );
 
+  const insertVideoFileToCanvas = useCallback(
+    async (
+      fileOrBlob: File | Blob,
+      options?: {
+        rowId?: string;
+        columnId?: string;
+        xPercent?: number;
+        yPercent?: number;
+        label?: string;
+      }
+    ) => {
+      const validation = validateClipboardVideoFile(fileOrBlob);
+      if (!validation.valid) {
+        setStatusBanner({
+          type: 'error',
+          text:
+            validation.error ||
+            'Only lightweight MP4, WebM, and MOV videos up to 25 MB are allowed.'
+        });
+        return;
+      }
+
+      const cfg = latestConfigRef.current;
+      const { rowId, columnId } = resolveActiveSectionTarget(options?.rowId, options?.columnId);
+      if (!rowId || !columnId) return;
+
+      const selectedEl = cfg.elements.find((e) => e.id === selectedElementIds[0]);
+      const baseX =
+        options?.xPercent ??
+        (selectedEl && selectedEl.layout[viewport].xPercent > 36
+          ? Math.min(70, selectedEl.layout[viewport].xPercent + 3)
+          : 54);
+      const baseY =
+        options?.yPercent ??
+        (selectedEl && selectedEl.layout[viewport].xPercent > 36
+          ? Math.min(68, selectedEl.layout[viewport].yPercent + 6)
+          : 12);
+
+      const maxZ = cfg.elements.reduce((m, el) => Math.max(m, el.zIndex), 15);
+      const rawName =
+        options?.label ||
+        (fileOrBlob instanceof File && fileOrBlob.name
+          ? fileOrBlob.name.replace(/\.[^.]+$/, '')
+          : 'Header Video');
+
+      const previewUrl =
+        typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function'
+          ? URL.createObjectURL(fileOrBlob)
+          : '';
+      if (previewUrl) tempBlobUrlsRef.current.add(previewUrl);
+
+      const posterThumb = await captureVideoPosterThumbnail(fileOrBlob).catch(() => '');
+
+      const vidEl = createHeaderElementFromType('video', rowId, columnId, undefined, maxZ + 1);
+      vidEl.name = rawName.slice(0, 48) || 'Header Video';
+      vidEl.props = {
+        ...vidEl.props,
+        videoSourceType: 'direct',
+        videoUrl: previewUrl,
+        videoEmbedUrl: '',
+        videoMimeType: validation.mimeType,
+        ...(posterThumb ? { posterUrl: posterThumb } : {}),
+        autoplay: true,
+        muted: true,
+        loop: true,
+        playsInline: true,
+        showControls: false,
+        showSoundToggle: true,
+        videoFit: 'cover',
+        objectPosition: 'center',
+        pauseWhenOffscreen: true,
+        preloadMode: 'metadata'
+      };
+      vidEl.layout = {
+        desktop: clampElementResponsiveLayout(
+          { xPercent: baseX, yPercent: baseY, widthPercent: 18, heightPx: 56, visible: true },
+          vidEl.minWidthPercent,
+          vidEl.maxWidthPercent,
+          vidEl.minHeightPx,
+          vidEl.maxHeightPx
+        ),
+        tablet: clampElementResponsiveLayout(
+          { xPercent: baseX, yPercent: baseY, widthPercent: 24, heightPx: 52, visible: true },
+          vidEl.minWidthPercent,
+          vidEl.maxWidthPercent,
+          vidEl.minHeightPx,
+          vidEl.maxHeightPx
+        ),
+        mobile: clampElementResponsiveLayout(
+          { xPercent: Math.min(50, baseX), yPercent: baseY, widthPercent: 46, heightPx: 48, visible: true },
+          vidEl.minWidthPercent,
+          vidEl.maxWidthPercent,
+          vidEl.minHeightPx,
+          vidEl.maxHeightPx
+        )
+      };
+
+      const nextConfig: VisualHeaderDesignConfig = {
+        ...latestConfigRef.current,
+        elements: [...latestConfigRef.current.elements, vidEl]
+      };
+      commitConfig(nextConfig);
+      setSelectedElementIds([vidEl.id]);
+      setSelectedRowId(rowId);
+      setSelectedColumnId(columnId);
+      setStatusBanner({
+        type: 'success',
+        text: `Added video "${vidEl.name}" with muted autoplay. Checking cloud storage upload...`
+      });
+
+      try {
+        const uploadRes = await uploadHeaderVideoAsset(fileOrBlob, vidEl.name);
+        if (uploadRes.success && uploadRes.url) {
+          const latest = latestConfigRef.current;
+          commitConfig(
+            {
+              ...latest,
+              elements: latest.elements.map((el) =>
+                el.id === vidEl.id
+                  ? {
+                      ...el,
+                      props: {
+                        ...el.props,
+                        videoSourceType: 'direct',
+                        videoUrl: uploadRes.url,
+                        ...(uploadRes.posterUrl ? { posterUrl: uploadRes.posterUrl } : {})
+                      }
+                    }
+                  : el
+              )
+            },
+            false
+          );
+          if (previewUrl) {
+            try {
+              URL.revokeObjectURL(previewUrl);
+            } catch {
+              // ignore
+            }
+            tempBlobUrlsRef.current.delete(previewUrl);
+          }
+          setStatusBanner({
+            type: 'success',
+            text: `Video "${vidEl.name}" uploaded to Firebase Storage with muted autoplay and ready to publish.`
+          });
+        } else {
+          setStatusBanner({
+            type: 'info',
+            text:
+              uploadRes.error ||
+              `Video "${vidEl.name}" is playing in local editor preview. Paste a hosted HTTPS MP4/WebM/YouTube/Vimeo URL to publish across all visitors.`
+          });
+        }
+      } catch (err: unknown) {
+        setStatusBanner({
+          type: 'info',
+          text:
+            err instanceof Error
+              ? err.message
+              : `Video "${vidEl.name}" is playing in local preview; use a hosted HTTPS video URL to publish.`
+        });
+      }
+    },
+    [resolveActiveSectionTarget, selectedElementIds, viewport, commitConfig]
+  );
+
+  const insertVideoFromUrlToCanvas = useCallback(
+    (rawUrl: string): boolean => {
+      const resolved = resolveSafeVideoInputUrl(rawUrl);
+      if (!resolved.valid) {
+        setVideoUrlInputError(
+          resolved.error || 'Enter a safe HTTPS MP4/WebM/MOV link or YouTube/Vimeo URL.'
+        );
+        return false;
+      }
+      const cfg = latestConfigRef.current;
+      const { rowId, columnId } = resolveActiveSectionTarget();
+      if (!rowId || !columnId) return false;
+      const maxZ = cfg.elements.reduce((m, el) => Math.max(m, el.zIndex), 15);
+      const vidEl = createHeaderElementFromType('video', rowId, columnId, undefined, maxZ + 1);
+      vidEl.name = resolved.sourceType === 'embed' ? 'Embedded Video' : 'Header Video';
+      vidEl.props = {
+        ...vidEl.props,
+        videoSourceType: resolved.sourceType || 'direct',
+        videoUrl: resolved.videoUrl || '',
+        videoEmbedUrl: resolved.videoEmbedUrl || '',
+        ...(resolved.mimeType ? { videoMimeType: resolved.mimeType } : {}),
+        autoplay: true,
+        muted: true,
+        loop: true,
+        playsInline: true,
+        showControls: false,
+        showSoundToggle: true
+      };
+      commitConfig({ ...cfg, elements: [...cfg.elements, vidEl] });
+      setSelectedElementIds([vidEl.id]);
+      setSelectedRowId(rowId);
+      setSelectedColumnId(columnId);
+      setShowVideoUrlModal(false);
+      setVideoUrlInputDraft('');
+      setVideoUrlInputError(null);
+      setStatusBanner({
+        type: 'success',
+        text:
+          resolved.sourceType === 'embed'
+            ? 'Embedded video added with muted autoplay. Drag or resize edges to fit your header.'
+            : 'Video added with muted autoplay. Drag or resize edges to fit your header.'
+      });
+      return true;
+    },
+    [resolveActiveSectionTarget, commitConfig]
+  );
+
   const insertClipboardBlocksToCanvas = useCallback(
     (blocks: PastedClipboardBlock[]) => {
       if (blocks.length === 0) return;
@@ -515,6 +741,7 @@ export const VisualHeaderDesigner: React.FC = () => {
         let plainText = '';
         let htmlText = '';
         const foundImages: File[] = [];
+        const foundVideos: File[] = [];
 
         for (const item of items) {
           for (const type of item.types) {
@@ -522,6 +749,10 @@ export const VisualHeaderDesigner: React.FC = () => {
               const blob = await item.getType(type);
               const ext = type.split('/')[1] || 'png';
               foundImages.push(new File([blob], `clipboard_${Date.now()}.${ext}`, { type }));
+            } else if (type === 'video/mp4' || type === 'video/webm' || type === 'video/quicktime') {
+              const blob = await item.getType(type);
+              const ext = type === 'video/quicktime' ? 'mov' : type.split('/')[1] || 'mp4';
+              foundVideos.push(new File([blob], `clipboard_video_${Date.now()}.${ext}`, { type }));
             } else if (type === 'text/html' && !htmlText) {
               const blob = await item.getType(type);
               htmlText = await blob.text();
@@ -537,6 +768,13 @@ export const VisualHeaderDesigner: React.FC = () => {
           return;
         }
 
+        if (foundVideos.length > 0) {
+          for (const vidFile of foundVideos.slice(0, 2)) {
+            await insertVideoFileToCanvas(vidFile);
+          }
+          return;
+        }
+
         if (foundImages.length > 0) {
           for (const imgFile of foundImages.slice(0, 3)) {
             await insertImageFileToCanvas(imgFile);
@@ -546,9 +784,21 @@ export const VisualHeaderDesigner: React.FC = () => {
 
         const htmlBlocks = htmlText ? sanitizePastedHtmlToBlocks(htmlText) : [];
         const cleanPlain = plainText.replace(/\r\n/g, '\n').trim().slice(0, 500);
+        const videoFromUrl = cleanPlain && !htmlBlocks.length ? resolveSafeVideoInputUrl(cleanPlain) : null;
         const blocks: PastedClipboardBlock[] =
           htmlBlocks.length > 0
             ? htmlBlocks
+            : videoFromUrl?.valid
+            ? [
+                {
+                  kind: 'video',
+                  src: videoFromUrl.videoUrl || cleanPlain,
+                  sourceType: videoFromUrl.sourceType || 'direct',
+                  embedUrl: videoFromUrl.videoEmbedUrl,
+                  mimeType: videoFromUrl.mimeType,
+                  label: videoFromUrl.sourceType === 'embed' ? 'Embedded Video' : 'Header Video'
+                }
+              ]
             : cleanPlain
             ? [{ kind: 'text', text: cleanPlain, runs: [{ text: cleanPlain }] }]
             : [];
@@ -564,30 +814,42 @@ export const VisualHeaderDesigner: React.FC = () => {
         }
         const cleanPlain = txt.replace(/\r\n/g, '\n').trim().slice(0, 500);
         if (cleanPlain) {
-          insertClipboardBlocksToCanvas([
-            { kind: 'text', text: cleanPlain, runs: [{ text: cleanPlain }] }
-          ]);
+          const videoCheck = resolveSafeVideoInputUrl(cleanPlain);
+          if (videoCheck.valid) {
+            insertVideoFromUrlToCanvas(cleanPlain);
+          } else {
+            insertClipboardBlocksToCanvas([
+              { kind: 'text', text: cleanPlain, runs: [{ text: cleanPlain }] }
+            ]);
+          }
           return;
         }
       }
     } catch {
       if (handlePasteInternal()) return;
       setStatusBanner({
-        type: 'error',
-        text: 'Clipboard button access blocked by browser permissions. Press Ctrl+V (or Cmd+V) directly on the canvas to paste images or text.'
+        type: 'info',
+        text: 'Clipboard button access blocked by browser permissions. Press Ctrl+V (or Cmd+V) directly on the canvas to paste images, video URLs/files, or text — or use Upload Video / Drag & Drop.'
       });
       return;
     }
 
     if (!handlePasteInternal()) {
       setStatusBanner({
-        type: 'error',
-        text: 'Clipboard is empty. Copy an image, text, or header element first, then press Ctrl+V.'
+        type: 'info',
+        text: 'Clipboard is empty or contains an OS file format blocked from direct clipboard reading. Copy an image, text, video URL, or use Upload Video / Drag & Drop onto the canvas.'
       });
     }
-  }, [clipboard.length, handlePasteInternal, insertImageFileToCanvas, insertClipboardBlocksToCanvas]);
+  }, [
+    clipboard.length,
+    handlePasteInternal,
+    insertImageFileToCanvas,
+    insertVideoFileToCanvas,
+    insertVideoFromUrlToCanvas,
+    insertClipboardBlocksToCanvas
+  ]);
 
-  // Global OS Paste Event Listener (supports Ctrl+V / Cmd+V for images, HTML & plain text from outside apps)
+  // Global OS Paste Event Listener (supports Ctrl+V / Cmd+V for images, video URLs/exposed files, HTML & plain text)
   useEffect(() => {
     const onPaste = async (e: ClipboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -607,14 +869,22 @@ export const VisualHeaderDesigner: React.FC = () => {
       }
 
       const payload = extractClipboardPayloadFromDataTransfer(dt);
-      if (payload.rejectedReasons.length > 0 && payload.imageFiles.length === 0 && payload.blocks.length === 0) {
+      if (
+        payload.rejectedReasons.length > 0 &&
+        payload.imageFiles.length === 0 &&
+        payload.videoFiles.length === 0 &&
+        payload.blocks.length === 0
+      ) {
         e.preventDefault();
         setStatusBanner({ type: 'error', text: payload.rejectedReasons[0] });
         return;
       }
 
-      if (payload.imageFiles.length > 0 || payload.blocks.length > 0) {
+      if (payload.imageFiles.length > 0 || payload.videoFiles.length > 0 || payload.blocks.length > 0) {
         e.preventDefault();
+        for (const vfile of payload.videoFiles.slice(0, 2)) {
+          await insertVideoFileToCanvas(vfile);
+        }
         for (const file of payload.imageFiles.slice(0, 3)) {
           await insertImageFileToCanvas(file);
         }
@@ -632,7 +902,13 @@ export const VisualHeaderDesigner: React.FC = () => {
 
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
-  }, [clipboard.length, handlePasteInternal, insertImageFileToCanvas, insertClipboardBlocksToCanvas]);
+  }, [
+    clipboard.length,
+    handlePasteInternal,
+    insertImageFileToCanvas,
+    insertVideoFileToCanvas,
+    insertClipboardBlocksToCanvas
+  ]);
 
   const handleDuplicate = useCallback(() => {
     if (selectedElementIds.length === 0) return;
@@ -1206,6 +1482,7 @@ export const VisualHeaderDesigner: React.FC = () => {
             <HeaderElementRenderer
               element={el}
               viewport={viewport}
+              previewWidthPx={activeViewportPreviewWidth}
               isEditorMode={!isCleanPreview}
               childElements={childElements}
               renderChildWrapper={(child) => renderElementOnCanvas(child)}
@@ -1517,6 +1794,86 @@ export const VisualHeaderDesigner: React.FC = () => {
 
             <button
               type="button"
+              data-testid="toolbar-upload-video-btn"
+              onClick={() => canvasVideoUploadInputRef.current?.click()}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-indigo-200 bg-indigo-50/70 hover:bg-indigo-100 text-indigo-900 cursor-pointer"
+              title="Upload MP4, WebM, or MOV header video clip (muted autoplay enabled automatically)"
+            >
+              <Film className="w-3.5 h-3.5" /> Upload Video
+            </button>
+            <input
+              ref={canvasVideoUploadInputRef}
+              type="file"
+              data-testid="toolbar-upload-video-input"
+              accept="video/mp4,video/webm,video/quicktime"
+              className="hidden"
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (file) await insertVideoFileToCanvas(file);
+              }}
+            />
+
+            <div className="relative">
+              <button
+                type="button"
+                data-testid="toolbar-video-url-btn"
+                onClick={() => {
+                  setShowVideoUrlModal((p) => !p);
+                  setVideoUrlInputError(null);
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 hover:bg-slate-50 text-slate-700 cursor-pointer"
+                title="Insert video from HTTPS MP4/WebM URL or YouTube/Vimeo link"
+              >
+                <Link2 className="w-3.5 h-3.5" /> Video URL
+              </button>
+
+              {showVideoUrlModal && (
+                <div
+                  data-testid="toolbar-video-url-popover"
+                  className="absolute left-0 mt-1.5 w-80 max-w-[90vw] bg-white border border-slate-200 rounded-xl shadow-2xl z-50 p-3 space-y-2"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-slate-900">Insert Autoplay Video URL</span>
+                    <button
+                      type="button"
+                      onClick={() => setShowVideoUrlModal(false)}
+                      className="text-xs text-slate-400 hover:text-slate-700 cursor-pointer"
+                    >
+                      Close
+                    </button>
+                  </div>
+                  <p className="text-[10px] text-slate-500">
+                    Supports direct HTTPS .mp4/.webm/.mov URLs or YouTube/Vimeo links.
+                  </p>
+                  <input
+                    type="text"
+                    value={videoUrlInputDraft}
+                    onChange={(e) => {
+                      setVideoUrlInputDraft(e.target.value);
+                      setVideoUrlInputError(null);
+                    }}
+                    placeholder="https://.../clip.mp4 or https://youtu.be/..."
+                    data-testid="toolbar-video-url-input"
+                    className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs"
+                  />
+                  {videoUrlInputError && (
+                    <p className="text-[10px] text-rose-600">{videoUrlInputError}</p>
+                  )}
+                  <button
+                    type="button"
+                    data-testid="toolbar-video-url-insert-btn"
+                    onClick={() => insertVideoFromUrlToCanvas(videoUrlInputDraft)}
+                    className="w-full py-1.5 rounded-lg bg-teal-700 hover:bg-teal-600 text-white text-xs font-bold cursor-pointer"
+                  >
+                    Insert Autoplay Video
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
               onClick={() => commitConfig({ ...config, snapToGrid: !config.snapToGrid })}
               className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
                 config.snapToGrid
@@ -1689,23 +2046,76 @@ export const VisualHeaderDesigner: React.FC = () => {
               ))}
             </div>
 
-            <div className="flex flex-wrap items-center gap-1">
-              <span className="text-[11px] font-semibold text-slate-500 mr-1">Phone Width:</span>
-              {MOBILE_TEST_WIDTHS.map((widthPx) => (
-                <button
-                  key={widthPx}
-                  type="button"
-                  data-testid={`mobile-width-btn-${widthPx}`}
-                  onClick={() => commitConfig({ ...config, mobilePreviewWidthPx: widthPx }, false)}
-                  className={`px-2 py-1 rounded text-[11px] font-bold tabular-nums border cursor-pointer ${
-                    activeMobilePreviewWidth === widthPx
-                      ? 'bg-slate-900 text-white border-slate-900'
-                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                  }`}
-                >
-                  {widthPx}px
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center gap-2">
+              {(() => {
+                const mTitle = config.elements.find((el) => el.type === 'site_title');
+                const mLogo = config.elements.find((el) => el.type === 'logo');
+                return mTitle ? (
+                  <div className="flex items-center gap-2 pr-2 border-r border-slate-200">
+                    <label className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600">
+                      <span>Title:</span>
+                      <input
+                        type="range"
+                        min={11}
+                        max={22}
+                        step={1}
+                        data-testid="mobile-bar-title-size-slider"
+                        value={mTitle.layout.mobile.fontSizePx ?? 14}
+                        onChange={(e) =>
+                          commitConfig(
+                            applyMobileHeaderTuning(config, {
+                              titleFontSizePx: Number(e.target.value)
+                            }),
+                            false
+                          )
+                        }
+                        className="w-16 accent-teal-700"
+                      />
+                    </label>
+                    {mLogo && (
+                      <label className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600">
+                        <span>Logo:</span>
+                        <input
+                          type="range"
+                          min={24}
+                          max={54}
+                          step={1}
+                          data-testid="mobile-bar-logo-size-slider"
+                          value={mLogo.layout.mobile.heightPx}
+                          onChange={(e) =>
+                            commitConfig(
+                              applyMobileHeaderTuning(config, {
+                                logoHeightPx: Number(e.target.value)
+                              }),
+                              false
+                            )
+                          }
+                          className="w-14 accent-teal-700"
+                        />
+                      </label>
+                    )}
+                  </div>
+                ) : null;
+              })()}
+
+              <div className="flex flex-wrap items-center gap-1">
+                <span className="text-[11px] font-semibold text-slate-500 mr-1">Phone Width:</span>
+                {MOBILE_TEST_WIDTHS.map((widthPx) => (
+                  <button
+                    key={widthPx}
+                    type="button"
+                    data-testid={`mobile-width-btn-${widthPx}`}
+                    onClick={() => commitConfig({ ...config, mobilePreviewWidthPx: widthPx }, false)}
+                    className={`px-2 py-1 rounded text-[11px] font-bold tabular-nums border cursor-pointer ${
+                      activeMobilePreviewWidth === widthPx
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {widthPx}px
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
         )}
@@ -1838,12 +2248,18 @@ export const VisualHeaderDesigner: React.FC = () => {
             if (files.length === 0) return;
             e.preventDefault();
             const imageFiles = files.filter((f) => f.type.startsWith('image/'));
-            if (imageFiles.length === 0) {
+            const videoFiles = files.filter(
+              (f) => f.type.startsWith('video/') || /\.(mp4|webm|mov|m4v)$/i.test(f.name)
+            );
+            if (imageFiles.length === 0 && videoFiles.length === 0) {
               setStatusBanner({
                 type: 'error',
-                text: 'Only PNG, JPEG, WebP, or GIF image files can be dropped onto the header canvas.'
+                text: 'Only PNG/JPEG/WebP/GIF images or MP4/WebM/MOV videos can be dropped onto the header canvas.'
               });
               return;
+            }
+            for (const v of videoFiles.slice(0, 2)) {
+              await insertVideoFileToCanvas(v);
             }
             for (const f of imageFiles.slice(0, 3)) {
               await insertImageFileToCanvas(f);
@@ -1859,13 +2275,13 @@ export const VisualHeaderDesigner: React.FC = () => {
               Width Mode: <strong className="text-slate-800 uppercase">{config.canvas[viewport].widthMode}</strong>
             </span>
             <span className="hidden sm:inline">
-              Tip: Ctrl+V pastes images or text · Drop image files onto any column · Double-click text to edit
+              Tip: Ctrl+V pastes images, video URLs, or text · Drop images or MP4/WebM clips onto any column · Double-click text to edit
             </span>
           </div>
 
           {isDraggingFileOverCanvas && (
             <div className="w-full mb-2 px-3 py-2 rounded-lg bg-teal-700 text-white text-xs font-bold flex items-center justify-center gap-2">
-              <ImageIcon className="w-4 h-4" /> Drop image here to place inside header canvas
+              <ImageIcon className="w-4 h-4" /> Drop image or video (MP4/WebM/MOV) here to place inside header canvas
             </div>
           )}
 
@@ -1950,10 +2366,14 @@ export const VisualHeaderDesigner: React.FC = () => {
                                   }
                                 }}
                                 onDrop={async (e) => {
-                                  const files = Array.from(e.dataTransfer?.files || []).filter((f) =>
-                                    f.type.startsWith('image/')
+                                  const allFiles = Array.from(e.dataTransfer?.files || []);
+                                  const imageFiles = allFiles.filter((f) => f.type.startsWith('image/'));
+                                  const videoFiles = allFiles.filter(
+                                    (f) =>
+                                      f.type.startsWith('video/') ||
+                                      /\.(mp4|webm|mov|m4v)$/i.test(f.name)
                                   );
-                                  if (files.length === 0) return;
+                                  if (imageFiles.length === 0 && videoFiles.length === 0) return;
                                   e.preventDefault();
                                   e.stopPropagation();
                                   setIsDraggingFileOverCanvas(false);
@@ -1967,7 +2387,15 @@ export const VisualHeaderDesigner: React.FC = () => {
                                     rect.height > 0
                                       ? Math.max(0, Math.min(72, Math.round(((e.clientY - rect.top) / rect.height) * 1000) / 10))
                                       : 16;
-                                  for (const f of files.slice(0, 3)) {
+                                  for (const v of videoFiles.slice(0, 2)) {
+                                    await insertVideoFileToCanvas(v, {
+                                      rowId: row.id,
+                                      columnId: col.id,
+                                      xPercent: dropX,
+                                      yPercent: dropY
+                                    });
+                                  }
+                                  for (const f of imageFiles.slice(0, 3)) {
                                     await insertImageFileToCanvas(f, {
                                       rowId: row.id,
                                       columnId: col.id,

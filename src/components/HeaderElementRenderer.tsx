@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronRight,
   ExternalLink,
+  Film,
   Globe,
   Image as ImageIcon,
   Info,
@@ -16,6 +17,7 @@ import {
   Menu,
   Newspaper,
   Phone,
+  Play,
   Radio,
   Search,
   Shield,
@@ -23,6 +25,8 @@ import {
   Sparkles,
   Star,
   User,
+  Volume2,
+  VolumeX,
   X
 } from 'lucide-react';
 import {
@@ -40,8 +44,303 @@ import {
   resolveCategoryNavItemStyle
 } from '../utils/websiteDesignUtils';
 import { sanitizeSafeColumnUrl } from '../utils/layoutBuilderUtils';
-import { sanitizeClipboardUrl } from '../utils/clipboardSanitizer';
+import {
+  resolveSafeVideoInputUrl,
+  sanitizeClipboardUrl
+} from '../utils/clipboardSanitizer';
 import type { WebsitePage } from './WebsiteHeader';
+
+interface HeaderVideoPlayerProps {
+  element: HeaderDesignerElement;
+  viewport: HeaderDeviceViewport;
+  isEditorMode: boolean;
+  baseBoxStyle: React.CSSProperties;
+}
+
+const buildSafeAutoplayEmbedUrl = (
+  baseEmbedUrl: string,
+  autoplay: boolean,
+  muted: boolean,
+  loop: boolean,
+  showControls: boolean
+): string => {
+  try {
+    const parsed = new URL(baseEmbedUrl);
+    if (parsed.hostname === 'www.youtube-nocookie.com' || parsed.hostname === 'www.youtube.com') {
+      parsed.searchParams.set('autoplay', autoplay ? '1' : '0');
+      parsed.searchParams.set('mute', autoplay || muted ? '1' : '0');
+      parsed.searchParams.set('playsinline', '1');
+      parsed.searchParams.set('controls', showControls ? '1' : '0');
+      parsed.searchParams.set('rel', '0');
+      if (loop) {
+        const vidId = parsed.pathname.split('/').filter(Boolean).pop();
+        parsed.searchParams.set('loop', '1');
+        if (vidId) parsed.searchParams.set('playlist', vidId);
+      }
+      return parsed.toString();
+    }
+    if (parsed.hostname === 'player.vimeo.com') {
+      parsed.searchParams.set('autoplay', autoplay ? '1' : '0');
+      parsed.searchParams.set('muted', autoplay || muted ? '1' : '0');
+      parsed.searchParams.set('loop', loop ? '1' : '0');
+      parsed.searchParams.set('playsinline', '1');
+      parsed.searchParams.set('background', !showControls && autoplay ? '1' : '0');
+      return parsed.toString();
+    }
+    return baseEmbedUrl;
+  } catch {
+    return baseEmbedUrl;
+  }
+};
+
+const HeaderVideoPlayer: React.FC<HeaderVideoPlayerProps> = ({
+  element,
+  viewport,
+  isEditorMode,
+  baseBoxStyle
+}) => {
+  const { props } = element;
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  const shouldAutoplay = props.autoplay !== false;
+  const effectiveMutedInit = shouldAutoplay ? true : props.muted !== false;
+  const [isMuted, setIsMuted] = useState<boolean>(effectiveMutedInit);
+  const [autoplayBlocked, setAutoplayBlocked] = useState(false);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [videoError, setVideoError] = useState(false);
+
+  const rawVideoUrl = (props.videoUrl || '').trim();
+  const resolvedSource = resolveSafeVideoInputUrl(rawVideoUrl);
+  const isBlobPreview = isEditorMode && rawVideoUrl.startsWith('blob:');
+  const safeDirectVideoUrl = isBlobPreview
+    ? rawVideoUrl
+    : resolvedSource.valid && resolvedSource.sourceType === 'direct'
+    ? resolvedSource.videoUrl || ''
+    : '';
+  const safeEmbedBaseUrl =
+    props.videoEmbedUrl && (props.videoSourceType === 'embed' || resolvedSource.sourceType === 'embed')
+      ? sanitizeClipboardUrl(props.videoEmbedUrl, false)
+      : resolvedSource.valid && resolvedSource.sourceType === 'embed'
+      ? resolvedSource.videoEmbedUrl || ''
+      : '';
+
+  const effectiveSourceType = safeEmbedBaseUrl ? 'embed' : 'direct';
+
+  const rawPoster = (props.posterUrl || '').trim();
+  const safePosterUrl =
+    isEditorMode && rawPoster.startsWith('blob:')
+      ? rawPoster
+      : sanitizeClipboardUrl(rawPoster, true) || sanitizeSafeColumnUrl(rawPoster, true);
+
+  useEffect(() => {
+    setVideoError(false);
+    setAutoplayBlocked(false);
+  }, [rawVideoUrl, safeEmbedBaseUrl]);
+
+  useEffect(() => {
+    const nextMuted = props.autoplay !== false ? true : props.muted !== false;
+    setIsMuted(nextMuted);
+    if (videoRef.current) {
+      videoRef.current.muted = nextMuted;
+    }
+  }, [props.muted, props.autoplay]);
+
+  // Trigger muted autoplay reliably on mount / source update
+  useEffect(() => {
+    if (effectiveSourceType !== 'direct' || !safeDirectVideoUrl) return;
+    const videoEl = videoRef.current;
+    if (!videoEl) return;
+
+    if (!shouldAutoplay) {
+      videoEl.pause();
+      setIsPlaying(false);
+      return;
+    }
+
+    videoEl.muted = true;
+    setIsMuted(true);
+    const playPromise = videoEl.play();
+    if (playPromise && typeof playPromise.then === 'function') {
+      playPromise
+        .then(() => {
+          setAutoplayBlocked(false);
+          setIsPlaying(true);
+        })
+        .catch(() => {
+          setAutoplayBlocked(true);
+          setIsPlaying(false);
+        });
+    }
+  }, [effectiveSourceType, safeDirectVideoUrl, shouldAutoplay]);
+
+  // Pause offscreen videos cleanly via IntersectionObserver on public site to save bandwidth/CPU
+  useEffect(() => {
+    if (isEditorMode || effectiveSourceType !== 'direct' || !safeDirectVideoUrl) return;
+    if (props.pauseWhenOffscreen === false) return;
+    if (typeof IntersectionObserver === 'undefined') return;
+    const node = containerRef.current;
+    const videoEl = videoRef.current;
+    if (!node || !videoEl) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (!entry) return;
+        if (!entry.isIntersecting || entry.intersectionRatio < 0.15) {
+          if (!videoEl.paused) {
+            videoEl.pause();
+          }
+        } else if (shouldAutoplay && videoEl.paused && !autoplayBlocked) {
+          videoEl.play().catch(() => {});
+        }
+      },
+      { threshold: [0, 0.25, 0.75] }
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [isEditorMode, effectiveSourceType, safeDirectVideoUrl, props.pauseWhenOffscreen, shouldAutoplay, autoplayBlocked]);
+
+  const handleToggleSound = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const videoEl = videoRef.current;
+    const nextMuted = !isMuted;
+    setIsMuted(nextMuted);
+    if (videoEl) {
+      videoEl.muted = nextMuted;
+      if (!nextMuted && videoEl.paused) {
+        videoEl.play().catch(() => {});
+      }
+    }
+  };
+
+  const handleManualPlay = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const videoEl = videoRef.current;
+    if (!videoEl) return;
+    videoEl
+      .play()
+      .then(() => {
+        setAutoplayBlocked(false);
+        setIsPlaying(true);
+      })
+      .catch(() => {
+        videoEl.muted = true;
+        setIsMuted(true);
+        videoEl.play().catch(() => {});
+      });
+  };
+
+  if (effectiveSourceType === 'embed' && safeEmbedBaseUrl) {
+    const embedSrc = buildSafeAutoplayEmbedUrl(
+      safeEmbedBaseUrl,
+      shouldAutoplay,
+      props.muted !== false,
+      props.loop !== false,
+      props.showControls === true
+    );
+    return (
+      <div
+        ref={containerRef}
+        style={baseBoxStyle}
+        data-testid={`header-video-element-${element.id}`}
+        className="w-full h-full relative overflow-hidden bg-slate-950"
+      >
+        <iframe
+          src={embedSrc}
+          title={props.imageAlt || element.name || 'Header Video'}
+          allow="autoplay; encrypted-media; picture-in-picture"
+          allowFullScreen={false}
+          referrerPolicy="strict-origin-when-cross-origin"
+          loading={viewport === 'mobile' ? 'lazy' : 'eager'}
+          className={`w-full h-full border-0 ${isEditorMode ? 'pointer-events-none' : ''}`}
+        />
+      </div>
+    );
+  }
+
+  if (!safeDirectVideoUrl || videoError) {
+    if (!isEditorMode) return null;
+    return (
+      <div
+        style={baseBoxStyle}
+        data-testid={`header-video-placeholder-${element.id}`}
+        className="w-full h-full flex flex-col items-center justify-center gap-1 px-2 text-center bg-slate-900/90 text-slate-200 pointer-events-none"
+      >
+        <Film className="w-4 h-4 text-teal-400 shrink-0" />
+        <span className="text-[10px] font-semibold leading-tight truncate max-w-full">
+          {videoError ? 'Video failed to load' : 'Drop MP4 / Upload Video / URL'}
+        </span>
+      </div>
+    );
+  }
+
+  const effectivePreload = props.preloadMode || 'metadata';
+  const objectPos = props.objectPosition || 'center';
+
+  return (
+    <div
+      ref={containerRef}
+      style={baseBoxStyle}
+      data-testid={`header-video-element-${element.id}`}
+      className="w-full h-full relative overflow-hidden bg-slate-950 group"
+    >
+      <video
+        ref={videoRef}
+        src={safeDirectVideoUrl}
+        poster={safePosterUrl || undefined}
+        autoPlay={shouldAutoplay}
+        muted={isMuted}
+        loop={props.loop !== false}
+        playsInline={props.playsInline !== false}
+        controls={props.showControls === true && !isEditorMode}
+        preload={effectivePreload}
+        aria-label={props.imageAlt || element.name || 'Header video'}
+        onPlay={() => {
+          setIsPlaying(true);
+          setAutoplayBlocked(false);
+        }}
+        onPause={() => setIsPlaying(false)}
+        onError={() => setVideoError(true)}
+        style={{ objectPosition: objectPos }}
+        className={`w-full h-full ${props.videoFit === 'contain' ? 'object-contain' : 'object-cover'} ${
+          isEditorMode ? 'pointer-events-none' : ''
+        }`}
+      />
+
+      {/* Fallback Play button ONLY when autoplay failed/blocked OR autoplay is disabled */}
+      {!isEditorMode && (autoplayBlocked || (!shouldAutoplay && !isPlaying)) && !props.showControls && (
+        <button
+          type="button"
+          onClick={handleManualPlay}
+          aria-label={`Play ${element.name}`}
+          data-testid={`header-video-play-fallback-${element.id}`}
+          className="absolute inset-0 flex items-center justify-center bg-slate-950/35 text-white hover:bg-slate-950/45 transition-colors cursor-pointer"
+        >
+          <span className="w-9 h-9 rounded-full bg-white/90 text-slate-900 flex items-center justify-center shadow-lg">
+            <Play className="w-4 h-4 fill-current ml-0.5" />
+          </span>
+        </button>
+      )}
+
+      {/* Minimal Mute / Unmute Audio Control */}
+      {props.showSoundToggle !== false && !isEditorMode && (
+        <button
+          type="button"
+          onClick={handleToggleSound}
+          data-testid={`header-video-sound-toggle-${element.id}`}
+          aria-label={isMuted ? 'Unmute header video' : 'Mute header video'}
+          title={isMuted ? 'Unmute sound' : 'Mute sound'}
+          className="absolute bottom-1.5 right-1.5 w-6 h-6 rounded-full bg-slate-950/70 hover:bg-slate-950/90 text-white flex items-center justify-center backdrop-blur-xs shadow-sm transition-opacity cursor-pointer z-10"
+        >
+          {isMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+        </button>
+      )}
+    </div>
+  );
+};
 
 const INTERNAL_PAGES = new Set<string>([
   'home',
@@ -75,6 +374,7 @@ const ICON_MAP: Record<string, React.ComponentType<{ className?: string; style?:
 export interface HeaderElementRendererProps {
   element: HeaderDesignerElement;
   viewport: HeaderDeviceViewport;
+  previewWidthPx?: number;
   isEditorMode?: boolean;
   childElements?: HeaderDesignerElement[];
   renderChildWrapper?: (child: HeaderDesignerElement) => React.ReactNode;
@@ -91,6 +391,7 @@ export interface HeaderElementRendererProps {
 export const HeaderElementRenderer: React.FC<HeaderElementRendererProps> = ({
   element,
   viewport,
+  previewWidthPx,
   isEditorMode = false,
   childElements = [],
   renderChildWrapper,
@@ -442,12 +743,23 @@ export const HeaderElementRenderer: React.FC<HeaderElementRendererProps> = ({
         style.fontFamily ||
         typography?.websiteNameFontFamily ||
         "'Times New Roman', Times, Baskerville, Georgia, serif";
-      const allowWrap = props.allowWrap !== false;
-      const mobileTitleSize =
-        bpLayout.fontSizePx !== undefined
-          ? `clamp(12px, 3.8vw, ${bpLayout.fontSizePx}px)`
-          : 'clamp(13px, 4vw, 16px)';
-      const titleFontCss = viewport === 'mobile' ? mobileTitleSize : `${effectiveFontSize || 24}px`;
+      const rawTitleText = props.text || branding?.platformTitle || 'ISEZERANO ONLINE';
+      const allowWrap = props.allowWrap !== false || viewport === 'mobile';
+      const effectiveVpWidth =
+        previewWidthPx ||
+        (typeof window !== 'undefined' ? window.innerWidth : viewport === 'mobile' ? 390 : 1200);
+      const containerPct = Math.max(25, bpLayout.widthPercent || 65);
+      const estimatedBoxWidthPx = Math.max(
+        115,
+        ((effectiveVpWidth - 20) * containerPct) / 100 - effectivePadding * 2
+      );
+      const charFactor = Math.max(8, rawTitleText.length * 0.62);
+      const adaptiveMobilePx = Math.floor((estimatedBoxWidthPx / charFactor) * 10) / 10;
+      const adminMobileMaxPx = bpLayout.fontSizePx ?? 16;
+      const computedMobilePx = Math.max(10.5, Math.min(adminMobileMaxPx, Math.max(12, adaptiveMobilePx)));
+      const titleFontCss =
+        viewport === 'mobile' ? `${computedMobilePx}px` : `${effectiveFontSize || 24}px`;
+
       const showDesc =
         props.showDescription !== false &&
         branding?.showWebsiteDescription !== false &&
@@ -465,14 +777,17 @@ export const HeaderElementRenderer: React.FC<HeaderElementRendererProps> = ({
             ...baseBoxStyle,
             justifyContent: 'center'
           }}
-          className={`w-full h-full flex flex-col overflow-hidden select-none ${
-            isEditorMode ? 'pointer-events-none' : 'cursor-pointer'
-          }`}
+          className={`w-full min-h-full flex flex-col select-none ${
+            allowWrap ? 'overflow-visible' : 'overflow-hidden'
+          } ${isEditorMode ? 'pointer-events-none' : 'cursor-pointer'}`}
         >
           {branding?.showWebsiteName !== false && (
             <span
+              data-testid={`header-site-title-text-${element.id}`}
               className={`font-extrabold tracking-tight block ${
-                allowWrap ? 'whitespace-normal break-words leading-[1.12]' : 'leading-tight truncate'
+                allowWrap
+                  ? 'whitespace-normal break-words leading-[1.1]'
+                  : 'leading-tight truncate'
               }`}
               style={{
                 fontFamily: websiteNameFont,
@@ -482,7 +797,7 @@ export const HeaderElementRenderer: React.FC<HeaderElementRendererProps> = ({
                 textAlign: effectiveTextAlign
               }}
             >
-              {props.text || branding?.platformTitle || 'ISEZERANO ONLINE'}
+              {rawTitleText}
             </span>
           )}
           {showSub && (
@@ -791,6 +1106,16 @@ export const HeaderElementRenderer: React.FC<HeaderElementRendererProps> = ({
         </button>
       );
 
+    case 'video':
+      return (
+        <HeaderVideoPlayer
+          element={element}
+          viewport={viewport}
+          isEditorMode={isEditorMode}
+          baseBoxStyle={baseBoxStyle}
+        />
+      );
+
     case 'image': {
       const rawUrl = (props.imageUrl || '').trim();
       const src =
@@ -892,6 +1217,7 @@ export const HeaderElementRenderer: React.FC<HeaderElementRendererProps> = ({
                   <HeaderElementRenderer
                     element={child}
                     viewport={viewport}
+                    previewWidthPx={previewWidthPx}
                     isEditorMode={isEditorMode}
                     currentPage={currentPage}
                     onNavigate={onNavigate}

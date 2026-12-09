@@ -20,7 +20,10 @@ import {
   normalizeWebsiteLayoutWidthSettings
 } from '../utils/layoutBuilderUtils';
 import { normalizeVisualHeaderDesignConfig } from '../utils/headerDesignerUtils';
-import { validateClipboardImageFile } from '../utils/clipboardSanitizer';
+import {
+  validateClipboardImageFile,
+  validateClipboardVideoFile
+} from '../utils/clipboardSanitizer';
 import {
   BORDER_RADIUS_MAP,
   SPACING_DENSITY_MAP,
@@ -1086,6 +1089,191 @@ export const uploadHeaderDesignerAsset = async (
       error: err instanceof Error ? err.message : 'Failed to compress image.'
     };
   }
+};
+
+export interface HeaderVideoUploadResult {
+  success: boolean;
+  url?: string;
+  posterUrl?: string;
+  mimeType?: 'video/mp4' | 'video/webm' | 'video/quicktime';
+  isStorage?: boolean;
+  error?: string;
+  code?: string;
+}
+
+/**
+ * Generates a compact (< 40 KB) JPEG poster thumbnail from an uploaded/dropped browser Video Blob
+ * so initial page rendering never blocks before the video metadata loads.
+ */
+export const captureVideoPosterThumbnail = (fileOrBlob: File | Blob): Promise<string> => {
+  if (typeof document === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+    return Promise.resolve('');
+  }
+  return new Promise((resolve) => {
+    const objUrl = URL.createObjectURL(fileOrBlob);
+    const video = document.createElement('video');
+    video.muted = true;
+    video.playsInline = true;
+    video.preload = 'metadata';
+
+    let settled = false;
+    const done = (poster: string) => {
+      if (settled) return;
+      settled = true;
+      try {
+        URL.revokeObjectURL(objUrl);
+      } catch {
+        // ignore
+      }
+      resolve(poster);
+    };
+
+    const timeout = window.setTimeout(() => done(''), 2500);
+
+    video.onloadeddata = () => {
+      try {
+        const w = Math.max(160, Math.min(480, video.videoWidth || 320));
+        const h = Math.max(90, Math.min(270, video.videoHeight || 180));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          window.clearTimeout(timeout);
+          done('');
+          return;
+        }
+        ctx.drawImage(video, 0, 0, w, h);
+        const jpeg = canvas.toDataURL('image/jpeg', 0.72);
+        window.clearTimeout(timeout);
+        done(jpeg.length <= 80_000 ? jpeg : '');
+      } catch {
+        window.clearTimeout(timeout);
+        done('');
+      }
+    };
+
+    video.onerror = () => {
+      window.clearTimeout(timeout);
+      done('');
+    };
+
+    video.src = objUrl;
+  });
+};
+
+/**
+ * Securely uploads a validated lightweight video clip (MP4, WebM, QuickTime <= 25 MB)
+ * into Firebase Storage under `website_assets/header-videos/` for verified Admin only.
+ * Never embeds binary videos or large base64 blobs into Firestore documents.
+ */
+export const uploadHeaderVideoAsset = async (
+  fileOrBlob: File | Blob,
+  suggestedName = 'header-video'
+): Promise<HeaderVideoUploadResult> => {
+  const validation = validateClipboardVideoFile(fileOrBlob);
+  if (!validation.valid) {
+    return { success: false, error: validation.error || 'Unsupported video file.' };
+  }
+
+  const ext = validation.extension || 'mp4';
+  const mime = validation.mimeType || 'video/mp4';
+  const file: File =
+    fileOrBlob instanceof File
+      ? fileOrBlob
+      : new File([fileOrBlob], `${suggestedName}_${Date.now()}.${ext}`, { type: mime });
+
+  const posterPromise = captureVideoPosterThumbnail(file).catch(() => '');
+
+  const auth = await getFirebaseAuthAsync();
+  const currentUser = auth?.currentUser;
+  const app = await getFirebaseAppAsync();
+  const bucketName = CANONICAL_FIREBASE_CONFIG.storageBucket || 'isezerano-news.firebasestorage.app';
+
+  if (!currentUser || !isAuthorizedAdminEmail(currentUser.email)) {
+    const posterUrl = await posterPromise;
+    return {
+      success: false,
+      posterUrl,
+      mimeType: mime,
+      code: 'auth/required',
+      error: 'Administrator authentication (twizerefelix90@gmail.com) is required to upload persistent videos to Firebase Storage.'
+    };
+  }
+
+  if (app && !logoStorageBucketUnavailable) {
+    try {
+      const safeStem = suggestedName.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 28) || 'header_vid';
+      const storagePath = `website_assets/header-videos/${safeStem}_${Date.now()}_${Math.random()
+        .toString(36)
+        .slice(2, 7)}.${ext}`;
+      const { getStorage, ref, uploadBytes, getDownloadURL } = await import('firebase/storage');
+      const storage = getStorage(app, `gs://${bucketName}`);
+      try {
+        storage.maxUploadRetryTime = 8000;
+        storage.maxOperationRetryTime = 8000;
+      } catch {
+        // ignore
+      }
+      const storageRef = ref(storage, storagePath);
+      const uploadPromise = uploadBytes(storageRef, file, {
+        contentType: mime,
+        customMetadata: {
+          uploadedBy: currentUser.email || currentUser.uid,
+          uploadedAt: new Date().toISOString(),
+          source: 'visual-header-designer-video'
+        }
+      });
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        setTimeout(() => reject(new Error('Video Storage upload timed out.')), 8000);
+      });
+      const uploadRes = await Promise.race([uploadPromise, timeoutPromise]);
+      const [downloadUrl, posterUrl] = await Promise.all([
+        getDownloadURL(uploadRes.ref),
+        posterPromise
+      ]);
+      return {
+        success: true,
+        url: downloadUrl,
+        posterUrl,
+        mimeType: mime,
+        isStorage: true
+      };
+    } catch (err: any) {
+      const posterUrl = await posterPromise;
+      if (err?.code === 'storage/bucket-not-found' || err?.status === 404) {
+        logoStorageBucketUnavailable = true;
+      }
+      if (err?.code === 'storage/unauthorized') {
+        return {
+          success: false,
+          posterUrl,
+          mimeType: mime,
+          code: 'storage/unauthorized',
+          error:
+            'Video plays in local editor preview, but Firebase Storage rules currently permit images only under website_assets/. To publish uploaded video files globally, either allow video/* on website_assets/header-videos/ in Storage rules or use a hosted HTTPS MP4/WebM/YouTube/Vimeo URL.'
+        };
+      }
+      return {
+        success: false,
+        posterUrl,
+        mimeType: mime,
+        code: err?.code || 'storage/upload-failed',
+        error:
+          'Video plays in current preview session, but Cloud Storage is unavailable for video upload. Paste a hosted HTTPS MP4/WebM/YouTube/Vimeo URL to save permanently across visitors.'
+      };
+    }
+  }
+
+  const posterUrl = await posterPromise;
+  return {
+    success: false,
+    posterUrl,
+    mimeType: mime,
+    code: 'storage/bucket-not-found',
+    error:
+      'Video plays in current preview session, but Cloud Storage bucket is unavailable. Use a hosted HTTPS MP4/WebM/YouTube/Vimeo URL to publish to all visitors.'
+  };
 };
 
 /**

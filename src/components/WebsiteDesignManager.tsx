@@ -900,7 +900,7 @@ export const WebsiteDesignManager: React.FC = () => {
                     {draftSettings.branding?.showWebsiteName !== false ? (
                       <>
                         <div
-                          className="font-extrabold truncate leading-tight"
+                          className="font-extrabold whitespace-normal break-words leading-tight"
                           style={{
                             fontFamily: draftNameFont,
                             fontSize: `clamp(${Math.min(18, draftNameSize)}px, 4vw, ${draftNameSize}px)`,

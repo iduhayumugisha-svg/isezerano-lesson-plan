@@ -15,7 +15,11 @@ import {
   WebsiteDesignSettings
 } from '../types/websiteDesign';
 import { sanitizeSafeColumnUrl } from './layoutBuilderUtils';
-import { PastedClipboardBlock, sanitizeClipboardUrl } from './clipboardSanitizer';
+import {
+  PastedClipboardBlock,
+  resolveSafeVideoInputUrl,
+  sanitizeClipboardUrl
+} from './clipboardSanitizer';
 import { sanitizeHexColor } from './whatsappUtils';
 
 export type HeaderResizeHandle = 'n' | 's' | 'e' | 'w' | 'nw' | 'ne' | 'sw' | 'se';
@@ -69,6 +73,7 @@ export const HEADER_ELEMENT_LIBRARY: HeaderLibraryItemMeta[] = [
   { type: 'heading', label: 'Heading', category: 'Content', description: 'Bold masthead or section title' },
   { type: 'button', label: 'Button', category: 'Content', description: 'Call-to-action button linking to page or URL' },
   { type: 'image', label: 'Image', category: 'Content', description: 'Upload or pick custom photo, badge, or banner graphic' },
+  { type: 'video', label: 'Video', category: 'Content', description: 'Autoplay muted looping MP4/WebM clip or embed video' },
   { type: 'logo', label: 'Logo', category: 'Core', description: 'Synced website logo with custom size & fit' },
   { type: 'site_title', label: 'Website Title', category: 'Core', description: 'Platform name, subtitle & description block' },
   { type: 'icon', label: 'Icon', category: 'Content', description: 'Crisp vector icon badge with custom color' },
@@ -506,6 +511,41 @@ export const createHeaderElementFromType = (
       widthT = 14;
       widthM = 28;
       heightPx = 48;
+      break;
+    case 'video':
+      props = {
+        videoUrl: '',
+        videoEmbedUrl: '',
+        videoSourceType: 'direct',
+        videoMimeType: 'video/mp4',
+        posterUrl: '',
+        autoplay: true,
+        muted: true,
+        loop: true,
+        playsInline: true,
+        showControls: false,
+        showSoundToggle: true,
+        videoFit: 'cover',
+        objectPosition: 'center',
+        pauseWhenOffscreen: true,
+        preloadMode: 'metadata',
+        imageAlt: 'Header Video Clip'
+      };
+      style = createDefaultElementStyle({
+        backgroundColor: '#0f172a',
+        textColor: '#ffffff',
+        borderWidthPx: 1,
+        borderColor: '#334155',
+        borderRadiusPx: 10,
+        paddingPx: 0
+      });
+      minWidthPercent = 6;
+      minHeightPx = 28;
+      maxHeightPx = 320;
+      widthD = 18;
+      widthT = 26;
+      widthM = 48;
+      heightPx = 56;
       break;
     case 'logo':
       props = { imageAlt: 'Website Logo', imageFit: 'cover' };
@@ -1188,6 +1228,31 @@ export const createElementsFromClipboardBlocks = (
       return;
     }
 
+    if (blk.kind === 'video') {
+      const vidEl = createHeaderElementFromType('video', targetRowId, targetColumnId, options?.parentId, maxZ);
+      vidEl.name = (blk.label || 'Header Video').slice(0, 48);
+      vidEl.props = {
+        ...vidEl.props,
+        videoSourceType: blk.sourceType,
+        videoUrl: blk.src,
+        ...(blk.embedUrl ? { videoEmbedUrl: blk.embedUrl } : {}),
+        ...(blk.mimeType ? { videoMimeType: blk.mimeType } : {}),
+        autoplay: true,
+        muted: true,
+        loop: true,
+        playsInline: true,
+        showControls: false,
+        showSoundToggle: true
+      };
+      vidEl.layout = {
+        desktop: clampElementResponsiveLayout({ xPercent: offsetX, yPercent: offsetY, widthPercent: 18, heightPx: 56, visible: true }, vidEl.minWidthPercent, vidEl.maxWidthPercent, vidEl.minHeightPx, vidEl.maxHeightPx),
+        tablet: clampElementResponsiveLayout({ xPercent: offsetX, yPercent: offsetY, widthPercent: 26, heightPx: 52, visible: true }, vidEl.minWidthPercent, vidEl.maxWidthPercent, vidEl.minHeightPx, vidEl.maxHeightPx),
+        mobile: clampElementResponsiveLayout({ xPercent: Math.min(48, offsetX), yPercent: offsetY, widthPercent: 48, heightPx: 48, visible: true }, vidEl.minWidthPercent, vidEl.maxWidthPercent, vidEl.minHeightPx, vidEl.maxHeightPx)
+      };
+      created.push(vidEl);
+      return;
+    }
+
     if (blk.kind === 'heading') {
       const headEl = createHeaderElementFromType('heading', targetRowId, targetColumnId, options?.parentId, maxZ);
       headEl.name = blk.text.slice(0, 42) || 'Pasted Heading';
@@ -1400,6 +1465,95 @@ export const applyMobileHeaderPreset = (
       }
     },
     rows: nextRows,
+    elements: nextElements
+  };
+};
+
+export interface MobileHeaderTuningInput {
+  titleFontSizePx?: number;
+  logoHeightPx?: number;
+  elementSpacingPercent?: number;
+  titleAlign?: 'left' | 'center' | 'right';
+}
+
+/**
+ * Adjusts mobile website title font size, logo size, spacing between header items, and title alignment
+ * strictly on mobile layout without affecting Desktop or Tablet layouts.
+ */
+export const applyMobileHeaderTuning = (
+  config: VisualHeaderDesignConfig,
+  tuning: MobileHeaderTuningInput
+): VisualHeaderDesignConfig => {
+  const mastheadRowId = config.rows[0]?.id || 'hdr_row_masthead';
+  const nextElements = config.elements.map((el) => {
+    if (el.rowId !== mastheadRowId) return el;
+    const prevM = el.layout.mobile;
+
+    if (el.type === 'site_title') {
+      const nextFont =
+        tuning.titleFontSizePx !== undefined
+          ? Math.round(clampNumber(tuning.titleFontSizePx, 11, 28, prevM.fontSizePx ?? 14))
+          : prevM.fontSizePx;
+      const nextAlign = tuning.titleAlign ?? prevM.textAlign ?? 'left';
+      const nextX =
+        tuning.elementSpacingPercent !== undefined && config.mobileLayoutMode !== 'two-row'
+          ? clampNumber(20.5 + tuning.elementSpacingPercent, 19, 32, prevM.xPercent)
+          : prevM.xPercent;
+      const nextW =
+        tuning.elementSpacingPercent !== undefined && config.mobileLayoutMode !== 'two-row'
+          ? clampNumber(88 - nextX - Math.max(0.5, tuning.elementSpacingPercent * 0.4), 52, 72, prevM.widthPercent)
+          : prevM.widthPercent;
+      return {
+        ...el,
+        props: { ...el.props, allowWrap: true },
+        layout: {
+          ...el.layout,
+          mobile: clampElementResponsiveLayout(
+            {
+              ...prevM,
+              xPercent: roundOne(nextX),
+              widthPercent: roundOne(nextW),
+              ...(nextFont !== undefined ? { fontSizePx: nextFont } : {}),
+              textAlign: nextAlign
+            },
+            el.minWidthPercent,
+            98,
+            el.minHeightPx,
+            140,
+            prevM
+          )
+        }
+      };
+    }
+
+    if (el.type === 'logo' && tuning.logoHeightPx !== undefined) {
+      const nextH = Math.round(clampNumber(tuning.logoHeightPx, 24, 68, prevM.heightPx));
+      const nextW = roundOne(clampNumber((nextH / 38) * 10, 6, 22, prevM.widthPercent));
+      const nextLogoX =
+        tuning.elementSpacingPercent !== undefined && config.mobileLayoutMode !== 'two-row'
+          ? roundOne(clampNumber(10.5 + tuning.elementSpacingPercent * 0.5, 10, 16, prevM.xPercent))
+          : prevM.xPercent;
+      return {
+        ...el,
+        layout: {
+          ...el.layout,
+          mobile: clampElementResponsiveLayout(
+            { ...prevM, xPercent: nextLogoX, widthPercent: nextW, heightPx: nextH },
+            el.minWidthPercent,
+            el.maxWidthPercent,
+            24,
+            el.maxHeightPx,
+            prevM
+          )
+        }
+      };
+    }
+
+    return el;
+  });
+
+  return {
+    ...config,
     elements: nextElements
   };
 };
@@ -1793,6 +1947,33 @@ export const normalizeHeaderElement = (
     }
   }
 
+  let safeVideoUrl: string | undefined;
+  let safeVideoEmbedUrl: string | undefined;
+  if (propsRaw.videoUrl !== undefined) {
+    const cleanedVid = resolveSafeVideoInputUrl(propsRaw.videoUrl);
+    safeVideoUrl = cleanedVid.valid ? cleanedVid.videoUrl || '' : '';
+    if (cleanedVid.valid && cleanedVid.videoEmbedUrl) {
+      safeVideoEmbedUrl = cleanedVid.videoEmbedUrl;
+    }
+  }
+  if (propsRaw.videoEmbedUrl !== undefined && !safeVideoEmbedUrl) {
+    const cleanedEmbed = resolveSafeVideoInputUrl(propsRaw.videoEmbedUrl);
+    safeVideoEmbedUrl =
+      cleanedEmbed.valid && cleanedEmbed.sourceType === 'embed'
+        ? cleanedEmbed.videoEmbedUrl || ''
+        : '';
+  }
+
+  let safePosterUrl: string | undefined;
+  if (propsRaw.posterUrl !== undefined) {
+    const cleanedPoster = sanitizeClipboardUrl(propsRaw.posterUrl, true);
+    if (cleanedPoster && !cleanedPoster.startsWith('blob:')) {
+      safePosterUrl = cleanedPoster.startsWith('data:') && cleanedPoster.length > 140_000 ? '' : cleanedPoster;
+    } else {
+      safePosterUrl = '';
+    }
+  }
+
   const props: HeaderElementProps = {
     ...(typeof propsRaw.text === 'string' ? { text: propsRaw.text.slice(0, 500) } : {}),
     ...(typeof propsRaw.subtitle === 'string' ? { subtitle: propsRaw.subtitle.slice(0, 180) } : {}),
@@ -1803,6 +1984,67 @@ export const normalizeHeaderElement = (
     ...(typeof propsRaw.imageAlt === 'string' ? { imageAlt: propsRaw.imageAlt.slice(0, 120) } : {}),
     ...(propsRaw.imageFit === 'contain' || propsRaw.imageFit === 'cover'
       ? { imageFit: propsRaw.imageFit }
+      : {}),
+    ...(safeVideoUrl !== undefined ? { videoUrl: safeVideoUrl } : {}),
+    ...(safeVideoEmbedUrl !== undefined ? { videoEmbedUrl: safeVideoEmbedUrl } : {}),
+    ...(propsRaw.videoSourceType === 'direct' || propsRaw.videoSourceType === 'embed'
+      ? { videoSourceType: propsRaw.videoSourceType }
+      : safeVideoEmbedUrl
+      ? { videoSourceType: 'embed' }
+      : type === 'video'
+      ? { videoSourceType: 'direct' }
+      : {}),
+    ...(propsRaw.videoMimeType === 'video/mp4' ||
+    propsRaw.videoMimeType === 'video/webm' ||
+    propsRaw.videoMimeType === 'video/quicktime'
+      ? { videoMimeType: propsRaw.videoMimeType }
+      : {}),
+    ...(safePosterUrl !== undefined ? { posterUrl: safePosterUrl } : {}),
+    ...(typeof propsRaw.autoplay === 'boolean'
+      ? { autoplay: propsRaw.autoplay }
+      : type === 'video'
+      ? { autoplay: true }
+      : {}),
+    ...(typeof propsRaw.muted === 'boolean'
+      ? { muted: propsRaw.muted }
+      : type === 'video'
+      ? { muted: true }
+      : {}),
+    ...(typeof propsRaw.loop === 'boolean'
+      ? { loop: propsRaw.loop }
+      : type === 'video'
+      ? { loop: true }
+      : {}),
+    ...(typeof propsRaw.playsInline === 'boolean'
+      ? { playsInline: propsRaw.playsInline }
+      : type === 'video'
+      ? { playsInline: true }
+      : {}),
+    ...(typeof propsRaw.showControls === 'boolean' ? { showControls: propsRaw.showControls } : {}),
+    ...(typeof propsRaw.showSoundToggle === 'boolean'
+      ? { showSoundToggle: propsRaw.showSoundToggle }
+      : type === 'video'
+      ? { showSoundToggle: true }
+      : {}),
+    ...(propsRaw.videoFit === 'contain' || propsRaw.videoFit === 'cover'
+      ? { videoFit: propsRaw.videoFit }
+      : {}),
+    ...(propsRaw.objectPosition === 'center' ||
+    propsRaw.objectPosition === 'top' ||
+    propsRaw.objectPosition === 'bottom' ||
+    propsRaw.objectPosition === 'left' ||
+    propsRaw.objectPosition === 'right'
+      ? { objectPosition: propsRaw.objectPosition }
+      : {}),
+    ...(typeof propsRaw.pauseWhenOffscreen === 'boolean'
+      ? { pauseWhenOffscreen: propsRaw.pauseWhenOffscreen }
+      : type === 'video'
+      ? { pauseWhenOffscreen: true }
+      : {}),
+    ...(propsRaw.preloadMode === 'metadata' ||
+    propsRaw.preloadMode === 'none' ||
+    propsRaw.preloadMode === 'auto'
+      ? { preloadMode: propsRaw.preloadMode }
       : {}),
     ...(propsRaw.cropTopPercent !== undefined
       ? { cropTopPercent: Math.round(clampNumber(propsRaw.cropTopPercent, 0, 45, 0)) }

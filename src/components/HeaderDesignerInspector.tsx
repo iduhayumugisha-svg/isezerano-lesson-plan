@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlignCenter,
   AlignLeft,
@@ -13,6 +13,8 @@ import {
   Crop,
   Eye,
   EyeOff,
+  Film,
+  Link2,
   Lock,
   Plus,
   RotateCcw,
@@ -20,7 +22,8 @@ import {
   Smartphone,
   Trash2,
   Unlock,
-  Upload
+  Upload,
+  Volume2
 } from 'lucide-react';
 import {
   HeaderDesignerColumn,
@@ -38,12 +41,21 @@ import {
   HeaderAlignDirection,
   HeaderZAction,
   applyMobileHeaderPreset,
+  applyMobileHeaderTuning,
   clampElementResponsiveLayout,
   clampNumber,
   createUniqueHeaderId
 } from '../utils/headerDesignerUtils';
-import { uploadHeaderDesignerAsset } from '../services/websiteDesignService';
-import { validateClipboardImageFile } from '../utils/clipboardSanitizer';
+import {
+  captureVideoPosterThumbnail,
+  uploadHeaderDesignerAsset,
+  uploadHeaderVideoAsset
+} from '../services/websiteDesignService';
+import {
+  resolveSafeVideoInputUrl,
+  validateClipboardImageFile,
+  validateClipboardVideoFile
+} from '../utils/clipboardSanitizer';
 import { sanitizeSafeColumnUrl } from '../utils/layoutBuilderUtils';
 
 const INTERNAL_ROUTE_OPTIONS = [
@@ -95,13 +107,35 @@ export const HeaderDesignerInspector: React.FC<HeaderDesignerInspectorProps> = (
 }) => {
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [isUploadingImage, setIsUploadingImage] = useState(false);
+  const [videoUploadNotice, setVideoUploadNotice] = useState<{ type: 'info' | 'error' | 'success'; text: string } | null>(null);
+  const [isUploadingVideo, setIsUploadingVideo] = useState(false);
+  const [videoUrlInput, setVideoUrlInput] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const videoInputRef = useRef<HTMLInputElement>(null);
+  const posterInputRef = useRef<HTMLInputElement>(null);
+  const tempVideoPreviewUrlsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    const urls = tempVideoPreviewUrlsRef.current;
+    return () => {
+      urls.forEach((u) => {
+        try {
+          URL.revokeObjectURL(u);
+        } catch {
+          // ignore
+        }
+      });
+      urls.clear();
+    };
+  }, []);
 
   const primary = selectedElements.length > 0 ? selectedElements[0] : null;
   const activeCanvasBp = config.canvas[viewport];
   const containerOptions = config.elements.filter(
     (el) => el.type === 'container' && el.id !== primary?.id
   );
+  const mobileTitleEl = config.elements.find((e) => e.type === 'site_title');
+  const mobileLogoEl = config.elements.find((e) => e.type === 'logo');
 
   const updatePrimaryLayout = (updates: Partial<HeaderElementResponsiveLayout>) => {
     if (!primary) return;
@@ -157,6 +191,139 @@ export const HeaderDesignerInspector: React.FC<HeaderDesignerInspectorProps> = (
       setIsUploadingImage(false);
       e.target.value = '';
     }
+  };
+
+  const handleVideoFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !primary) return;
+    setVideoUploadNotice(null);
+    const validation = validateClipboardVideoFile(file);
+    if (!validation.valid) {
+      setVideoUploadNotice({ type: 'error', text: validation.error || 'Unsupported video file.' });
+      e.target.value = '';
+      return;
+    }
+
+    const previewBlobUrl =
+      typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function'
+        ? URL.createObjectURL(file)
+        : '';
+    if (previewBlobUrl) {
+      tempVideoPreviewUrlsRef.current.add(previewBlobUrl);
+    }
+
+    const posterThumb = await captureVideoPosterThumbnail(file).catch(() => '');
+
+    onUpdateElement(primary.id, (el) => ({
+      ...el,
+      props: {
+        ...el.props,
+        videoSourceType: 'direct',
+        videoUrl: previewBlobUrl || el.props.videoUrl,
+        videoEmbedUrl: '',
+        videoMimeType: validation.mimeType,
+        ...(posterThumb ? { posterUrl: posterThumb } : {}),
+        autoplay: el.props.autoplay !== false,
+        muted: true,
+        loop: el.props.loop !== false,
+        playsInline: true
+      }
+    }));
+
+    setIsUploadingVideo(true);
+    try {
+      const uploadRes = await uploadHeaderVideoAsset(file, primary.name || 'header-video');
+      if (uploadRes.success && uploadRes.url) {
+        onUpdateElement(primary.id, (el) => ({
+          ...el,
+          props: {
+            ...el.props,
+            videoSourceType: 'direct',
+            videoUrl: uploadRes.url,
+            videoEmbedUrl: '',
+            videoMimeType: uploadRes.mimeType || validation.mimeType,
+            ...(uploadRes.posterUrl ? { posterUrl: uploadRes.posterUrl } : {})
+          }
+        }));
+        setVideoUploadNotice({
+          type: 'success',
+          text: 'Video uploaded to Firebase Storage and ready to publish.'
+        });
+      } else {
+        setVideoUploadNotice({
+          type: uploadRes.code === 'auth/required' ? 'info' : 'error',
+          text:
+            uploadRes.error ||
+            'Playing in local editor preview. Paste a hosted HTTPS MP4/WebM/YouTube/Vimeo URL to publish globally.'
+        });
+      }
+    } finally {
+      setIsUploadingVideo(false);
+      e.target.value = '';
+    }
+  };
+
+  const handlePosterFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !primary) return;
+    setVideoUploadNotice(null);
+    const validation = validateClipboardImageFile(file);
+    if (!validation.valid) {
+      setVideoUploadNotice({ type: 'error', text: validation.error || 'Unsupported poster image.' });
+      e.target.value = '';
+      return;
+    }
+    setIsUploadingImage(true);
+    try {
+      const res = await uploadHeaderDesignerAsset(file, `${primary.name || 'video'}-poster`);
+      if (res.success && res.url) {
+        onUpdateElement(primary.id, (el) => ({
+          ...el,
+          props: { ...el.props, posterUrl: res.url }
+        }));
+        setVideoUploadNotice({ type: 'success', text: 'Poster thumbnail updated.' });
+      } else {
+        setVideoUploadNotice({ type: 'error', text: res.error || 'Unable to upload poster.' });
+      }
+    } finally {
+      setIsUploadingImage(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleApplyVideoUrl = () => {
+    if (!primary) return;
+    const candidate = (videoUrlInput || primary.props.videoUrl || '').trim();
+    const resolved = resolveSafeVideoInputUrl(candidate);
+    if (!resolved.valid) {
+      setVideoUploadNotice({
+        type: 'error',
+        text: resolved.error || 'Enter a safe HTTPS MP4/WebM/MOV URL or YouTube/Vimeo link.'
+      });
+      return;
+    }
+    onUpdateElement(primary.id, (el) => ({
+      ...el,
+      props: {
+        ...el.props,
+        videoSourceType: resolved.sourceType || 'direct',
+        videoUrl: resolved.videoUrl || '',
+        videoEmbedUrl: resolved.videoEmbedUrl || '',
+        ...(resolved.mimeType ? { videoMimeType: resolved.mimeType } : {}),
+        autoplay: true,
+        muted: true,
+        loop: el.props.loop !== false,
+        playsInline: true
+      }
+    }));
+    setVideoUrlInput('');
+    setVideoUploadNotice({
+      type: 'success',
+      text:
+        resolved.sourceType === 'embed'
+          ? 'YouTube/Vimeo embed applied with muted autoplay.'
+          : 'Direct video URL applied with muted autoplay.'
+    });
   };
 
   const rowForPrimary = primary
@@ -825,6 +992,216 @@ export const HeaderDesignerInspector: React.FC<HeaderDesignerInspectorProps> = (
                 </div>
               )}
 
+              {primary.type === 'video' && (
+                <div className="space-y-2.5" data-testid="inspector-video-properties">
+                  <div className="flex items-center justify-between">
+                    <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-teal-800">
+                      <Film className="w-3.5 h-3.5" /> Video Source &amp; Autoplay
+                    </span>
+                    <button
+                      type="button"
+                      disabled={isUploadingVideo}
+                      onClick={() => videoInputRef.current?.click()}
+                      data-testid="inspector-upload-video-btn"
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded bg-teal-700 hover:bg-teal-600 disabled:opacity-50 text-white text-[10px] font-bold cursor-pointer"
+                    >
+                      <Upload className="w-3 h-3" /> {isUploadingVideo ? 'Uploading...' : 'Upload Video'}
+                    </button>
+                    <input
+                      ref={videoInputRef}
+                      type="file"
+                      accept="video/mp4,video/webm,video/quicktime"
+                      onChange={handleVideoFileChange}
+                      data-testid="inspector-upload-video-input"
+                      className="hidden"
+                    />
+                  </div>
+
+                  <p className="text-[10px] text-slate-500 leading-snug">
+                    Recommended: lightweight 5–15s MP4/WebM clip under 10 MB (max 25 MB). Upload a file or paste a safe HTTPS MP4, WebM, YouTube, or Vimeo URL.
+                  </p>
+
+                  <div className="flex gap-1">
+                    <input
+                      type="text"
+                      value={videoUrlInput}
+                      onChange={(e) => setVideoUrlInput(e.target.value)}
+                      placeholder={primary.props.videoUrl || 'https://.../clip.mp4 or YouTube/Vimeo URL'}
+                      data-testid="inspector-video-url-input"
+                      className="w-full px-2 py-1 border border-slate-300 rounded text-[11px]"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleApplyVideoUrl}
+                      data-testid="inspector-apply-video-url-btn"
+                      className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-white text-[10px] font-bold shrink-0 cursor-pointer inline-flex items-center gap-1"
+                    >
+                      <Link2 className="w-3 h-3" /> Apply
+                    </button>
+                  </div>
+
+                  {/* Poster Thumbnail */}
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-semibold text-slate-500">Poster Image URL</span>
+                      <button
+                        type="button"
+                        onClick={() => posterInputRef.current?.click()}
+                        className="text-[10px] font-semibold text-teal-700 hover:underline cursor-pointer"
+                      >
+                        Upload Poster
+                      </button>
+                      <input
+                        ref={posterInputRef}
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp,image/gif"
+                        onChange={handlePosterFileChange}
+                        className="hidden"
+                      />
+                    </div>
+                    <input
+                      type="text"
+                      value={primary.props.posterUrl || ''}
+                      placeholder="https://.../poster.jpg"
+                      onChange={(e) =>
+                        onUpdateElement(primary.id, (el) => ({
+                          ...el,
+                          props: { ...el.props, posterUrl: sanitizeSafeColumnUrl(e.target.value, true) }
+                        }))
+                      }
+                      className="w-full px-2 py-1 border border-slate-300 rounded text-[11px]"
+                    />
+                  </div>
+
+                  {videoUploadNotice && (
+                    <p
+                      className={`text-[10px] leading-snug px-2 py-1 rounded border ${
+                        videoUploadNotice.type === 'error'
+                          ? 'text-rose-700 bg-rose-50 border-rose-200'
+                          : videoUploadNotice.type === 'success'
+                          ? 'text-emerald-800 bg-emerald-50 border-emerald-200'
+                          : 'text-amber-800 bg-amber-50 border-amber-200'
+                      }`}
+                    >
+                      {videoUploadNotice.text}
+                    </p>
+                  )}
+
+                  {/* Playback & Autoplay Toggles */}
+                  <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-slate-100">
+                    {(
+                      [
+                        ['autoplay', 'Autoplay', true],
+                        ['muted', 'Muted (Autoplay)', true],
+                        ['loop', 'Loop Video', true],
+                        ['playsInline', 'Plays Inline', true],
+                        ['showControls', 'Show Controls', false],
+                        ['showSoundToggle', 'Sound Button', true],
+                        ['pauseWhenOffscreen', 'Pause Offscreen', true]
+                      ] as const
+                    ).map(([propKey, label, defVal]) => {
+                      const checked =
+                        primary.props[propKey] === undefined ? defVal : Boolean(primary.props[propKey]);
+                      return (
+                        <label
+                          key={propKey}
+                          className="inline-flex items-center gap-1.5 text-[11px] text-slate-700 cursor-pointer"
+                        >
+                          <input
+                            type="checkbox"
+                            data-testid={`inspector-video-toggle-${propKey}`}
+                            checked={checked}
+                            onChange={(e) => {
+                              const nextVal = e.target.checked;
+                              onUpdateElement(primary.id, (el) => ({
+                                ...el,
+                                props: {
+                                  ...el.props,
+                                  [propKey]: nextVal,
+                                  ...(propKey === 'autoplay' && nextVal ? { muted: true } : {})
+                                }
+                              }));
+                            }}
+                          />
+                          <span>{label}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-1.5 pt-1">
+                    <label className="space-y-0.5">
+                      <span className="text-[10px] text-slate-500 block">Video Fit</span>
+                      <select
+                        value={primary.props.videoFit || 'cover'}
+                        onChange={(e) =>
+                          onUpdateElement(primary.id, (el) => ({
+                            ...el,
+                            props: {
+                              ...el.props,
+                              videoFit: e.target.value === 'contain' ? 'contain' : 'cover'
+                            }
+                          }))
+                        }
+                        className="w-full px-1.5 py-1 border border-slate-300 rounded bg-white text-[11px]"
+                      >
+                        <option value="cover">Cover</option>
+                        <option value="contain">Contain</option>
+                      </select>
+                    </label>
+                    <label className="space-y-0.5">
+                      <span className="text-[10px] text-slate-500 block">Position</span>
+                      <select
+                        value={primary.props.objectPosition || 'center'}
+                        onChange={(e) =>
+                          onUpdateElement(primary.id, (el) => ({
+                            ...el,
+                            props: {
+                              ...el.props,
+                              objectPosition: e.target.value as any
+                            }
+                          }))
+                        }
+                        className="w-full px-1.5 py-1 border border-slate-300 rounded bg-white text-[11px]"
+                      >
+                        <option value="center">Center</option>
+                        <option value="top">Top</option>
+                        <option value="bottom">Bottom</option>
+                        <option value="left">Left</option>
+                        <option value="right">Right</option>
+                      </select>
+                    </label>
+                    <label className="space-y-0.5">
+                      <span className="text-[10px] text-slate-500 block">Preload</span>
+                      <select
+                        value={primary.props.preloadMode || 'metadata'}
+                        onChange={(e) =>
+                          onUpdateElement(primary.id, (el) => ({
+                            ...el,
+                            props: {
+                              ...el.props,
+                              preloadMode: e.target.value as 'metadata' | 'none' | 'auto'
+                            }
+                          }))
+                        }
+                        className="w-full px-1.5 py-1 border border-slate-300 rounded bg-white text-[11px]"
+                      >
+                        <option value="metadata">Metadata</option>
+                        <option value="none">None</option>
+                        <option value="auto">Auto</option>
+                      </select>
+                    </label>
+                  </div>
+
+                  {primary.props.autoplay !== false && (
+                    <p className="text-[10px] text-slate-500 flex items-center gap-1">
+                      <Volume2 className="w-3 h-3 text-teal-700 shrink-0" />
+                      <span>Starts muted for browser autoplay compatibility; visitors can tap unmute.</span>
+                    </p>
+                  )}
+                </div>
+              )}
+
               {primary.type === 'icon' && (
                 <div className="space-y-1">
                   <span className="text-[10px] font-semibold text-slate-500 block">Icon Symbol</span>
@@ -1342,14 +1719,14 @@ export const HeaderDesignerInspector: React.FC<HeaderDesignerInspectorProps> = (
           </div>
         )}
 
-        {/* ==================== MOBILE RESPONSIVE PRESETS ==================== */}
+        {/* ==================== MOBILE RESPONSIVE PRESETS & TUNER ==================== */}
         {viewport === 'mobile' && (
-          <div className="space-y-2 pb-3 border-b border-slate-100">
+          <div className="space-y-2.5 pb-3 border-b border-slate-100">
             <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-teal-800">
-              <Smartphone className="w-3.5 h-3.5" /> Mobile Arrangement Presets
+              <Smartphone className="w-3.5 h-3.5" /> Mobile Arrangement &amp; Title Controls
             </span>
             <p className="text-[10px] text-slate-500">
-              Optimizes full website name visibility on narrow screens without changing Desktop.
+              Adjusts mobile title font size, logo size, spacing, and row arrangement without affecting Desktop.
             </p>
             <div className="grid grid-cols-3 gap-1">
               {(
@@ -1374,6 +1751,88 @@ export const HeaderDesignerInspector: React.FC<HeaderDesignerInspectorProps> = (
                 </button>
               ))}
             </div>
+
+            {mobileTitleEl && (
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                <label className="space-y-1">
+                  <span className="text-[10px] font-semibold text-slate-500">
+                    Mobile Title Size ({mobileTitleEl.layout.mobile.fontSizePx ?? 14}px)
+                  </span>
+                  <input
+                    type="range"
+                    min={11}
+                    max={24}
+                    step={1}
+                    data-testid="inspector-mobile-title-size-slider"
+                    value={mobileTitleEl.layout.mobile.fontSizePx ?? 14}
+                    onChange={(e) =>
+                      onUpdateCanvas((prev) =>
+                        applyMobileHeaderTuning(prev, { titleFontSizePx: Number(e.target.value) })
+                      )
+                    }
+                    className="w-full accent-teal-700"
+                  />
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-[10px] font-semibold text-slate-500">
+                    Mobile Logo Size ({mobileLogoEl?.layout.mobile.heightPx ?? 38}px)
+                  </span>
+                  <input
+                    type="range"
+                    min={24}
+                    max={58}
+                    step={1}
+                    data-testid="inspector-mobile-logo-size-slider"
+                    value={mobileLogoEl?.layout.mobile.heightPx ?? 38}
+                    onChange={(e) =>
+                      onUpdateCanvas((prev) =>
+                        applyMobileHeaderTuning(prev, { logoHeightPx: Number(e.target.value) })
+                      )
+                    }
+                    className="w-full accent-teal-700"
+                  />
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-[10px] font-semibold text-slate-500">Element Spacing</span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={6}
+                    step={0.5}
+                    data-testid="inspector-mobile-spacing-slider"
+                    value={Math.max(0, Math.round(((mobileTitleEl.layout.mobile.xPercent - 20.5) * 2)) / 2)}
+                    onChange={(e) =>
+                      onUpdateCanvas((prev) =>
+                        applyMobileHeaderTuning(prev, { elementSpacingPercent: Number(e.target.value) })
+                      )
+                    }
+                    className="w-full accent-teal-700"
+                  />
+                </label>
+
+                <label className="space-y-1">
+                  <span className="text-[10px] font-semibold text-slate-500">Title Alignment</span>
+                  <select
+                    data-testid="inspector-mobile-title-align-select"
+                    value={mobileTitleEl.layout.mobile.textAlign || 'left'}
+                    onChange={(e) =>
+                      onUpdateCanvas((prev) =>
+                        applyMobileHeaderTuning(prev, {
+                          titleAlign: e.target.value as 'left' | 'center' | 'right'
+                        })
+                      )
+                    }
+                    className="w-full px-2 py-1 border border-slate-300 rounded bg-white text-[11px]"
+                  >
+                    <option value="left">Left</option>
+                    <option value="center">Center</option>
+                    <option value="right">Right</option>
+                  </select>
+                </label>
+              </div>
+            )}
           </div>
         )}
 

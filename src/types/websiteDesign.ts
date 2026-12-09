@@ -367,6 +367,7 @@ export type HeaderElementType =
   | 'heading'
   | 'button'
   | 'image'
+  | 'video'
   | 'icon'
   | 'container'
   | 'spacer'
@@ -427,6 +428,21 @@ export interface HeaderElementProps {
   imageUrl?: string;
   imageAlt?: string;
   imageFit?: 'cover' | 'contain';
+  videoUrl?: string;
+  videoEmbedUrl?: string;
+  videoSourceType?: 'direct' | 'embed';
+  videoMimeType?: 'video/mp4' | 'video/webm' | 'video/quicktime';
+  posterUrl?: string;
+  autoplay?: boolean;
+  muted?: boolean;
+  loop?: boolean;
+  playsInline?: boolean;
+  showControls?: boolean;
+  showSoundToggle?: boolean;
+  videoFit?: 'cover' | 'contain';
+  objectPosition?: 'center' | 'top' | 'bottom' | 'left' | 'right';
+  pauseWhenOffscreen?: boolean;
+  preloadMode?: 'metadata' | 'none' | 'auto';
   cropTopPercent?: number;
   cropRightPercent?: number;
   cropBottomPercent?: number;

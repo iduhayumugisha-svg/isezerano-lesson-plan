@@ -15,6 +15,7 @@ import {
   addHeaderRow,
   alignHeaderElements,
   applyMobileHeaderPreset,
+  applyMobileHeaderTuning,
   clearHeaderDesignerSessionDraft,
   cloneElementsForClipboard,
   createDefaultHeaderDesignerConfig,
@@ -39,9 +40,11 @@ import {
 import {
   dataUriToImageFile,
   extractClipboardPayloadFromDataTransfer,
+  resolveSafeVideoInputUrl,
   sanitizeClipboardUrl,
   sanitizePastedHtmlToBlocks,
-  validateClipboardImageFile
+  validateClipboardImageFile,
+  validateClipboardVideoFile
 } from '../src/utils/clipboardSanitizer';
 import {
   DESIGN_PUBLIC_REST_URL,
@@ -53,6 +56,7 @@ import { LanguageProvider } from '../src/i18n/LanguageContext';
 import { WebsiteDesignProvider } from '../src/context/WebsiteDesignContext';
 import { WebsiteHeader } from '../src/components/WebsiteHeader';
 import { VisualHeaderDesigner } from '../src/components/VisualHeaderDesigner';
+import { HeaderElementRenderer } from '../src/components/HeaderElementRenderer';
 
 function setupDom() {
   const dom = new JSDOM(
@@ -660,6 +664,245 @@ function test16_SecurityAndNoDangerousHtmlCheck() {
   assert.equal(emptyPayload.blocks.length, 0);
 }
 
+function test17_HeaderVideoValidationAndSafeUrlResolution() {
+  const { dom } = setupDom();
+  const FileCtor = dom.window.File;
+
+  for (const [ext, mime] of [
+    ['mp4', 'video/mp4'],
+    ['webm', 'video/webm'],
+    ['mov', 'video/quicktime']
+  ] as const) {
+    const f = new FileCtor([new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112])], `clip.${ext}`, {
+      type: mime
+    });
+    const res = validateClipboardVideoFile(f);
+    assert.equal(res.valid, true, `Should accept ${mime}`);
+  }
+
+  const exeFile = new FileCtor([new Uint8Array([77, 90])], 'bad.exe', {
+    type: 'application/x-msdownload'
+  });
+  assert.equal(validateClipboardVideoFile(exeFile).valid, false);
+
+  const oversized = {
+    size: 28 * 1024 * 1024,
+    type: 'video/mp4',
+    name: 'large.mp4'
+  } as unknown as File;
+  assert.equal(validateClipboardVideoFile(oversized).valid, false);
+
+  const directMp4 = resolveSafeVideoInputUrl('https://cdn.isezerano.online/intro.mp4');
+  assert.equal(directMp4.valid, true);
+  assert.equal(directMp4.sourceType, 'direct');
+  assert.equal(directMp4.mimeType, 'video/mp4');
+
+  const yt = resolveSafeVideoInputUrl('https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+  assert.equal(yt.valid, true);
+  assert.equal(yt.sourceType, 'embed');
+  assert.ok(
+    yt.videoEmbedUrl?.startsWith('https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?'),
+    'YouTube URL should normalize to youtube-nocookie autoplay embed'
+  );
+
+  const vimeo = resolveSafeVideoInputUrl('https://vimeo.com/76979871');
+  assert.equal(vimeo.valid, true);
+  assert.equal(vimeo.sourceType, 'embed');
+  assert.ok(
+    vimeo.videoEmbedUrl?.startsWith('https://player.vimeo.com/video/76979871?'),
+    'Vimeo URL should normalize to player.vimeo.com autoplay embed'
+  );
+
+  assert.equal(resolveSafeVideoInputUrl('javascript:alert(1)').valid, false);
+  assert.equal(resolveSafeVideoInputUrl('data:text/html,<script>alert(1)</script>').valid, false);
+}
+
+function test18_VideoElementAutoplayDefaultsAndBlobCleanup() {
+  setupDom();
+  const cfg = createDefaultHeaderDesignerConfig(DEFAULT_WEBSITE_DESIGN);
+  const rowId = cfg.rows[0].id;
+  const colId = cfg.rows[0].columns[0].id;
+
+  const videoEl = createHeaderElementFromType('video', rowId, colId);
+  assert.equal(videoEl.type, 'video');
+  assert.equal(videoEl.props.autoplay, true);
+  assert.equal(videoEl.props.muted, true);
+  assert.equal(videoEl.props.loop, true);
+  assert.equal(videoEl.props.playsInline, true);
+  assert.equal(videoEl.props.showSoundToggle, true);
+  assert.equal(videoEl.props.pauseWhenOffscreen, true);
+
+  const httpsVid = {
+    ...videoEl,
+    props: {
+      ...videoEl.props,
+      videoUrl: 'https://cdn.isezerano.online/header-news.mp4',
+      posterUrl: 'https://cdn.isezerano.online/poster.jpg'
+    }
+  };
+  const blobVid = {
+    ...videoEl,
+    id: 'vid_temp_blob',
+    props: {
+      ...videoEl.props,
+      videoUrl: 'blob:https://isezerano.online/temp-vid-id',
+      posterUrl: 'blob:https://isezerano.online/temp-poster-id'
+    }
+  };
+
+  const normalized = normalizeVisualHeaderDesignConfig({
+    ...cfg,
+    enabled: true,
+    elements: [...cfg.elements, httpsVid, blobVid]
+  });
+
+  const savedHttps = normalized.elements.find((e) => e.id === httpsVid.id)!;
+  assert.equal(savedHttps.props.videoUrl, 'https://cdn.isezerano.online/header-news.mp4');
+  assert.equal(savedHttps.props.autoplay, true);
+
+  const cleanedBlob = normalized.elements.find((e) => e.id === 'vid_temp_blob')!;
+  assert.equal(cleanedBlob.props.videoUrl, '', 'Ephemeral blob: video URL must not persist to Firestore');
+  assert.equal(cleanedBlob.props.posterUrl, '', 'Ephemeral blob: poster URL must not persist to Firestore');
+
+  const videoBlockRes = createElementsFromClipboardBlocks(
+    [
+      {
+        kind: 'video',
+        src: 'https://youtu.be/dQw4w9WgXcQ',
+        sourceType: 'embed',
+        embedUrl: 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ',
+        label: 'YouTube Video'
+      }
+    ],
+    normalized.elements,
+    rowId,
+    colId
+  );
+  assert.equal(videoBlockRes.createdIds.length, 1);
+}
+
+async function test19_MobileIsezeranoNewsFullVisibilityAndTuning() {
+  const { ls } = setupDom();
+  const newsBrandingDesign = normalizeWebsiteDesignPayload({
+    ...DEFAULT_WEBSITE_DESIGN,
+    branding: {
+      ...DEFAULT_WEBSITE_DESIGN.branding,
+      platformTitle: 'ISEZERANO NEWS'
+    }
+  });
+  const baseCfg = createDefaultHeaderDesignerConfig(newsBrandingDesign);
+  const desktopSnapshot = JSON.stringify(baseCfg.elements.map((e) => e.layout.desktop));
+
+  const tuned = applyMobileHeaderTuning(baseCfg, {
+    titleFontSizePx: 15,
+    logoHeightPx: 34,
+    elementSpacingPercent: 2,
+    titleAlign: 'center'
+  });
+  assert.equal(
+    JSON.stringify(tuned.elements.map((e) => e.layout.desktop)),
+    desktopSnapshot,
+    'Mobile header tuning must never alter Desktop layout'
+  );
+
+  const customNewsPayload = normalizeWebsiteDesignPayload({
+    ...newsBrandingDesign,
+    headerDesigner: { ...tuned, enabled: true }
+  });
+  ls.setItem('isezerano_website_design', JSON.stringify(customNewsPayload));
+  const prevFetch = globalThis.fetch;
+  (globalThis as any).fetch = async () => ({ ok: false, status: 404 });
+
+  const rootEl = document.getElementById('root')!;
+  const root = createRoot(rootEl);
+  const titleEl = customNewsPayload.headerDesigner!.elements.find((e) => e.type === 'site_title')!;
+
+  await new Promise<void>((resolve) => {
+    root.render(
+      React.createElement(
+        AuthProvider,
+        null,
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(
+            WebsiteDesignProvider,
+            null,
+            React.createElement(HeaderElementRenderer, {
+              element: titleEl,
+              viewport: 'mobile',
+              previewWidthPx: 360,
+              isEditorMode: false
+            })
+          )
+        )
+      )
+    );
+    setTimeout(resolve, 60);
+  });
+
+  const renderedTitle = document.querySelector(`[data-testid="header-site-title-text-${titleEl.id}"]`);
+  assert.ok(renderedTitle, 'Rendered mobile site_title text must exist');
+  assert.equal(renderedTitle!.textContent, 'ISEZERANO NEWS');
+  assert.ok(!renderedTitle!.className.includes('truncate'), 'Mobile site_title must never use ellipsis truncate class');
+  assert.ok(renderedTitle!.className.includes('whitespace-normal'));
+
+  root.unmount();
+  (globalThis as any).fetch = prevFetch;
+}
+
+async function test20_HeaderVideoRendererDirectAndEmbedDom() {
+  const { ls } = setupDom();
+  ls.clear();
+  const prevFetch = globalThis.fetch;
+  (globalThis as any).fetch = async () => ({ ok: false, status: 404 });
+
+  const cfg = createDefaultHeaderDesignerConfig(DEFAULT_WEBSITE_DESIGN);
+  const vidEl = createHeaderElementFromType('video', cfg.rows[0].id, cfg.rows[0].columns[0].id);
+  vidEl.props.videoUrl = 'https://cdn.isezerano.online/sample.mp4';
+  vidEl.props.posterUrl = 'https://cdn.isezerano.online/poster.jpg';
+
+  const rootEl = document.getElementById('root')!;
+  const root = createRoot(rootEl);
+
+  await new Promise<void>((resolve) => {
+    root.render(
+      React.createElement(
+        AuthProvider,
+        null,
+        React.createElement(
+          LanguageProvider,
+          null,
+          React.createElement(
+            WebsiteDesignProvider,
+            null,
+            React.createElement(HeaderElementRenderer, {
+              element: vidEl,
+              viewport: 'desktop',
+              isEditorMode: false
+            })
+          )
+        )
+      )
+    );
+    setTimeout(resolve, 50);
+  });
+
+  const videoDom = document.querySelector('video') as HTMLVideoElement | null;
+  assert.ok(videoDom, 'Direct video element must render <video>');
+  assert.equal(videoDom!.autoplay, true);
+  assert.equal(videoDom!.muted, true);
+  assert.equal(videoDom!.loop, true);
+  assert.equal(videoDom!.playsInline, true);
+  assert.ok(
+    document.querySelector(`[data-testid="header-video-sound-toggle-${vidEl.id}"]`),
+    'Muted autoplay video should expose clean sound toggle button on public header'
+  );
+
+  root.unmount();
+  (globalThis as any).fetch = prevFetch;
+}
+
 async function runAll() {
   test1_MoveLogoHorizontalAndVertical();
   test2_ResizeLogoEdgesAndCorners();
@@ -676,8 +919,12 @@ async function runAll() {
   test14_ClipboardHtmlSanitizationAndBlockExtraction();
   test15_CutPasteBlocksRotationCropAndPersistenceSafety();
   test16_SecurityAndNoDangerousHtmlCheck();
+  test17_HeaderVideoValidationAndSafeUrlResolution();
+  test18_VideoElementAutoplayDefaultsAndBlobCleanup();
+  await test19_MobileIsezeranoNewsFullVisibilityAndTuning();
+  await test20_HeaderVideoRendererDirectAndEmbedDom();
 
-  console.log('ALL VISUAL HEADER DESIGNER TESTS PASSED (16/16 scenarios)');
+  console.log('ALL VISUAL HEADER DESIGNER TESTS PASSED (20/20 scenarios)');
 }
 
 runAll().catch((err) => {

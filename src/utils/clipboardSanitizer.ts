@@ -11,10 +11,34 @@ export const ALLOWED_CLIPBOARD_IMAGE_MIMES = new Set([
 
 export const MAX_CLIPBOARD_IMAGE_BYTES = 10 * 1024 * 1024; // 10 MB matches storage.rules
 
+export const ALLOWED_CLIPBOARD_VIDEO_MIMES = new Set([
+  'video/mp4',
+  'video/webm',
+  'video/quicktime'
+]);
+
+export const MAX_CLIPBOARD_VIDEO_BYTES = 25 * 1024 * 1024; // 25 MB ceiling for header clips
+
 export interface ClipboardImageValidationResult {
   valid: boolean;
   mimeType?: string;
   extension?: 'png' | 'jpg' | 'webp' | 'gif';
+  error?: string;
+}
+
+export interface ClipboardVideoValidationResult {
+  valid: boolean;
+  mimeType?: 'video/mp4' | 'video/webm' | 'video/quicktime';
+  extension?: 'mp4' | 'webm' | 'mov';
+  error?: string;
+}
+
+export interface ResolvedSafeVideoUrl {
+  valid: boolean;
+  sourceType?: 'direct' | 'embed';
+  videoUrl?: string;
+  videoEmbedUrl?: string;
+  mimeType?: 'video/mp4' | 'video/webm' | 'video/quicktime';
   error?: string;
 }
 
@@ -35,6 +59,14 @@ export type PastedClipboardBlock =
       src: string;
       alt: string;
       isDataUri: boolean;
+    }
+  | {
+      kind: 'video';
+      src: string;
+      sourceType: 'direct' | 'embed';
+      embedUrl?: string;
+      mimeType?: 'video/mp4' | 'video/webm' | 'video/quicktime';
+      label: string;
     };
 
 const SAFE_RASTER_DATA_URI_REGEX = /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i;
@@ -80,6 +112,165 @@ export const validateClipboardImageFile = (file: File | Blob): ClipboardImageVal
       : 'jpg';
 
   return { valid: true, mimeType: mime, extension };
+};
+
+/**
+ * Validates video File/Blob payloads from file upload, drag-and-drop, or OS file clipboard.
+ * Restricts formats to lightweight web-playable MP4, WebM, and MOV up to 25 MB.
+ */
+export const validateClipboardVideoFile = (file: File | Blob): ClipboardVideoValidationResult => {
+  if (!file || typeof file.size !== 'number') {
+    return { valid: false, error: 'Invalid video file payload.' };
+  }
+  if (file.size <= 0) {
+    return { valid: false, error: 'The selected video file is empty.' };
+  }
+  if (file.size > MAX_CLIPBOARD_VIDEO_BYTES) {
+    return {
+      valid: false,
+      error:
+        'Video exceeds the 25 MB limit. For fast header autoplay, upload a lightweight 5–15 second MP4 or WebM clip under 10 MB.'
+    };
+  }
+
+  let mime = (file.type || '').toLowerCase().split(';')[0].trim();
+  const fileName = 'name' in file && typeof (file as File).name === 'string' ? (file as File).name.toLowerCase() : '';
+  if (!mime && fileName) {
+    if (fileName.endsWith('.mp4') || fileName.endsWith('.m4v')) mime = 'video/mp4';
+    else if (fileName.endsWith('.webm')) mime = 'video/webm';
+    else if (fileName.endsWith('.mov')) mime = 'video/quicktime';
+  }
+
+  if (!ALLOWED_CLIPBOARD_VIDEO_MIMES.has(mime)) {
+    return {
+      valid: false,
+      error: `Unsupported video format (${mime || 'unknown'}). Allowed header video formats: MP4, WebM, and MOV.`
+    };
+  }
+
+  const typedMime = mime as 'video/mp4' | 'video/webm' | 'video/quicktime';
+  const extension: 'mp4' | 'webm' | 'mov' =
+    typedMime === 'video/webm' ? 'webm' : typedMime === 'video/quicktime' ? 'mov' : 'mp4';
+
+  return { valid: true, mimeType: typedMime, extension };
+};
+
+/**
+ * Validates and normalizes direct MP4/WebM/MOV video URLs and allowlisted YouTube/Vimeo embed URLs.
+ * Rejects javascript:, vbscript:, data:, svg, and unsafe schemes.
+ */
+export const resolveSafeVideoInputUrl = (rawUrl: string | null | undefined): ResolvedSafeVideoUrl => {
+  if (typeof rawUrl !== 'string') {
+    return { valid: false, error: 'Please enter a valid video URL.' };
+  }
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    return { valid: false, error: 'Video URL is required.' };
+  }
+
+  const compact = trimmed.replace(/[\u0000-\u0020\u007F]+/g, '');
+  if (/^(javascript|vbscript|data|file|blob):/i.test(compact)) {
+    return { valid: false, error: 'Unsafe or temporary URL scheme is not allowed.' };
+  }
+
+  // Allow root-relative hosted media paths (e.g. /media/promo.mp4)
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
+    const cleanRel = sanitizeSafeColumnUrl(trimmed, false);
+    if (!cleanRel) return { valid: false, error: 'Invalid video path.' };
+    const lowerRel = cleanRel.toLowerCase();
+    const mime: 'video/mp4' | 'video/webm' | 'video/quicktime' = lowerRel.endsWith('.webm')
+      ? 'video/webm'
+      : lowerRel.endsWith('.mov')
+      ? 'video/quicktime'
+      : 'video/mp4';
+    return { valid: true, sourceType: 'direct', videoUrl: cleanRel, mimeType: mime };
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { valid: false, error: 'Please enter a full https:// video URL.' };
+  }
+
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    return { valid: false, error: 'Only HTTPS or HTTP video URLs are supported.' };
+  }
+
+  const host = parsed.hostname.toLowerCase();
+
+  // 1. Safe YouTube links -> privacy-enhanced muted-autoplay embed
+  let youtubeId = '';
+  if (host === 'youtu.be') {
+    youtubeId = parsed.pathname.split('/').filter(Boolean)[0] || '';
+  } else if (
+    host === 'www.youtube.com' ||
+    host === 'youtube.com' ||
+    host === 'm.youtube.com' ||
+    host === 'www.youtube-nocookie.com' ||
+    host === 'youtube-nocookie.com'
+  ) {
+    if (parsed.pathname === '/watch') {
+      youtubeId = parsed.searchParams.get('v') || '';
+    } else if (parsed.pathname.startsWith('/embed/') || parsed.pathname.startsWith('/shorts/')) {
+      youtubeId = parsed.pathname.split('/')[2] || '';
+    }
+  }
+  if (youtubeId && /^[a-zA-Z0-9_-]{6,20}$/.test(youtubeId)) {
+    const embedUrl = `https://www.youtube-nocookie.com/embed/${youtubeId}?autoplay=1&mute=1&loop=1&playlist=${youtubeId}&playsinline=1&rel=0&modestbranding=1`;
+    return {
+      valid: true,
+      sourceType: 'embed',
+      videoUrl: trimmed,
+      videoEmbedUrl: embedUrl
+    };
+  }
+
+  // 2. Safe Vimeo links -> muted background/autoplay player embed
+  let vimeoId = '';
+  if (host === 'vimeo.com' || host === 'www.vimeo.com' || host === 'player.vimeo.com') {
+    const match = parsed.pathname.match(/\/(?:video\/)?(\d{5,15})/);
+    if (match) vimeoId = match[1];
+  }
+  if (vimeoId) {
+    const embedUrl = `https://player.vimeo.com/video/${vimeoId}?autoplay=1&muted=1&loop=1&playsinline=1&background=1`;
+    return {
+      valid: true,
+      sourceType: 'embed',
+      videoUrl: trimmed,
+      videoEmbedUrl: embedUrl
+    };
+  }
+
+  // 3. Direct hosted video file or Firebase Storage video URL
+  const safeCleanUrl = sanitizeSafeColumnUrl(trimmed, false);
+  if (!safeCleanUrl) {
+    return { valid: false, error: 'URL did not pass safety validation.' };
+  }
+  const lowerPath = parsed.pathname.toLowerCase();
+  const mimeType: 'video/mp4' | 'video/webm' | 'video/quicktime' = lowerPath.endsWith('.webm')
+    ? 'video/webm'
+    : lowerPath.endsWith('.mov')
+    ? 'video/quicktime'
+    : 'video/mp4';
+
+  return {
+    valid: true,
+    sourceType: 'direct',
+    videoUrl: safeCleanUrl,
+    mimeType
+  };
+};
+
+export const looksLikeVideoUrl = (rawText: string): boolean => {
+  const trimmed = rawText.trim();
+  if (!trimmed || /\s/.test(trimmed)) return false;
+  if (!/^https?:\/\//i.test(trimmed)) return false;
+  if (/\.(mp4|webm|mov)(\?.*)?$/i.test(trimmed)) return true;
+  if (/^https?:\/\/(?:www\.|m\.)?(?:youtube\.com\/(?:watch|shorts|embed)|youtu\.be\/|youtube-nocookie\.com\/embed\/|vimeo\.com\/|player\.vimeo\.com\/video\/)/i.test(trimmed)) {
+    return true;
+  }
+  return false;
 };
 
 /**
@@ -320,6 +511,26 @@ export const sanitizePastedHtmlToBlocks = (rawHtml: string): PastedClipboardBloc
     const tag = el.tagName.toUpperCase();
     if (DANGEROUS_TAG_NAMES.has(tag)) return;
 
+    if (tag === 'VIDEO') {
+      flushPendingText();
+      const rawVidSrc =
+        el.getAttribute('src') ||
+        el.querySelector('source[src]')?.getAttribute('src') ||
+        '';
+      const resolvedVid = resolveSafeVideoInputUrl(rawVidSrc);
+      if (resolvedVid.valid) {
+        blocks.push({
+          kind: 'video',
+          src: resolvedVid.videoUrl || '',
+          sourceType: resolvedVid.sourceType || 'direct',
+          embedUrl: resolvedVid.videoEmbedUrl,
+          mimeType: resolvedVid.mimeType,
+          label: (el.getAttribute('title') || el.getAttribute('aria-label') || 'Pasted Video').slice(0, 60)
+        });
+      }
+      return;
+    }
+
     if (tag === 'IMG') {
       flushPendingText();
       const safeSrc = sanitizeClipboardUrl(el.getAttribute('src'), true);
@@ -395,6 +606,7 @@ export const sanitizePastedHtmlToBlocks = (rawHtml: string): PastedClipboardBloc
 
 export interface ParsedClipboardPayload {
   imageFiles: File[];
+  videoFiles: File[];
   blocks: PastedClipboardBlock[];
   rejectedReasons: string[];
 }
@@ -402,13 +614,14 @@ export interface ParsedClipboardPayload {
 export const HEADER_CLIPBOARD_MARKER_PREFIX = 'ISEZERANO_HEADER_EL_CLIPBOARD:';
 
 /**
- * Extracts validated images, sanitized HTML rich blocks, or plain text from a ClipboardEvent's DataTransfer.
+ * Extracts validated images, videos, sanitized HTML rich blocks, or plain text from a ClipboardEvent's DataTransfer.
  */
 export const extractClipboardPayloadFromDataTransfer = (
   dt: DataTransfer | null | undefined
 ): ParsedClipboardPayload => {
   const result: ParsedClipboardPayload = {
     imageFiles: [],
+    videoFiles: [],
     blocks: [],
     rejectedReasons: []
   };
@@ -421,6 +634,30 @@ export const extractClipboardPayloadFromDataTransfer = (
     const sig = `${file.name}:${file.size}:${file.type}`;
     if (seenFileSignatures.has(sig)) return;
     seenFileSignatures.add(sig);
+
+    const lowerType = (file.type || '').toLowerCase();
+    const lowerName = (file.name || '').toLowerCase();
+    const looksLikeVideo =
+      lowerType.startsWith('video/') ||
+      lowerName.endsWith('.mp4') ||
+      lowerName.endsWith('.webm') ||
+      lowerName.endsWith('.mov') ||
+      lowerName.endsWith('.m4v');
+
+    if (looksLikeVideo) {
+      const vidVal = validateClipboardVideoFile(file);
+      if (vidVal.valid) {
+        const normalizedVid = file.name
+          ? file
+          : new File([file], `pasted-video-${Date.now()}.${vidVal.extension || 'mp4'}`, {
+              type: vidVal.mimeType || 'video/mp4'
+            });
+        result.videoFiles.push(normalizedVid);
+      } else if (vidVal.error) {
+        result.rejectedReasons.push(vidVal.error);
+      }
+      return;
+    }
 
     const validation = validateClipboardImageFile(file);
     if (validation.valid) {
@@ -449,7 +686,7 @@ export const extractClipboardPayloadFromDataTransfer = (
     }
   }
 
-  // 2. Inspect text/html when no direct binary image files were supplied OR alongside HTML
+  // 2. Inspect text/html when no direct binary files were supplied OR alongside HTML
   const html = dt.getData ? dt.getData('text/html') : '';
   const plain = dt.getData ? dt.getData('text/plain') : '';
 
@@ -465,12 +702,31 @@ export const extractClipboardPayloadFromDataTransfer = (
       if (blk.kind === 'image' && result.imageFiles.length > 0 && htmlBlocks.length === 1) {
         continue;
       }
+      if (blk.kind === 'video' && result.videoFiles.length > 0 && htmlBlocks.length === 1) {
+        continue;
+      }
       result.blocks.push(blk);
     }
   }
 
-  // 3. Fall back to plain text when no HTML text blocks and no image files were extracted
-  if (result.blocks.length === 0 && result.imageFiles.length === 0 && plain && plain.trim()) {
+  // 3. Detect pasted plain-text video URL (direct MP4/WebM/MOV or YouTube/Vimeo) or fall back to plain text
+  if (result.blocks.length === 0 && result.imageFiles.length === 0 && result.videoFiles.length === 0 && plain && plain.trim()) {
+    const trimmedPlain = plain.trim();
+    if (looksLikeVideoUrl(trimmedPlain)) {
+      const resolvedVid = resolveSafeVideoInputUrl(trimmedPlain);
+      if (resolvedVid.valid) {
+        result.blocks.push({
+          kind: 'video',
+          src: resolvedVid.videoUrl || trimmedPlain,
+          sourceType: resolvedVid.sourceType || 'direct',
+          embedUrl: resolvedVid.videoEmbedUrl,
+          mimeType: resolvedVid.mimeType,
+          label: resolvedVid.sourceType === 'embed' ? 'Pasted Embedded Video' : 'Pasted Header Video'
+        });
+        return result;
+      }
+    }
+
     const cleanText = plain.replace(/\r\n/g, '\n').trim().slice(0, 500);
     if (cleanText) {
       result.blocks.push({
