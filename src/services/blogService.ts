@@ -20,6 +20,7 @@ import {
   getArticleCardExcerpt,
   sanitizePostThumbnail
 } from '../utils/thumbnailUtils';
+import { sanitizeAuthorPhotoUrl } from '../utils/authorAndViewUtils';
 
 const VALID_STORAGE_MODES: readonly BlogImageStorageMode[] = [
   'firebase_storage',
@@ -732,6 +733,11 @@ export const prepareBlogPostPayload = (
         .map((t) => t.trim())
     : undefined;
 
+  const authorId =
+    typeof sanitized.author?.id === 'string' && sanitized.author.id.trim()
+      ? sanitized.author.id.trim()
+      : undefined;
+  const authorPhotoUrl = sanitizeAuthorPhotoUrl(sanitized.author?.photoUrl);
   const authorEmail =
     typeof sanitized.author?.email === 'string' && sanitized.author.email.trim()
       ? sanitized.author.email.trim()
@@ -749,8 +755,14 @@ export const prepareBlogPostPayload = (
     thumbnailIsCustomOverride: Boolean(sanitized.thumbnailIsCustomOverride),
     category: (sanitized.category || '').trim() || 'General News',
     author: {
+      ...(authorId ? { id: authorId } : {}),
       name: sanitized.author?.name?.trim() || 'ISEZERANO Editorial',
       role: sanitized.author?.role?.trim() || 'Administrator',
+      ...(authorPhotoUrl
+        ? { photoUrl: authorPhotoUrl }
+        : typeof sanitized.author?.photoUrl === 'string'
+        ? { photoUrl: '' }
+        : {}),
       ...(authorEmail ? { email: authorEmail } : {})
     },
     publishedAt: resolvedPublishedAt,
@@ -930,13 +942,25 @@ export const incrementPostViews = async (postId: string): Promise<number | null>
     if (!snap.exists()) return null;
 
     const currentViews = snap.data()?.views;
+    const nextViews = typeof currentViews === 'number' && currentViews >= 0 ? currentViews + 1 : 1;
     if (typeof currentViews !== 'number') {
       await updateDoc(docRef, { views: 1 });
-      return 1;
+    } else {
+      await updateDoc(docRef, { views: increment(1) });
     }
 
-    await updateDoc(docRef, { views: increment(1) });
-    return currentViews + 1;
+    const cachedPost = fullPostCacheById.get(postId);
+    if (cachedPost) {
+      fullPostCacheById.set(postId, { ...cachedPost, views: nextViews });
+    }
+    if (latestPublicPostsSnapshot) {
+      const updatedSnapshot = latestPublicPostsSnapshot.map((p) =>
+        p.id === postId ? { ...p, views: nextViews } : p
+      );
+      notifyPublicPostListeners(updatedSnapshot);
+    }
+
+    return nextViews;
   } catch (err) {
     console.warn('Firestore view counter update skipped:', err);
     return null;

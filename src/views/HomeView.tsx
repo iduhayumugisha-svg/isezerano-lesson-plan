@@ -6,7 +6,6 @@ import {
   ArrowLeft,
   Calendar,
   MessageSquare,
-  User,
   FileText,
   Newspaper
 } from 'lucide-react';
@@ -36,6 +35,8 @@ import {
 import { buildHomepageAdPlan } from '../utils/articleAdInjector';
 import { HomepageInFeedAdSlot } from '../components/HomepageInFeedAdSlot';
 import { DynamicPageColumns } from '../components/DynamicPageColumns';
+import { AuthorAvatarBadge } from '../components/AuthorAvatarBadge';
+import { ArticleViewCount } from '../components/ArticleViewCount';
 
 interface HomeViewProps {
   onNavigate: (page: any) => void;
@@ -67,7 +68,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onOpenArticle,
   onOpenArticleComments
 }) => {
-  const { colors, branding, typography, logoUrl } = useWebsiteDesign();
+  const { colors, branding, typography, logoUrl, authorProfiles } = useWebsiteDesign();
   const allNewsLabel = resolveAllNewsLabel(branding);
 
   useEffect(() => {
@@ -590,10 +591,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
                           className="pt-4 border-t flex flex-wrap items-center justify-between gap-2 text-xs"
                           style={{ borderColor: 'var(--app-border-color)', color: 'var(--app-muted-text)' }}
                         >
-                          <span className="font-medium" style={{ color: 'var(--app-body-text)' }}>
-                            {topStory.author?.name || 'ISEZERANO Newsroom'}
-                          </span>
-                          <div className="flex items-center gap-1.5">
+                          <AuthorAvatarBadge
+                            author={topStory.author}
+                            authorProfiles={authorProfiles}
+                            size="md"
+                            className="min-w-0 max-w-full"
+                          />
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            <ArticleViewCount views={topStory.views} size="sm" />
                             <button
                               type="button"
                               onClick={(e) => handleOpenComments(e, topStory)}
@@ -681,17 +686,21 @@ export const HomeView: React.FC<HomeViewProps> = ({
                               ) : null}
                             </div>
                             <div
-                              className="pt-3 border-t flex items-center justify-between gap-2 text-xs"
+                              className="pt-3 border-t flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1.5 text-xs"
                               style={{ borderColor: 'var(--app-border-color)', color: 'var(--app-muted-text)' }}
                             >
-                              <span className="font-medium truncate" style={{ color: 'var(--app-body-text)' }}>
-                                {post.author?.name || 'ISEZERANO Newsroom'}
-                              </span>
-                              <div className="flex items-center gap-1 shrink-0">
+                              <AuthorAvatarBadge
+                                author={post.author}
+                                authorProfiles={authorProfiles}
+                                size="sm"
+                                className="min-w-0 max-w-full"
+                              />
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <ArticleViewCount views={post.views} size="xs" />
                                 <button
                                   type="button"
                                   onClick={(e) => handleOpenComments(e, post)}
-                                  className="inline-flex items-center space-x-1 px-2 py-1 rounded-md text-xs font-medium hover:opacity-80 transition-colors cursor-pointer"
+                                  className="inline-flex items-center space-x-1 px-1.5 py-1 rounded-md text-xs font-medium hover:opacity-80 transition-colors cursor-pointer"
                                   style={{ color: 'var(--app-muted-text)' }}
                                   title="View or write comments"
                                 >
@@ -795,15 +804,18 @@ export const HomeView: React.FC<HomeViewProps> = ({
                       className="pt-4 border-t flex flex-wrap items-center justify-between gap-2 text-xs"
                       style={{ borderColor: 'var(--app-border-color)', color: 'var(--app-muted-text)' }}
                     >
-                      <span className="inline-flex items-center space-x-1.5 font-medium" style={{ color: 'var(--app-body-text)' }}>
-                        <User className="w-3.5 h-3.5 opacity-75" />
-                        <span>{leadPost.author?.name || 'ISEZERANO Newsroom'}</span>
-                      </span>
-                      <div className="flex items-center gap-1.5">
+                      <AuthorAvatarBadge
+                        author={leadPost.author}
+                        authorProfiles={authorProfiles}
+                        size="md"
+                        className="min-w-0 max-w-full"
+                      />
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <ArticleViewCount views={leadPost.views} size="sm" />
                         <button
                           type="button"
                           onClick={(e) => handleOpenComments(e, leadPost)}
-                          className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-md text-xs font-medium hover:opacity-80 transition-colors cursor-pointer"
+                          className="inline-flex items-center space-x-1 px-2 py-1 rounded-md text-xs font-medium hover:opacity-80 transition-colors cursor-pointer"
                           style={{ color: 'var(--app-muted-text)' }}
                           title="Comments"
                         >
@@ -907,11 +919,16 @@ export const HomeView: React.FC<HomeViewProps> = ({
                                 >
                                   {post.title}
                                 </h3>
-                                <div className="flex items-center justify-between gap-2 pt-0.5 text-xs" style={{ color: 'var(--app-muted-text)' }}>
-                                  <span className="truncate">
-                                    {post.author?.name || 'ISEZERANO Newsroom'}
-                                  </span>
-                                  <div className="flex items-center gap-0.5 shrink-0">
+                                <div className="flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1 pt-0.5 text-xs" style={{ color: 'var(--app-muted-text)' }}>
+                                  <AuthorAvatarBadge
+                                    author={post.author}
+                                    authorProfiles={authorProfiles}
+                                    size="xs"
+                                    className="min-w-0 max-w-full"
+                                    nameColor="var(--app-muted-text)"
+                                  />
+                                  <div className="flex items-center gap-1 shrink-0">
+                                    <ArticleViewCount views={post.views} size="xs" />
                                     <button
                                       type="button"
                                       onClick={(e) => handleOpenComments(e, post)}
@@ -1032,17 +1049,21 @@ export const HomeView: React.FC<HomeViewProps> = ({
                             ) : null}
                           </div>
                           <div
-                            className="pt-3 border-t flex items-center justify-between gap-2 text-xs"
+                            className="pt-3 border-t flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1.5 text-xs"
                             style={{ borderColor: 'var(--app-border-color)', color: 'var(--app-muted-text)' }}
                           >
-                            <span className="font-medium truncate" style={{ color: 'var(--app-body-text)' }}>
-                              {post.author?.name || 'ISEZERANO Newsroom'}
-                            </span>
-                            <div className="flex items-center gap-1 shrink-0">
+                            <AuthorAvatarBadge
+                              author={post.author}
+                              authorProfiles={authorProfiles}
+                              size="sm"
+                              className="min-w-0 max-w-full"
+                            />
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <ArticleViewCount views={post.views} size="xs" />
                               <button
                                 type="button"
                                 onClick={(e) => handleOpenComments(e, post)}
-                                className="inline-flex items-center space-x-1 px-2 py-1 rounded-md text-xs font-medium hover:opacity-80 transition-colors cursor-pointer"
+                                className="inline-flex items-center space-x-1 px-1.5 py-1 rounded-md text-xs font-medium hover:opacity-80 transition-colors cursor-pointer"
                                 style={{ color: 'var(--app-muted-text)' }}
                                 title="View or write comments"
                               >
@@ -1157,17 +1178,21 @@ export const HomeView: React.FC<HomeViewProps> = ({
                               ) : null}
                             </div>
                             <div
-                              className="pt-3 border-t flex items-center justify-between gap-2 text-xs"
+                              className="pt-3 border-t flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1.5 text-xs"
                               style={{ borderColor: 'var(--app-border-color)', color: 'var(--app-muted-text)' }}
                             >
-                              <span className="font-medium truncate" style={{ color: 'var(--app-body-text)' }}>
-                                {post.author?.name || 'ISEZERANO Newsroom'}
-                              </span>
-                              <div className="flex items-center gap-1 shrink-0">
+                              <AuthorAvatarBadge
+                                author={post.author}
+                                authorProfiles={authorProfiles}
+                                size="sm"
+                                className="min-w-0 max-w-full"
+                              />
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <ArticleViewCount views={post.views} size="xs" />
                                 <button
                                   type="button"
                                   onClick={(e) => handleOpenComments(e, post)}
-                                  className="inline-flex items-center space-x-1 px-2 py-1 rounded-md text-xs font-medium hover:opacity-80 transition-colors cursor-pointer"
+                                  className="inline-flex items-center space-x-1 px-1.5 py-1 rounded-md text-xs font-medium hover:opacity-80 transition-colors cursor-pointer"
                                   style={{ color: 'var(--app-muted-text)' }}
                                   title="View or write comments"
                                 >

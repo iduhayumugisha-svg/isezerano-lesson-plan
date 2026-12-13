@@ -20,6 +20,7 @@ import {
   PageColumnLayoutConfig,
   LayoutBuilderPageId,
   VisualHeaderDesignConfig,
+  AuthorProfile,
   DEFAULT_WEBSITE_DESIGN,
   DEFAULT_WEBSITE_COLORS,
   DEFAULT_APPEARANCE_STATE,
@@ -40,6 +41,7 @@ import {
   normalizeFooterSettings,
   normalizeHomepageSections
 } from '../utils/websiteDesignUtils';
+import { normalizeAuthorProfiles } from '../utils/authorAndViewUtils';
 import {
   normalizePageColumnLayoutConfig,
   normalizePageColumnLayouts,
@@ -158,6 +160,12 @@ interface WebsiteDesignContextType {
   ) => Promise<{ success: boolean; error?: string }>;
   resetHeaderDesignerToDefault: () => void;
 
+  // Author Profiles Actions
+  saveAuthorProfiles: (
+    nextProfiles: AuthorProfile[],
+    summaryNote?: string
+  ) => Promise<{ success: boolean; error?: string }>;
+
   // Reset & Undo Actions
   resetSectionToDefault: (section: 'branding' | 'colors' | 'appearance' | 'typography' | 'logo' | 'categoryNav' | 'layout' | 'menus' | 'whatsapp' | 'footer' | 'layoutWidths' | 'pageColumns' | 'headerDesigner' | 'all') => void;
   resetSingleField: (section: 'branding' | 'colors' | 'appearance' | 'typography' | 'logo' | 'categoryNav' | 'layout', fieldKey: string) => void;
@@ -180,6 +188,7 @@ interface WebsiteDesignContextType {
   layoutWidthSettings: WebsiteLayoutWidthSettings;
   pageColumnLayouts: WebsitePageColumnLayouts;
   headerDesigner: VisualHeaderDesignConfig;
+  authorProfiles: AuthorProfile[];
   versionHistory: WebsiteDesignVersion[];
   logoUrl: string;
   logoSettings: WebsiteLogoSettings;
@@ -1198,6 +1207,46 @@ export const WebsiteDesignProvider: React.FC<{ children: React.ReactNode }> = ({
     isDraftDirtyRef.current = true;
   };
 
+  const saveAuthorProfiles = async (
+    nextProfiles: AuthorProfile[],
+    summaryNote?: string
+  ): Promise<{ success: boolean; error?: string }> => {
+    setIsPublishing(true);
+    try {
+      const adminUid = user?.uid || user?.email || 'admin';
+      const normalizedProfiles = normalizeAuthorProfiles(nextProfiles);
+      const nextPayload: WebsiteDesignSettings = {
+        ...publishedSettings,
+        authorProfiles: normalizedProfiles
+      };
+
+      const result = await saveWebsiteDesignSettings(
+        nextPayload,
+        adminUid,
+        summaryNote || 'Updated author profiles'
+      );
+
+      if (!result.success) {
+        return {
+          success: false,
+          error: result.error || 'Failed to save author profiles to Cloud Firestore.'
+        };
+      }
+
+      setPublishedSettings(nextPayload);
+      setDraftSettings((prev) => ({
+        ...prev,
+        authorProfiles: normalizedProfiles
+      }));
+      return { success: true };
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Save error';
+      return { success: false, error: message };
+    } finally {
+      setIsPublishing(false);
+    }
+  };
+
   const resetSectionToDefault = (section: 'branding' | 'colors' | 'appearance' | 'typography' | 'logo' | 'categoryNav' | 'layout' | 'menus' | 'whatsapp' | 'footer' | 'layoutWidths' | 'pageColumns' | 'headerDesigner' | 'all') => {
     setDraftSettings(prev => {
       let updated = { ...prev };
@@ -1468,6 +1517,7 @@ export const WebsiteDesignProvider: React.FC<{ children: React.ReactNode }> = ({
         saveHeaderDesignerDraft,
         saveHeaderDesignerSettings,
         resetHeaderDesignerToDefault,
+        saveAuthorProfiles,
         resetSectionToDefault,
         resetSingleField,
         setPreviewingDraft: setIsPreviewingDraft,
@@ -1487,6 +1537,7 @@ export const WebsiteDesignProvider: React.FC<{ children: React.ReactNode }> = ({
         layoutWidthSettings: normalizeWebsiteLayoutWidthSettings(activeSettings.layoutWidthSettings),
         pageColumnLayouts: normalizePageColumnLayouts(activeSettings.pageColumnLayouts),
         headerDesigner: normalizeVisualHeaderDesignConfig(activeSettings.headerDesigner, activeSettings),
+        authorProfiles: normalizeAuthorProfiles(activeSettings.authorProfiles),
         versionHistory: activeSettings.versionHistory || [],
         logoUrl: activeSettings.logo.logoUrl || DEFAULT_WEBSITE_LOGO.logoUrl,
         logoSettings: activeSettings.logo,

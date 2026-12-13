@@ -14,6 +14,8 @@ import {
 } from '../utils/layoutBuilderUtils';
 import { buildWhatsAppChatUrl, formatWhatsAppDisplayNumber } from '../utils/whatsappUtils';
 import { WhatsAppIconSvg } from './WebsiteFooter';
+import { AuthorAvatarBadge } from './AuthorAvatarBadge';
+import { ArticleViewCount } from './ArticleViewCount';
 
 interface DynamicPageColumnsProps {
   pageId: LayoutBuilderPageId;
@@ -50,7 +52,7 @@ export const DynamicPageColumns: React.FC<DynamicPageColumnsProps> = ({
   previewViewport,
   className = ''
 }) => {
-  const { pageColumnLayouts, branding, whatsappContact } = useWebsiteDesign();
+  const { pageColumnLayouts, branding, whatsappContact, authorProfiles } = useWebsiteDesign();
 
   const sourceRows = previewRows
     ? previewRows
@@ -252,9 +254,9 @@ export const DynamicPageColumns: React.FC<DynamicPageColumnsProps> = ({
             {effectivePosts.length === 0 ? (
               <p className="text-xs opacity-75">Latest published articles appear here automatically.</p>
             ) : (
-              <ul className="space-y-1.5">
+              <ul className="space-y-2.5">
                 {effectivePosts.map((post) => (
-                  <li key={post.id}>
+                  <li key={post.id} className="space-y-1">
                     <button
                       type="button"
                       onClick={() => {
@@ -269,6 +271,20 @@ export const DynamicPageColumns: React.FC<DynamicPageColumnsProps> = ({
                     >
                       {post.title}
                     </button>
+                    <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px]">
+                      <AuthorAvatarBadge
+                        author={post.author}
+                        authorProfiles={authorProfiles}
+                        size="xs"
+                        className="min-w-0 max-w-full"
+                        nameColor={col.textColor || 'var(--app-muted-text)'}
+                      />
+                      <ArticleViewCount
+                        views={post.views}
+                        size="xs"
+                        textColor={col.textColor || 'var(--app-muted-text)'}
+                      />
+                    </div>
                   </li>
                 ))}
               </ul>

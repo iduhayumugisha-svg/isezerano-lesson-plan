@@ -223,7 +223,7 @@ promoteToAdmin('twizerefelix90@gmail.com');`;
               activeTab === 'blog' ? 'bg-teal-800 text-teal-100' : 'bg-teal-100 text-teal-800'
             }`}
           >
-            Articles, Categories &amp; Comments
+            Articles, Authors, Categories &amp; Comments
           </span>
         </button>
 

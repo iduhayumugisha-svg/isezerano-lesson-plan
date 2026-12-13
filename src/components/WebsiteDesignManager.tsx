@@ -17,9 +17,7 @@ import {
   ExternalLink, 
   Sliders, 
   RefreshCw, 
-  HelpCircle,
   Undo2,
-  Layers,
   ChevronRight,
   ShieldCheck,
   FileText,
@@ -27,36 +25,25 @@ import {
   ArrowUp,
   ArrowDown,
   EyeOff,
-  LayoutGrid,
-  ToggleLeft,
-  ToggleRight,
   Plus,
-  Edit2,
   History,
-  Menu as MenuIcon,
-  ListOrdered,
-  FileCheck
+  Menu as MenuIcon
 } from 'lucide-react';
 import { useWebsiteDesign } from '../context/WebsiteDesignContext';
 import { useAuth } from '../context/AuthContext';
 import { 
   DEFAULT_WEBSITE_TYPOGRAPHY, 
   DEFAULT_WEBSITE_LOGO,
-  DEFAULT_HOMEPAGE_SECTIONS,
   DEFAULT_NAVIGATION_MENUS,
   WebsiteTypographySettings,
   WebsiteLogoSettings,
-  HomepageSectionConfig,
   NavigationMenuItem,
-  SectionType,
-  SectionCustomContent,
   WebsiteDesignVersion
 } from '../types/websiteDesign';
 import { LogoUploadProgress, validateImageUrl } from '../services/websiteDesignService';
 import { CategoryAppearanceManager } from './CategoryAppearanceManager';
 import { ColorAppearanceManager } from './ColorAppearanceManager';
 import {
-  normalizeHomepageSections,
   resolveAllNewsLabel,
   resolveCategoryNavItemStyle
 } from '../utils/websiteDesignUtils';
@@ -205,16 +192,6 @@ export const WebsiteDesignManager: React.FC = () => {
     updateDraftBranding,
     updateDraftTypography,
     updateDraftLogo,
-    homepageSections,
-    updateDraftHomepageSections,
-    addHomepageSection,
-    updateHomepageSection,
-    deleteHomepageSection,
-    reorderHomepageSection,
-    toggleHomepageSection,
-    updateHomepageSectionOption,
-    updateHomepageSectionContent,
-    resetHomepageSectionsToDefault,
     navigationMenus,
     addNavigationMenuItem,
     updateNavigationMenuItem,
@@ -235,21 +212,9 @@ export const WebsiteDesignManager: React.FC = () => {
     isPreviewingDraft
   } = useWebsiteDesign();
 
-  const [activeTab, setActiveTab] = useState<'branding' | 'categories' | 'logo' | 'colors' | 'typography' | 'layout' | 'menus' | 'preview' | 'history'>('branding');
+  const [activeTab, setActiveTab] = useState<'branding' | 'categories' | 'logo' | 'colors' | 'typography' | 'menus' | 'preview' | 'history'>('branding');
   const [previewDevice, setPreviewDevice] = useState<'desktop' | 'mobile'>('desktop');
   const [statusMessage, setStatusMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
-
-  // Section Editing Modal State
-  const [editingSection, setEditingSection] = useState<HomepageSectionConfig | null>(null);
-  const [isAddingSection, setIsAddingSection] = useState<boolean>(false);
-  const [newSectionType, setNewSectionType] = useState<SectionType>('callout');
-  const [newSectionLabel, setNewSectionLabel] = useState<string>('');
-  const [newSectionHeadline, setNewSectionHeadline] = useState<string>('');
-  const [newSectionBody, setNewSectionBody] = useState<string>('');
-  const [newSectionBadge, setNewSectionBadge] = useState<string>('');
-  const [newSectionBg, setNewSectionBg] = useState<'default' | 'white' | 'slate_dark' | 'teal_gradient' | 'amber_soft' | 'blue_soft'>('teal_gradient');
-  const [newSectionBtnText, setNewSectionBtnText] = useState<string>('');
-  const [newSectionBtnLink, setNewSectionBtnLink] = useState<string>('blog');
 
   // Navigation Menu Item Editing State
   const [isAddingNavMenu, setIsAddingNavMenu] = useState<boolean>(false);
@@ -589,19 +554,6 @@ export const WebsiteDesignManager: React.FC = () => {
           >
             <Type className="w-4 h-4" />
             <span>5. Typography & Sizing</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('layout')}
-            className={`px-4 py-3 text-xs sm:text-sm font-bold inline-flex items-center space-x-2 border-b-2 transition-colors cursor-pointer ${
-              activeTab === 'layout'
-                ? 'border-teal-600 text-teal-800'
-                : 'border-transparent text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Layers className="w-4 h-4 text-indigo-600" />
-            <span>6. Sections & Content</span>
           </button>
 
           <button
@@ -2074,533 +2026,6 @@ export const WebsiteDesignManager: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 6: WEBSITE SECTIONS & HOMEPAGE LAYOUT MANAGEMENT */}
-      {activeTab === 'layout' && (
-        <div className="bg-white p-6 sm:p-8 rounded-2xl border border-slate-200 shadow-sm space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
-            <div>
-              <div className="flex items-center space-x-2">
-                <span className="w-2.5 h-2.5 rounded-full bg-indigo-600 animate-pulse" />
-                <span className="text-xs font-bold text-indigo-750 uppercase tracking-wider">
-                  No-Code Section Management • Imiterere y'Ibice by'Urubuga
-                </span>
-              </div>
-              <h3 className="text-lg font-bold text-slate-900 mt-1">
-                Guhindura, Kwimura, no Kongera Ibice by'Urubuga (Website Sections & Content)
-              </h3>
-              <p className="text-xs text-slate-500 mt-0.5 max-w-2xl">
-                Ongeramo ibice bishya (Announcements, Callout Cards, Rich Text, FAQs), hindura imitwe y'amagambo n'ibisobanuro, hindura urutonde rw'uko bikurikirana, cyangwa uhishe igice udashaka ko kigaragara.
-              </p>
-            </div>
-
-            <div className="flex items-center space-x-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  setNewSectionLabel('');
-                  setNewSectionHeadline('');
-                  setNewSectionBody('');
-                  setNewSectionBadge('');
-                  setNewSectionBtnText('');
-                  setNewSectionBtnLink('blog');
-                  setIsAddingSection(true);
-                }}
-                className="inline-flex items-center space-x-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white transition-all shadow-xs cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Ongeramo Igice Gishya (Add Section)</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={resetHomepageSectionsToDefault}
-                className="inline-flex items-center space-x-1.5 px-3 py-2 rounded-xl text-xs font-bold border border-slate-200 hover:bg-slate-50 text-slate-700 transition-colors cursor-pointer"
-                title="Subiza ibice byose ku myanya yabyo y'umwimerere"
-              >
-                <RotateCcw className="w-3.5 h-3.5 text-slate-500" />
-                <span className="hidden sm:inline">Subiza Ku Bisanzwe</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Modal / Panel: Add New Custom Section */}
-          {isAddingSection && (
-            <div className="p-5 sm:p-6 rounded-2xl bg-indigo-50/60 border-2 border-indigo-200 space-y-4 animate-in fade-in">
-              <div className="flex items-center justify-between border-b border-indigo-100 pb-3">
-                <div className="flex items-center space-x-2">
-                  <Plus className="w-4 h-4 text-indigo-700" />
-                  <h4 className="text-sm font-bold text-indigo-950">Ongeramo Igice Gishya kuri Website (Add New Section)</h4>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setIsAddingSection(false)}
-                  className="p-1 rounded-lg hover:bg-indigo-100 text-slate-500 cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-xs">
-                <div>
-                  <label className="block font-bold text-slate-800 mb-1">Ubwoko bw'Igice (Section Type)</label>
-                  <select
-                    value={newSectionType}
-                    onChange={(e) => setNewSectionType(e.target.value as SectionType)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-medium cursor-pointer"
-                  >
-                    <option value="callout">Callout Banner (Ubutumwa buhebuje bufite buto)</option>
-                    <option value="rich_text">Rich Text / Itangazo rirerire (Editorial / Text)</option>
-                    <option value="custom_cards">Custom Cards Grid (Amakarita 3 y&apos;Amakuru)</option>
-                    <option value="faq">FAQ (Ibibazo Bikunze Kubazwa)</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block font-bold text-slate-800 mb-1">Izina ry'Igice (Admin Label)</label>
-                  <input
-                    type="text"
-                    value={newSectionLabel}
-                    onChange={(e) => setNewSectionLabel(e.target.value)}
-                    placeholder="urugero: Itangazo ry'Amakuru cyangwa Editorial Highlight"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
-                  />
-                </div>
-
-                <div>
-                  <label className="block font-bold text-slate-800 mb-1">Ikimenyetso / Badge Text (Optional)</label>
-                  <input
-                    type="text"
-                    value={newSectionBadge}
-                    onChange={(e) => setNewSectionBadge(e.target.value)}
-                    placeholder="urugero: AMAKURU MASHYA cyangwa BREAKING"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
-                  />
-                </div>
-
-                <div className="sm:col-span-2">
-                  <label className="block font-bold text-slate-800 mb-1">Umutwe w'Amagambo (Headline / Title)</label>
-                  <input
-                    type="text"
-                    value={newSectionHeadline}
-                    onChange={(e) => setNewSectionHeadline(e.target.value)}
-                    placeholder="urugero: Inkuru Zikomeye n'Isesengura ryo kuri uyu Munsi"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-bold"
-                  />
-                </div>
-
-                <div>
-                  <label className="block font-bold text-slate-800 mb-1">Ibara ry'Inyuma (Background Style)</label>
-                  <select
-                    value={newSectionBg}
-                    onChange={(e) => setNewSectionBg(e.target.value as any)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white cursor-pointer"
-                  >
-                    <option value="teal_gradient">Teal Gradient (Official)</option>
-                    <option value="slate_dark">Slate Dark (Modern)</option>
-                    <option value="white">White Minimal</option>
-                    <option value="amber_soft">Soft Amber</option>
-                    <option value="blue_soft">Soft Sky Blue</option>
-                  </select>
-                </div>
-
-                <div className="sm:col-span-2 lg:col-span-3">
-                  <label className="block font-bold text-slate-800 mb-1">Ubusobanuro cyangwa Inyandiko (Body Text)</label>
-                  <textarea
-                    rows={3}
-                    value={newSectionBody}
-                    onChange={(e) => setNewSectionBody(e.target.value)}
-                    placeholder="Andika amagambo yose ushaka ko agaragara muri iki gice..."
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white leading-relaxed"
-                  />
-                </div>
-
-                <div>
-                  <label className="block font-bold text-slate-800 mb-1">Inyandiko kuri Buto (Button Label)</label>
-                  <input
-                    type="text"
-                    value={newSectionBtnText}
-                    onChange={(e) => setNewSectionBtnText(e.target.value)}
-                    placeholder="urugero: Soma Inkuru Zose"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
-                  />
-                </div>
-
-                <div>
-                  <label className="block font-bold text-slate-800 mb-1">Aho Buto Ijyana Umusomyi (Button Link / Page)</label>
-                  <select
-                    value={newSectionBtnLink}
-                    onChange={(e) => setNewSectionBtnLink(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white cursor-pointer"
-                  >
-                    <option value="home">Front Page (Home)</option>
-                    <option value="blog">All News &amp; Articles</option>
-                    <option value="about">About Us</option>
-                    <option value="contact">Contact Us</option>
-                    <option value="privacy">Privacy Policy</option>
-                    <option value="terms">Terms &amp; Conditions</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="pt-2 flex items-center justify-end space-x-2">
-                <button
-                  type="button"
-                  onClick={() => setIsAddingSection(false)}
-                  className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-                >
-                  Reka (Cancel)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!newSectionLabel.trim()) {
-                      showStatus('error', "Shyiramo izina ry'igice (Admin Label) mbere yo kubika.");
-                      return;
-                    }
-                    const newId = `sec-custom-${Date.now()}`;
-                    const currentMaxOrder = (draftSettings.homepageSections || []).reduce((max, s) => Math.max(max, s.order), 0);
-
-                    const newSec: HomepageSectionConfig = {
-                      id: newId,
-                      type: newSectionType,
-                      label: newSectionLabel.trim(),
-                      description: `Custom ${newSectionType} section created by admin`,
-                      enabled: true,
-                      order: currentMaxOrder + 1,
-                      content: {
-                        headline: newSectionHeadline.trim(),
-                        bodyText: newSectionBody.trim(),
-                        badgeText: newSectionBadge.trim(),
-                        bgStyle: newSectionBg,
-                        primaryButtonText: newSectionBtnText.trim() || undefined,
-                        primaryButtonLink: newSectionBtnLink,
-                        cards: newSectionType === 'custom_cards' ? [
-                          { id: 'c1', title: 'Amakuru Mashya', description: 'Inkuru zihutirwa kandi zizewe', badge: 'NEWS' },
-                          { id: 'c2', title: 'Ubukungu & Ikoreshabuhanga', description: 'Isesengura ry’amasoko n’udushya', badge: 'TECH' },
-                          { id: 'c3', title: 'Imyidagaduro & Siporo', description: 'Ibikorwa n’amarushanwa agezweho', badge: 'SPORTS' }
-                        ] : newSectionType === 'faq' ? [
-                          { id: 'f1', title: 'Ese bisaba konti kugira ngo nsomye amakuru?', description: 'Oya, inkuru zose zifunguye ku basomyi ku buntu nta konti ikenewe.' },
-                          { id: 'f2', title: 'Nshobora kwandikira newsroom gute?', description: 'Koresha ipaji ya Contact Us cyangwa buto ya WhatsApp iri ku rubuga.' }
-                        ] : undefined
-                      }
-                    };
-
-                    addHomepageSection(newSec);
-                    setIsAddingSection(false);
-                    showStatus('success', `Igice "${newSec.label}" cyongerewe neza! Kanda "Publish Draft Changes" ngo kigaragare ku rubuga.`);
-                  }}
-                  className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow-sm cursor-pointer"
-                >
-                  Ongeramo Igice
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Modal / Editor: Edit Section Content */}
-          {editingSection && (
-            <div className="p-5 sm:p-6 rounded-2xl bg-amber-50/60 border-2 border-amber-300 space-y-4 animate-in fade-in">
-              <div className="flex items-center justify-between border-b border-amber-200 pb-3">
-                <div className="flex items-center space-x-2">
-                  <Edit2 className="w-4 h-4 text-amber-800" />
-                  <h4 className="text-sm font-bold text-amber-950">
-                    Guhindura Inyandiko n'Imiterere: {editingSection.label}
-                  </h4>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setEditingSection(null)}
-                  className="p-1 rounded-lg hover:bg-amber-100 text-slate-500 cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-                <div>
-                  <label className="block font-bold text-slate-800 mb-1">Izina ry'Igice (Section Label)</label>
-                  <input
-                    type="text"
-                    value={editingSection.label}
-                    onChange={(e) => setEditingSection({ ...editingSection, label: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-medium"
-                  />
-                </div>
-
-                <div>
-                  <label className="block font-bold text-slate-800 mb-1">Ikimenyetso cyo Hejuru (Badge Text)</label>
-                  <input
-                    type="text"
-                    value={editingSection.content?.badgeText || ''}
-                    onChange={(e) => setEditingSection({
-                      ...editingSection,
-                      content: { ...editingSection.content, badgeText: e.target.value }
-                    })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
-                  />
-                </div>
-
-                <div className="sm:col-span-2">
-                  <label className="block font-bold text-slate-800 mb-1">Umutwe w'Amagambo (Headline)</label>
-                  <input
-                    type="text"
-                    value={editingSection.content?.headline || ''}
-                    onChange={(e) => setEditingSection({
-                      ...editingSection,
-                      content: { ...editingSection.content, headline: e.target.value }
-                    })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-bold"
-                  />
-                </div>
-
-                <div className="sm:col-span-2">
-                  <label className="block font-bold text-slate-800 mb-1">Ubusobanuro burambuye (Body Text / Narrative)</label>
-                  <textarea
-                    rows={4}
-                    value={editingSection.content?.bodyText || ''}
-                    onChange={(e) => setEditingSection({
-                      ...editingSection,
-                      content: { ...editingSection.content, bodyText: e.target.value }
-                    })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white leading-relaxed"
-                  />
-                </div>
-
-                <div>
-                  <label className="block font-bold text-slate-800 mb-1">Inyandiko kuri Buto ya 1 (Button 1 Text)</label>
-                  <input
-                    type="text"
-                    value={editingSection.content?.primaryButtonText || ''}
-                    onChange={(e) => setEditingSection({
-                      ...editingSection,
-                      content: { ...editingSection.content, primaryButtonText: e.target.value }
-                    })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
-                  />
-                </div>
-
-                <div>
-                  <label className="block font-bold text-slate-800 mb-1">Aho Buto ya 1 Igana (Button 1 Target)</label>
-                  <input
-                    type="text"
-                    value={editingSection.content?.primaryButtonLink || ''}
-                    onChange={(e) => setEditingSection({
-                      ...editingSection,
-                      content: { ...editingSection.content, primaryButtonLink: e.target.value }
-                    })}
-                    placeholder="home, blog, about, contact, privacy, terms..."
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-mono"
-                  />
-                </div>
-              </div>
-
-              <div className="pt-2 flex items-center justify-end space-x-2 border-t border-amber-200">
-                <button
-                  type="button"
-                  onClick={() => setEditingSection(null)}
-                  className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-                >
-                  Reka (Cancel)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    updateHomepageSection(editingSection.id, {
-                      label: editingSection.label,
-                      content: editingSection.content
-                    });
-                    setEditingSection(null);
-                    showStatus('success', `Inyandiko z'igice "${editingSection.label}" zahinduwe neza muri Draft.`);
-                  }}
-                  className="px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold shadow-sm cursor-pointer"
-                >
-                  Bika Impinduka z'Iki Gice
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Sections List */}
-          <div className="space-y-4">
-            {(() => {
-              const currentSections = normalizeHomepageSections(draftSettings.homepageSections);
-              currentSections.sort((a, b) => a.order - b.order);
-
-              return currentSections.map((sec, idx) => {
-                const isFirst = idx === 0;
-                const isLast = idx === currentSections.length - 1;
-                const isCustom = sec.id.startsWith('sec-custom-');
-
-                return (
-                  <div
-                    key={sec.id}
-                    className={`rounded-2xl border transition-all p-4 sm:p-5 ${
-                      sec.enabled
-                        ? 'border-slate-200 bg-white shadow-2xs hover:border-indigo-300'
-                        : 'border-slate-200 bg-slate-50/70 opacity-75'
-                    }`}
-                  >
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                      {/* Left: Position badge, title & description */}
-                      <div className="flex items-start space-x-3.5">
-                        <div className={`w-8 h-8 rounded-xl font-mono text-xs font-black flex items-center justify-center shrink-0 ${
-                          sec.enabled ? 'bg-indigo-50 text-indigo-700 border border-indigo-200' : 'bg-slate-200 text-slate-600'
-                        }`}>
-                          #{idx + 1}
-                        </div>
-
-                        <div className="space-y-1">
-                          <div className="flex items-center space-x-2">
-                            <h4 className="text-sm font-bold text-slate-900">
-                              {sec.label}
-                            </h4>
-                            {isCustom && (
-                              <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 text-[10px] font-extrabold border border-indigo-200">
-                                Custom
-                              </span>
-                            )}
-                            {sec.enabled ? (
-                              <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 text-[10px] font-bold border border-emerald-200">
-                                Visible / Biragaragara
-                              </span>
-                            ) : (
-                              <span className="px-2 py-0.5 rounded-full bg-slate-200 text-slate-700 text-[10px] font-bold">
-                                Hidden / Byahishwe
-                              </span>
-                            )}
-                          </div>
-                          <p className="text-xs text-slate-500">
-                            {sec.content?.headline || sec.description}
-                          </p>
-                        </div>
-                      </div>
-
-                      {/* Right: Actions (Edit Content, Move Up, Move Down, Toggle Show/Hide, Delete) */}
-                      <div className="flex items-center space-x-2 self-end sm:self-center shrink-0">
-                        {/* Edit Content */}
-                        <button
-                          type="button"
-                          onClick={() => setEditingSection(sec)}
-                          className="p-2 rounded-xl text-xs font-bold border border-slate-300 hover:bg-amber-50 hover:text-amber-800 hover:border-amber-300 transition-colors cursor-pointer text-slate-700"
-                          title="Hindura inyandiko n'amagambo by'iki gice (Edit Text/Content)"
-                        >
-                          <Edit2 className="w-4 h-4" />
-                        </button>
-
-                        {/* Move Up */}
-                        <button
-                          type="button"
-                          onClick={() => reorderHomepageSection(sec.id, 'up')}
-                          disabled={isFirst}
-                          className={`p-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
-                            isFirst
-                              ? 'text-slate-300 border-slate-200 bg-slate-50 cursor-not-allowed'
-                              : 'text-slate-700 border-slate-300 hover:bg-indigo-50 hover:text-indigo-700 hover:border-indigo-300'
-                          }`}
-                          title="Imura ujyane hejuru (Move Up)"
-                        >
-                          <ArrowUp className="w-4 h-4" />
-                        </button>
-
-                        {/* Move Down */}
-                        <button
-                          type="button"
-                          onClick={() => reorderHomepageSection(sec.id, 'down')}
-                          disabled={isLast}
-                          className={`p-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
-                            isLast
-                              ? 'text-slate-300 border-slate-200 bg-slate-50 cursor-not-allowed'
-                              : 'text-slate-700 border-slate-300 hover:bg-indigo-50 hover:text-indigo-700 hover:border-indigo-300'
-                          }`}
-                          title="Imura ujyane hasi (Move Down)"
-                        >
-                          <ArrowDown className="w-4 h-4" />
-                        </button>
-
-                        {/* Toggle Visibility */}
-                        <button
-                          type="button"
-                          onClick={() => toggleHomepageSection(sec.id)}
-                          className={`inline-flex items-center space-x-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                            sec.enabled
-                              ? 'bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300'
-                              : 'bg-teal-600 hover:bg-teal-500 text-white'
-                          }`}
-                          title={sec.enabled ? 'Hisha iki gice kuri website' : 'Garagaza iki gice kuri website'}
-                        >
-                          {sec.enabled ? (
-                            <>
-                              <EyeOff className="w-3.5 h-3.5" />
-                              <span>Hisha</span>
-                            </>
-                          ) : (
-                            <>
-                              <Eye className="w-3.5 h-3.5" />
-                              <span>Garagaza</span>
-                            </>
-                          )}
-                        </button>
-
-                        {/* Delete Custom Section */}
-                        {isCustom && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (confirm(`Urashaka gusiba igice "${sec.label}" burundu muri draft?`)) {
-                                deleteHomepageSection(sec.id);
-                                showStatus('success', `Igice "${sec.label}" cyasibwe muri draft.`);
-                              }
-                            }}
-                            className="p-2 rounded-xl text-xs font-bold border border-rose-200 text-rose-600 hover:bg-rose-50 cursor-pointer"
-                            title="Siba iki gice (Delete Section)"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Section Options (Granular controls) */}
-                    {sec.enabled && sec.options && (
-                      <div className="mt-3.5 pt-3 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 text-xs">
-                        {Object.entries(sec.options).map(([optKey, optVal]) => {
-                          const optLabels: Record<string, string> = {
-                            showDateTicker: 'Garagaza Itariki (Edition Date Ticker)',
-                            showEditorialBadge: 'Garagaza Ikimenyetso cy’Ubwanditsi (Editorial Badge)',
-                            showAllNewsButton: "Buto ya 'Browse All News'",
-                            showAboutButton: "Buto ya 'About Us'",
-                            showContactButton: "Buto ya 'Contact Us'"
-                          };
-
-                          const labelText = optLabels[optKey] || optKey;
-
-                          return (
-                            <label
-                              key={optKey}
-                              className="flex items-center space-x-2 p-2 rounded-lg bg-slate-50 hover:bg-slate-100 cursor-pointer select-none border border-slate-200/60"
-                            >
-                              <input
-                                type="checkbox"
-                                checked={optVal}
-                                onChange={(e) => updateHomepageSectionOption(sec.id, optKey, e.target.checked)}
-                                className="rounded text-indigo-600 focus:ring-indigo-500 w-4 h-4 cursor-pointer"
-                              />
-                              <span className="text-[11px] font-medium text-slate-700">
-                                {labelText}
-                              </span>
-                            </label>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                );
-              });
-            })()}
-          </div>
-        </div>
-      )}
-
       {/* TAB 7: NAVIGATION MENUS MANAGER */}
       {activeTab === 'menus' && (
         <div className="bg-white p-6 sm:p-8 rounded-2xl border border-slate-200 shadow-sm space-y-6">
@@ -2956,8 +2381,6 @@ export const WebsiteDesignManager: React.FC = () => {
                         <span>Palette: <span className="font-semibold text-slate-700">{ver.snapshot.colors.primaryButtonBg}</span></span>
                         <span>•</span>
                         <span>Title: <span className="font-semibold text-slate-700">{ver.snapshot.branding.platformTitle}</span></span>
-                        <span>•</span>
-                        <span>Sections: <span className="font-semibold text-slate-700">{normalizeHomepageSections(ver.snapshot.homepageSections).length}</span></span>
                       </div>
                     </div>
 

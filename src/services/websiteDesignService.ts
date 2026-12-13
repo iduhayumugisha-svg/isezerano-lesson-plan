@@ -1,12 +1,14 @@
 
 import { 
   WebsiteDesignSettings, 
+  AuthorProfile,
   DEFAULT_WEBSITE_DESIGN,
   DEFAULT_HOMEPAGE_SECTIONS,
   DEFAULT_NAVIGATION_MENUS,
   NavigationMenuItem,
   WebsiteDesignVersion
 } from '../types/websiteDesign';
+import { normalizeAuthorProfiles } from '../utils/authorAndViewUtils';
 import { normalizeWhatsAppSettings, sanitizeHexColor } from '../utils/whatsappUtils';
 import {
   normalizeCategoryNavSettings,
@@ -225,6 +227,7 @@ export const getCachedWebsiteDesignSettingsSync = (): WebsiteDesignSettings => {
         layoutWidthSettings: normalizeWebsiteLayoutWidthSettings(parsed.layoutWidthSettings),
         pageColumnLayouts: normalizePageColumnLayouts(parsed.pageColumnLayouts),
         headerDesigner: normalizeVisualHeaderDesignConfig(parsed.headerDesigner, parsed),
+        authorProfiles: normalizeAuthorProfiles(parsed.authorProfiles),
         versionHistory: parsed.versionHistory || [],
         updatedAt: parsed.updatedAt || DEFAULT_WEBSITE_DESIGN.updatedAt,
         updatedBy: parsed.updatedBy || 'local'
@@ -263,7 +266,7 @@ export const DESIGN_PUBLIC_REST_URL =
   '&mask.fieldPaths=logo&mask.fieldPaths=categoryNav&mask.fieldPaths=homepageSections' +
   '&mask.fieldPaths=navigationMenus&mask.fieldPaths=whatsappContact&mask.fieldPaths=footerSettings' +
   '&mask.fieldPaths=layoutWidthSettings&mask.fieldPaths=pageColumnLayouts&mask.fieldPaths=headerDesigner' +
-  '&mask.fieldPaths=updatedAt&mask.fieldPaths=updatedBy';
+  '&mask.fieldPaths=authorProfiles&mask.fieldPaths=updatedAt&mask.fieldPaths=updatedBy';
 
 export const normalizeWebsiteDesignPayload = (
   data: Partial<WebsiteDesignSettings>,
@@ -286,6 +289,7 @@ export const normalizeWebsiteDesignPayload = (
   layoutWidthSettings: normalizeWebsiteLayoutWidthSettings(data.layoutWidthSettings),
   pageColumnLayouts: normalizePageColumnLayouts(data.pageColumnLayouts),
   headerDesigner: normalizeVisualHeaderDesignConfig(data.headerDesigner, data),
+  authorProfiles: normalizeAuthorProfiles(data.authorProfiles),
   versionHistory: data.versionHistory || fallbackHistory,
   updatedAt: data.updatedAt || new Date().toISOString(),
   updatedBy: data.updatedBy || 'admin'
@@ -453,6 +457,7 @@ export const saveWebsiteDesignSettings = async (
     layoutWidthSettings: normalizeWebsiteLayoutWidthSettings(settings.layoutWidthSettings),
     pageColumnLayouts: normalizePageColumnLayouts(settings.pageColumnLayouts),
     headerDesigner: normalizeVisualHeaderDesignConfig(settings.headerDesigner, settings),
+    authorProfiles: normalizeAuthorProfiles(settings.authorProfiles),
     updatedAt: new Date().toISOString(),
     updatedBy: adminUid
   };
@@ -483,6 +488,7 @@ export const saveWebsiteDesignSettings = async (
       layoutWidthSettings: rawSnapshot.layoutWidthSettings,
       pageColumnLayouts: rawSnapshot.pageColumnLayouts,
       headerDesigner: rawSnapshot.headerDesigner,
+      authorProfiles: rawSnapshot.authorProfiles,
       versionHistory: historySlice,
       updatedAt: new Date().toISOString(),
       updatedBy: adminUid
@@ -1971,3 +1977,103 @@ function syncSelectedGoogleFonts(fontStacks: Array<string | undefined>): void {
     link.href = href;
   }
 }
+
+export interface AuthorPhotoUploadResult {
+  success: boolean;
+  url?: string;
+  isFallbackDataUri?: boolean;
+  error?: string;
+}
+
+/**
+ * Uploads an author profile photo to Firebase Storage under website_assets/author-photos/
+ * (permitted by storage.rules for verified Admin) with compact compressed Data URI fallback.
+ */
+export const uploadAuthorProfilePhoto = async (
+  file: File,
+  authorId: string,
+  onProgress?: (percent: number) => void
+): Promise<AuthorPhotoUploadResult> => {
+  onProgress?.(10);
+  const validation = validateLogoFile(file);
+  if (!validation.valid) {
+    return { success: false, error: validation.error || 'Invalid author image file.' };
+  }
+
+  const auth = await getFirebaseAuthAsync();
+  const currentUser = auth?.currentUser;
+  if (!currentUser || !isAuthorizedAdminEmail(currentUser.email)) {
+    return {
+      success: false,
+      error: 'Administrator authentication (twizerefelix90@gmail.com) is required to upload author photos.'
+    };
+  }
+
+  const app = await getFirebaseAppAsync();
+  const bucketName = resolveConfiguredStorageBucket();
+  const rawExt = file.name.split('.').pop()?.toLowerCase() || 'jpg';
+  const cleanExt = rawExt === 'jpeg' ? 'jpg' : rawExt;
+  const safeId = (authorId || 'author').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 40);
+  const storagePath = `website_assets/author-photos/${safeId}_${Date.now()}.${cleanExt}`;
+
+  if (app && !isBucketRecentlyUnavailable(bucketName)) {
+    try {
+      onProgress?.(35);
+      const { getStorage, ref, uploadBytes, getDownloadURL } = await import('firebase/storage');
+      const storage = getStorage(app, `gs://${bucketName}`);
+      try {
+        storage.maxUploadRetryTime = 4500;
+        storage.maxOperationRetryTime = 4500;
+      } catch {
+        // ignore
+      }
+      const storageRef = ref(storage, storagePath);
+      const metadata = {
+        contentType: file.type || `image/${cleanExt}`,
+        customMetadata: {
+          uploadedBy: currentUser.email || 'admin',
+          authorId: safeId,
+          uploadedAt: new Date().toISOString()
+        }
+      };
+
+      const uploadPromise = uploadBytes(storageRef, file, metadata);
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        setTimeout(() => {
+          const timeoutErr: any = new Error('Storage upload timed out.');
+          timeoutErr.code = 'storage/timeout';
+          reject(timeoutErr);
+        }, 4500);
+      });
+
+      const uploadResult = await Promise.race([uploadPromise, timeoutPromise]);
+      const url = await getDownloadURL(uploadResult.ref);
+      onProgress?.(100);
+      return { success: true, url, isFallbackDataUri: false };
+    } catch {
+      unavailableStorageBuckets.set(bucketName, Date.now());
+    }
+  }
+
+  try {
+    onProgress?.(70);
+    let candidate = await compressLogoFile(file, 256);
+    if (candidate.length > 90_000) {
+      candidate = await compressLogoFile(file, 180);
+    }
+    if (candidate.length > 160_000) {
+      return {
+        success: false,
+        error: 'Author photo exceeds safe document size limits. Please choose a smaller image.'
+      };
+    }
+    onProgress?.(100);
+    return { success: true, url: candidate, isFallbackDataUri: true };
+  } catch (err: any) {
+    return {
+      success: false,
+      error: err?.message || 'Could not process author profile photo.'
+    };
+  }
+};
+

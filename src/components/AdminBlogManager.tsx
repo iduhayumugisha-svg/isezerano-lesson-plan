@@ -23,10 +23,13 @@ import {
   ShieldCheck,
   XCircle,
   Tag,
-  FolderKanban
+  FolderKanban,
+  Users
 } from 'lucide-react';
 import { BlogCategory, BlogPost, DEFAULT_AI_BLOG_CATEGORIES } from '../types/blog';
+import { AuthorProfile } from '../types/websiteDesign';
 import { useAuth } from '../context/AuthContext';
+import { useWebsiteDesign } from '../context/WebsiteDesignContext';
 import {
   subscribeToBlogPosts,
   saveBlogPost,
@@ -51,6 +54,11 @@ import {
 } from '../services/commentService';
 import { RichTextEditor } from './RichTextEditor';
 import { CategoryAppearanceManager } from './CategoryAppearanceManager';
+import { AuthorProfileManager } from './AuthorProfileManager';
+import { AuthorAvatarBadge } from './AuthorAvatarBadge';
+import { ArticleViewCount } from './ArticleViewCount';
+import { uploadAuthorProfilePhoto } from '../services/websiteDesignService';
+import { createAuthorProfileId } from '../utils/authorAndViewUtils';
 import { formatPublicationDate } from '../utils/dateUtils';
 import {
   extractFirstImageFromContent,
@@ -67,8 +75,10 @@ interface EditorDraft {
   title: string;
   slug: string;
   category: string;
+  authorId: string;
   authorName: string;
   authorRole: string;
+  authorPhotoUrl: string;
   excerpt: string;
   content: string;
   thumbnailUrl: string;
@@ -89,8 +99,10 @@ const createEmptyDraft = (
   title: '',
   slug: '',
   category: defaultCategory,
+  authorId: '',
   authorName: adminName || (adminEmail ? adminEmail.split('@')[0] : 'ISEZERANO Admin'),
   authorRole: 'Administrator',
+  authorPhotoUrl: '',
   excerpt: '',
   content: '',
   thumbnailUrl: '',
@@ -103,13 +115,14 @@ const createEmptyDraft = (
 
 export const AdminBlogManager: React.FC = () => {
   const { user, isAdmin } = useAuth();
+  const { authorProfiles, saveAuthorProfiles } = useWebsiteDesign();
   const [posts, setPosts] = useState<BlogPost[]>([]);
   const [rawCategories, setRawCategories] = useState<BlogCategory[]>(DEFAULT_AI_BLOG_CATEGORIES);
   const [categoriesInitialized, setCategoriesInitialized] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
 
   // Dashboard sub-tab & filters
-  const [dashboardTab, setDashboardTab] = useState<'articles' | 'categories' | 'comments'>('articles');
+  const [dashboardTab, setDashboardTab] = useState<'articles' | 'categories' | 'authors' | 'comments'>('articles');
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('All Categories');
   const [statusFilter, setStatusFilter] = useState<'all' | 'published' | 'draft'>('all');
@@ -155,6 +168,15 @@ export const AdminBlogManager: React.FC = () => {
     type: 'success' | 'error';
     message: string;
   } | null>(null);
+
+  // Quick-create Author inline inside Article Editor
+  const [isQuickAuthorOpen, setIsQuickAuthorOpen] = useState(false);
+  const [quickAuthorName, setQuickAuthorName] = useState('');
+  const [quickAuthorRole, setQuickAuthorRole] = useState('Journalist');
+  const [quickAuthorPhotoUrl, setQuickAuthorPhotoUrl] = useState('');
+  const [isUploadingQuickAuthorPhoto, setIsUploadingQuickAuthorPhoto] = useState(false);
+  const [isSavingQuickAuthor, setIsSavingQuickAuthor] = useState(false);
+  const quickAuthorFileRef = useRef<HTMLInputElement>(null);
 
   // Preview & Delete confirmation modals
   const [previewPost, setPreviewPost] = useState<BlogPost | null>(null);
@@ -212,6 +234,7 @@ export const AdminBlogManager: React.FC = () => {
     const defaultCat = categoryNames[0] || DEFAULT_AI_BLOG_CATEGORIES[0].name;
     setDraft(createEmptyDraft(user?.displayName || 'ISEZERANO Admin', user?.email, defaultCat));
     setIsEditingExisting(false);
+    setIsQuickAuthorOpen(false);
     setStorageNotice(null);
     setStatusBanner(null);
     setMode('editor');
@@ -225,13 +248,22 @@ export const AdminBlogManager: React.FC = () => {
         ? post.thumbnailIsCustomOverride
         : Boolean(resolvedThumb && firstContentThumb && resolvedThumb !== firstContentThumb);
 
+    const matchedProfile = post.author?.id
+      ? authorProfiles.find((a) => a.id === post.author?.id)
+      : undefined;
+
     setDraft({
       id: post.id,
       title: post.title,
       slug: post.slug,
       category: post.category || categoryNames[0] || DEFAULT_AI_BLOG_CATEGORIES[0].name,
-      authorName: post.author?.name || user?.displayName || 'ISEZERANO Admin',
-      authorRole: post.author?.role || 'Administrator',
+      authorId: post.author?.id || '',
+      authorName: matchedProfile?.name || post.author?.name || user?.displayName || 'ISEZERANO Admin',
+      authorRole: matchedProfile?.role || post.author?.role || 'Administrator',
+      authorPhotoUrl:
+        matchedProfile !== undefined
+          ? matchedProfile.photoUrl || ''
+          : post.author?.photoUrl || '',
       excerpt: post.excerpt || '',
       content: post.content || '',
       thumbnailUrl: resolvedThumb,
@@ -243,6 +275,7 @@ export const AdminBlogManager: React.FC = () => {
       views: typeof post.views === 'number' ? post.views : 0
     });
     setIsEditingExisting(true);
+    setIsQuickAuthorOpen(false);
     setStorageNotice(null);
     setStatusBanner(null);
     setMode('editor');
@@ -324,6 +357,91 @@ export const AdminBlogManager: React.FC = () => {
     setStorageNotice(null);
   };
 
+  const handleSelectAuthorProfile = (selectedAuthorId: string) => {
+    if (!selectedAuthorId) {
+      setDraft((prev) => ({
+        ...prev,
+        authorId: '',
+        authorPhotoUrl: ''
+      }));
+      return;
+    }
+
+    const found = authorProfiles.find((a) => a.id === selectedAuthorId);
+    if (!found) return;
+    setDraft((prev) => ({
+      ...prev,
+      authorId: found.id,
+      authorName: found.name,
+      authorRole: found.role || 'Journalist',
+      authorPhotoUrl: found.photoUrl || ''
+    }));
+  };
+
+  const handleQuickAuthorPhotoSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setIsUploadingQuickAuthorPhoto(true);
+    try {
+      const tempId = createAuthorProfileId(quickAuthorName || 'author');
+      const res = await uploadAuthorProfilePhoto(file, tempId);
+      if (!res.success || !res.url) {
+        showBanner('error', res.error || 'Could not upload author photo.');
+        return;
+      }
+      setQuickAuthorPhotoUrl(res.url);
+    } finally {
+      setIsUploadingQuickAuthorPhoto(false);
+    }
+  };
+
+  const handleCreateQuickAuthor = async () => {
+    const cleanName = quickAuthorName.trim();
+    if (!cleanName) {
+      showBanner('error', 'Please enter a full name for the new author profile.');
+      return;
+    }
+
+    setIsSavingQuickAuthor(true);
+    try {
+      const now = new Date().toISOString();
+      const newProfile: AuthorProfile = {
+        id: createAuthorProfileId(cleanName),
+        name: cleanName,
+        role: quickAuthorRole.trim() || 'Journalist',
+        photoUrl: isValidPersistentImageSrc(quickAuthorPhotoUrl)
+          ? quickAuthorPhotoUrl.trim()
+          : '',
+        createdAt: now,
+        updatedAt: now
+      };
+      const saveRes = await saveAuthorProfiles(
+        [newProfile, ...authorProfiles],
+        `Added author profile from editor: ${cleanName}`
+      );
+      if (!saveRes.success) {
+        showBanner('error', saveRes.error || 'Failed to save new author profile.');
+        return;
+      }
+
+      setDraft((prev) => ({
+        ...prev,
+        authorId: newProfile.id,
+        authorName: newProfile.name,
+        authorRole: newProfile.role || 'Journalist',
+        authorPhotoUrl: newProfile.photoUrl || ''
+      }));
+      setQuickAuthorName('');
+      setQuickAuthorRole('Journalist');
+      setQuickAuthorPhotoUrl('');
+      setIsQuickAuthorOpen(false);
+      showBanner('success', `Author profile "${newProfile.name}" created and selected for this article.`);
+    } finally {
+      setIsSavingQuickAuthor(false);
+    }
+  };
+
   const buildPostFromDraft = (targetStatus: 'published' | 'draft'): BlogPost => {
     const firstContentMeta = extractFirstImageMetaFromContent(draft.content);
     const validExplicitThumb =
@@ -342,6 +460,20 @@ export const AdminBlogManager: React.FC = () => {
         ? draft.thumbnailStorageMode
         : undefined;
 
+    const matchedProfile = draft.authorId
+      ? authorProfiles.find((a) => a.id === draft.authorId)
+      : undefined;
+    const resolvedAuthorName =
+      matchedProfile?.name?.trim() || draft.authorName.trim() || 'ISEZERANO Editorial';
+    const resolvedAuthorRole =
+      matchedProfile?.role?.trim() || draft.authorRole.trim() || 'Administrator';
+    const resolvedAuthorPhoto =
+      matchedProfile !== undefined
+        ? matchedProfile.photoUrl || ''
+        : isValidPersistentImageSrc(draft.authorPhotoUrl)
+        ? draft.authorPhotoUrl.trim()
+        : '';
+
     return {
       id: draft.id,
       title: draft.title.trim(),
@@ -355,8 +487,10 @@ export const AdminBlogManager: React.FC = () => {
       thumbnailIsCustomOverride: draft.thumbnailIsCustomOverride,
       category: draft.category,
       author: {
-        name: draft.authorName.trim() || 'ISEZERANO Editorial',
-        role: draft.authorRole.trim() || 'Administrator',
+        ...(draft.authorId ? { id: draft.authorId } : {}),
+        name: resolvedAuthorName,
+        role: resolvedAuthorRole,
+        photoUrl: resolvedAuthorPhoto,
         ...(user?.email ? { email: user.email } : {})
       },
       publishedAt:
@@ -706,7 +840,7 @@ export const AdminBlogManager: React.FC = () => {
                     <Plus className="w-4 h-4" />
                     <span>Add Category</span>
                   </button>
-                ) : (
+                ) : dashboardTab === 'authors' ? null : (
                   <button
                     type="button"
                     onClick={handleStartNewArticle}
@@ -719,7 +853,7 @@ export const AdminBlogManager: React.FC = () => {
               </div>
             </div>
 
-            {/* Sub-Tabs: Articles vs Categories vs Reader Comments */}
+            {/* Sub-Tabs: Articles vs Categories vs Authors vs Reader Comments */}
             <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
               <button
                 type="button"
@@ -747,6 +881,19 @@ export const AdminBlogManager: React.FC = () => {
               </button>
               <button
                 type="button"
+                data-testid="admin-authors-subtab"
+                onClick={() => setDashboardTab('authors')}
+                className={`inline-flex items-center space-x-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                  dashboardTab === 'authors'
+                    ? 'bg-slate-900 text-white'
+                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                }`}
+              >
+                <Users className="w-3.5 h-3.5" />
+                <span>Authors ({authorProfiles.length})</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setDashboardTab('comments')}
                 className={`inline-flex items-center space-x-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                   dashboardTab === 'comments'
@@ -765,7 +912,9 @@ export const AdminBlogManager: React.FC = () => {
             </div>
           </div>
 
-          {dashboardTab === 'comments' ? (
+          {dashboardTab === 'authors' ? (
+            <AuthorProfileManager posts={posts} onNotify={showBanner} />
+          ) : dashboardTab === 'comments' ? (
             /* ================= READER COMMENTS POST-PUBLICATION MODERATION ================= */
             <div className="space-y-4">
               {/* Comments KPI Strip */}
@@ -1293,14 +1442,23 @@ export const AdminBlogManager: React.FC = () => {
                                 </>
                               )}
                               <span className="text-slate-300">·</span>
-                              <span className="text-slate-500 tabular-nums">
-                                {post.views || 0} views
-                              </span>
+                              <ArticleViewCount views={post.views} size="xs" showLabel={true} textColor="#64748b" />
                             </div>
 
                             <h3 className="text-sm sm:text-base font-bold text-slate-900 truncate">
                               {post.title}
                             </h3>
+
+                            <div className="pt-0.5">
+                              <AuthorAvatarBadge
+                                author={post.author}
+                                authorProfiles={authorProfiles}
+                                size="xs"
+                                showRole={true}
+                                nameColor="#334155"
+                                roleColor="#64748b"
+                              />
+                            </div>
 
                             {(() => {
                               const cardExcerpt = getArticleCardExcerpt(post, 140);
@@ -1453,7 +1611,7 @@ export const AdminBlogManager: React.FC = () => {
               />
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-bold text-slate-800 mb-1">
                   Category
@@ -1478,32 +1636,205 @@ export const AdminBlogManager: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-800 mb-1">
-                  Author Name
-                </label>
-                <input
-                  type="text"
-                  value={draft.authorName}
-                  onChange={(e) =>
-                    setDraft((prev) => ({ ...prev, authorName: e.target.value }))
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-bold text-slate-800">
+                    Author Profile
+                  </label>
+                  <button
+                    type="button"
+                    data-testid="editor-quick-new-author-btn"
+                    onClick={() => setIsQuickAuthorOpen((open) => !open)}
+                    className="inline-flex items-center space-x-1 text-[11px] font-bold text-teal-700 hover:text-teal-800 cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>{isQuickAuthorOpen ? 'Close New Author' : 'New Author'}</span>
+                  </button>
+                </div>
+
+                <select
+                  data-testid="article-author-select"
+                  value={
+                    draft.authorId && authorProfiles.some((a) => a.id === draft.authorId)
+                      ? draft.authorId
+                      : ''
                   }
-                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-600"
-                />
+                  onChange={(e) => handleSelectAuthorProfile(e.target.value)}
+                  className="w-full px-3 py-2 text-xs font-semibold rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-teal-600 cursor-pointer"
+                >
+                  <option value="">Custom / Manual Author ({draft.authorName || 'Unassigned'})</option>
+                  {authorProfiles.map((profile) => (
+                    <option key={profile.id} value={profile.id}>
+                      {profile.name}
+                      {profile.role ? ` — ${profile.role}` : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* Selected Author Preview + Editable Name/Role when Manual */}
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <AuthorAvatarBadge
+                    author={{
+                      id: draft.authorId || undefined,
+                      name: draft.authorName,
+                      role: draft.authorRole,
+                      photoUrl: draft.authorPhotoUrl
+                    }}
+                    authorProfiles={authorProfiles}
+                    size="lg"
+                    showRole={true}
+                    truncateName={false}
+                    nameColor="#0f172a"
+                    roleColor="#475569"
+                  />
+                </div>
+                {draft.authorId && (
+                  <span className="text-[11px] font-medium text-teal-800">
+                    Linked to saved author profile
+                  </span>
+                )}
               </div>
 
-              <div>
-                <label className="block text-xs font-bold text-slate-800 mb-1">
-                  Author Role
-                </label>
-                <input
-                  type="text"
-                  value={draft.authorRole}
-                  onChange={(e) =>
-                    setDraft((prev) => ({ ...prev, authorRole: e.target.value }))
-                  }
-                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-600"
-                />
-              </div>
+              {!draft.authorId && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-slate-200/80">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      Author Name
+                    </label>
+                    <input
+                      type="text"
+                      value={draft.authorName}
+                      onChange={(e) =>
+                        setDraft((prev) => ({ ...prev, authorName: e.target.value }))
+                      }
+                      className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-teal-600"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      Author Role
+                    </label>
+                    <input
+                      type="text"
+                      value={draft.authorRole}
+                      onChange={(e) =>
+                        setDraft((prev) => ({ ...prev, authorRole: e.target.value }))
+                      }
+                      className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-teal-600"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {isQuickAuthorOpen && (
+                <div
+                  data-testid="editor-quick-author-panel"
+                  className="pt-3 border-t border-teal-200 bg-white rounded-xl p-4 space-y-3"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-slate-900">
+                      Create Author Profile Without Leaving Draft
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setIsQuickAuthorOpen(false)}
+                      className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                    <div className="w-12 h-12 rounded-full overflow-hidden border border-slate-300 bg-teal-50 flex items-center justify-center shrink-0">
+                      {isValidPersistentImageSrc(quickAuthorPhotoUrl) ? (
+                        <img
+                          src={quickAuthorPhotoUrl}
+                          alt={quickAuthorName || 'New author'}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <User className="w-5 h-5 text-teal-700" />
+                      )}
+                    </div>
+                    <input
+                      ref={quickAuthorFileRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/gif"
+                      onChange={handleQuickAuthorPhotoSelected}
+                      data-testid="quick-author-photo-input"
+                      className="hidden"
+                    />
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => quickAuthorFileRef.current?.click()}
+                        disabled={isUploadingQuickAuthorPhoto}
+                        className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                      >
+                        <Upload className="w-3.5 h-3.5 text-teal-700" />
+                        <span>
+                          {isUploadingQuickAuthorPhoto
+                            ? 'Uploading...'
+                            : quickAuthorPhotoUrl
+                            ? 'Change Photo'
+                            : 'Upload Photo'}
+                        </span>
+                      </button>
+                      {quickAuthorPhotoUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setQuickAuthorPhotoUrl('')}
+                          className="text-xs font-semibold text-rose-700 hover:underline cursor-pointer"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <input
+                      type="text"
+                      value={quickAuthorName}
+                      onChange={(e) => setQuickAuthorName(e.target.value)}
+                      data-testid="quick-author-name-input"
+                      placeholder="Author full name *"
+                      className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-600"
+                    />
+                    <input
+                      type="text"
+                      value={quickAuthorRole}
+                      onChange={(e) => setQuickAuthorRole(e.target.value)}
+                      data-testid="quick-author-role-input"
+                      placeholder="Role (e.g. Reporter)"
+                      className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-600"
+                    />
+                  </div>
+
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setIsQuickAuthorOpen(false)}
+                      className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCreateQuickAuthor}
+                      disabled={isSavingQuickAuthor || isUploadingQuickAuthorPhoto}
+                      data-testid="save-quick-author-btn"
+                      className="inline-flex items-center space-x-1 px-3.5 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-600 text-white text-xs font-bold cursor-pointer disabled:opacity-60"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      <span>{isSavingQuickAuthor ? 'Saving...' : 'Save & Select Author'}</span>
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
 
             <div>
@@ -1680,10 +2011,15 @@ export const AdminBlogManager: React.FC = () => {
                 <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-600">
                   <span className="font-bold text-teal-800">{previewPost.category}</span>
                   <span className="text-slate-300">·</span>
-                  <span className="inline-flex items-center space-x-1">
-                    <User className="w-3.5 h-3.5 text-slate-400" />
-                    <span>{previewPost.author.name}</span>
-                  </span>
+                  <AuthorAvatarBadge
+                    author={previewPost.author}
+                    authorProfiles={authorProfiles}
+                    size="sm"
+                    showRole={true}
+                    truncateName={false}
+                    nameColor="#0f172a"
+                    roleColor="#64748b"
+                  />
                   <span className="text-slate-300">·</span>
                   <span className="inline-flex items-center space-x-1">
                     <Calendar className="w-3.5 h-3.5 text-slate-400" />
@@ -1692,6 +2028,8 @@ export const AdminBlogManager: React.FC = () => {
                         'Preview Date'}
                     </span>
                   </span>
+                  <span className="text-slate-300">·</span>
+                  <ArticleViewCount views={previewPost.views} size="xs" showLabel={true} textColor="#64748b" />
                 </div>
 
                 <h1 className="font-serif text-2xl sm:text-3xl font-bold text-slate-900 leading-tight">

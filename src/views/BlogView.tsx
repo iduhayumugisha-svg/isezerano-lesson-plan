@@ -3,11 +3,9 @@ import {
   Search,
   ArrowLeft,
   Calendar,
-  User,
   MessageSquare,
   FileText,
-  Loader2,
-  Eye
+  Loader2
 } from 'lucide-react';
 import { BlogCategory, BlogPost, DEFAULT_AI_BLOG_CATEGORIES } from '../types/blog';
 import { AdsSettings } from '../types/platform';
@@ -50,6 +48,9 @@ import {
   scrollMainContentToTop
 } from '../utils/websiteDesignUtils';
 import { DynamicPageColumns } from '../components/DynamicPageColumns';
+import { AuthorAvatarBadge } from '../components/AuthorAvatarBadge';
+import { ArticleViewCount } from '../components/ArticleViewCount';
+import { tryClaimArticleView } from '../utils/authorAndViewUtils';
 
 interface BlogViewProps {
   initialSlug?: string | null;
@@ -80,7 +81,7 @@ export const BlogView: React.FC<BlogViewProps> = ({
   focusComments = false,
   onConsumeFocusComments
 }) => {
-  const { branding, categoryNav, logoUrl } = useWebsiteDesign();
+  const { branding, categoryNav, logoUrl, authorProfiles } = useWebsiteDesign();
   const allNewsLabel = resolveAllNewsLabel(branding);
   const [internalPosts, setInternalPosts] = useState<BlogPost[]>([]);
   const [internalRawCategories, setInternalRawCategories] = useState<BlogCategory[]>(DEFAULT_AI_BLOG_CATEGORIES);
@@ -315,9 +316,18 @@ export const BlogView: React.FC<BlogViewProps> = ({
     setDisallowedArticleSiteDescriptions([branding?.websiteDescription]);
     if (activePost) {
       updateBlogPostSeo(activePost, branding);
-      if (!incrementedPostIdsRef.current.has(activePost.id)) {
+      if (
+        !incrementedPostIdsRef.current.has(activePost.id) &&
+        tryClaimArticleView(activePost.id)
+      ) {
         incrementedPostIdsRef.current.add(activePost.id);
-        incrementPostViews(activePost.id);
+        void incrementPostViews(activePost.id).then((nextViews) => {
+          if (typeof nextViews === 'number') {
+            setDirectFetchedPost((prev) =>
+              prev && prev.id === activePost.id ? { ...prev, views: nextViews } : prev
+            );
+          }
+        });
       }
     } else if (isDirectPostLoading) {
       // Preserve prerendered SEO tags while fast direct article REST fetch completes
@@ -476,18 +486,19 @@ export const BlogView: React.FC<BlogViewProps> = ({
 
         {/* Article Header */}
         <header className="space-y-4">
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-xs sm:text-sm" style={{ color: 'var(--app-muted-text)' }}>
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2 text-xs sm:text-sm" style={{ color: 'var(--app-muted-text)' }}>
             <span className="font-bold" style={{ color: 'var(--app-primary)' }}>{activePost.category}</span>
             <span className="opacity-50">·</span>
-            <span className="inline-flex items-center space-x-1.5">
-              <User className="w-3.5 h-3.5 opacity-75" />
-              <span className="font-medium" style={{ color: 'var(--app-heading-primary)' }}>
-                {activePost.author?.name || 'ISEZERANO Editorial'}
-              </span>
-              {activePost.author?.role && (
-                <span style={{ color: 'var(--app-muted-text)' }}>({activePost.author.role})</span>
-              )}
-            </span>
+            <AuthorAvatarBadge
+              author={activePost.author}
+              authorProfiles={authorProfiles}
+              fallbackName="ISEZERANO Editorial"
+              size="lg"
+              showRole={true}
+              truncateName={false}
+              nameColor="var(--app-heading-primary)"
+              roleColor="var(--app-muted-text)"
+            />
             {dateInfo && (
               <>
                 <span className="opacity-50">·</span>
@@ -514,10 +525,7 @@ export const BlogView: React.FC<BlogViewProps> = ({
               </span>
             </button>
             <span className="opacity-50">·</span>
-            <span className="inline-flex items-center space-x-1 tabular-nums">
-              <Eye className="w-3.5 h-3.5 opacity-75" />
-              <span>{activePost.views || 0}</span>
-            </span>
+            <ArticleViewCount views={activePost.views} size="md" showLabel={true} />
           </div>
 
           <h1 className="font-serif text-2xl sm:text-4xl font-bold leading-tight tracking-tight" style={{ color: 'var(--app-heading-primary)' }}>
@@ -645,25 +653,35 @@ export const BlogView: React.FC<BlogViewProps> = ({
                         </h3>
                       </div>
                       <div
-                        className="pt-2 border-t flex items-center justify-between gap-2 text-xs"
+                        className="pt-2 border-t flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1 text-xs"
                         style={{ borderColor: 'var(--app-border-color)', color: 'var(--app-muted-text)' }}
                       >
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            openArticle(related, true);
-                          }}
-                          className="inline-flex items-center space-x-1 px-1.5 py-0.5 rounded-md text-xs font-medium hover:opacity-80 transition-opacity cursor-pointer"
-                          style={{ color: 'var(--app-muted-text)' }}
-                          title="Comments"
-                        >
-                          <MessageSquare className="w-3.5 h-3.5" />
-                          <span className="tabular-nums">
-                            {resolvedCommentCounts[related.id] || 0}
-                          </span>
-                        </button>
-                        <ArticleShareButton post={related} variant="compact" />
+                        <AuthorAvatarBadge
+                          author={related.author}
+                          authorProfiles={authorProfiles}
+                          fallbackName="ISEZERANO Editorial"
+                          size="xs"
+                          className="min-w-0 max-w-full"
+                        />
+                        <div className="flex items-center gap-1 shrink-0">
+                          <ArticleViewCount views={related.views} size="xs" />
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openArticle(related, true);
+                            }}
+                            className="inline-flex items-center space-x-1 px-1.5 py-0.5 rounded-md text-xs font-medium hover:opacity-80 transition-opacity cursor-pointer"
+                            style={{ color: 'var(--app-muted-text)' }}
+                            title="Comments"
+                          >
+                            <MessageSquare className="w-3.5 h-3.5" />
+                            <span className="tabular-nums">
+                              {resolvedCommentCounts[related.id] || 0}
+                            </span>
+                          </button>
+                          <ArticleShareButton post={related} variant="compact" />
+                        </div>
                       </div>
                     </div>
                   </article>
@@ -855,20 +873,25 @@ export const BlogView: React.FC<BlogViewProps> = ({
                   </div>
 
                   <div
-                    className="pt-3 border-t flex items-center justify-between gap-2 text-xs"
+                    className="pt-3 border-t flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1.5 text-xs"
                     style={{ borderColor: 'var(--app-border-color)', color: 'var(--app-muted-text)' }}
                   >
-                    <span className="font-medium truncate" style={{ color: 'var(--app-body-text)' }}>
-                      {post.author?.name || 'ISEZERANO Editorial'}
-                    </span>
-                    <div className="flex items-center gap-1 shrink-0">
+                    <AuthorAvatarBadge
+                      author={post.author}
+                      authorProfiles={authorProfiles}
+                      fallbackName="ISEZERANO Editorial"
+                      size="sm"
+                      className="min-w-0 max-w-full"
+                    />
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <ArticleViewCount views={post.views} size="xs" />
                       <button
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
                           openArticle(post, true);
                         }}
-                        className="inline-flex items-center space-x-1 px-2 py-1 rounded-md text-xs font-medium hover:opacity-80 transition-opacity cursor-pointer"
+                        className="inline-flex items-center space-x-1 px-1.5 py-1 rounded-md text-xs font-medium hover:opacity-80 transition-opacity cursor-pointer"
                         style={{ color: 'var(--app-muted-text)' }}
                         title="View or write comments"
                       >

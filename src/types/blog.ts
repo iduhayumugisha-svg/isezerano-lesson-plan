@@ -1,6 +1,8 @@
 export interface BlogAuthor {
+  id?: string;
   name: string;
   role: string;
+  photoUrl?: string;
   email?: string;
 }
 

@@ -531,6 +531,15 @@ export interface VisualHeaderDesignConfig {
   updatedBy?: string;
 }
 
+export interface AuthorProfile {
+  id: string;
+  name: string;
+  role?: string;
+  photoUrl?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 export interface WebsiteDesignSettings {
   branding: WebsiteBrandingSettings;
   colors: WebsiteColorSettings;
@@ -545,6 +554,7 @@ export interface WebsiteDesignSettings {
   layoutWidthSettings?: WebsiteLayoutWidthSettings;
   pageColumnLayouts?: WebsitePageColumnLayouts;
   headerDesigner?: VisualHeaderDesignConfig;
+  authorProfiles?: AuthorProfile[];
   versionHistory?: WebsiteDesignVersion[];
   updatedAt: string;
   updatedBy: string;
@@ -852,6 +862,7 @@ export const DEFAULT_WEBSITE_DESIGN: WebsiteDesignSettings = {
   footerSettings: DEFAULT_WEBSITE_FOOTER_SETTINGS,
   layoutWidthSettings: DEFAULT_WEBSITE_LAYOUT_WIDTHS,
   pageColumnLayouts: DEFAULT_PAGE_COLUMN_LAYOUTS,
+  authorProfiles: [],
   versionHistory: [],
   updatedAt: '2026-01-01T00:00:00.000Z',
   updatedBy: 'system'
