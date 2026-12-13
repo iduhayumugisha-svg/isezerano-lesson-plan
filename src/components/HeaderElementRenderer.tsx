@@ -53,6 +53,7 @@ import {
   getCachedFirestoreVideoUrl,
   resolveFirestoreVideoPlaybackUrl
 } from '../services/websiteDesignService';
+import { hasValidHeaderVideoSource } from '../utils/headerDesignerUtils';
 import type { WebsitePage } from './WebsiteHeader';
 
 interface HeaderVideoPlayerProps {
@@ -312,9 +313,11 @@ const HeaderVideoPlayer: React.FC<HeaderVideoPlayerProps> = ({
     return (
       <div
         ref={containerRef}
-        style={baseBoxStyle}
+        style={safePosterUrl ? baseBoxStyle : { ...baseBoxStyle, backgroundColor: 'transparent' }}
         data-testid={`header-video-loading-${element.id}`}
-        className="w-full h-full relative overflow-hidden bg-slate-950/90 flex items-center justify-center"
+        className={`w-full h-full relative overflow-hidden flex items-center justify-center ${
+          safePosterUrl ? 'bg-slate-950/90' : 'bg-transparent'
+        }`}
       >
         {safePosterUrl ? (
           <img
@@ -1266,7 +1269,11 @@ export const HeaderElementRenderer: React.FC<HeaderElementRendererProps> = ({
             </div>
           )}
           {childElements
-            .filter((child) => child.layout[viewport]?.visible !== false)
+            .filter(
+              (child) =>
+                child.layout[viewport]?.visible !== false &&
+                (isEditorMode || child.type !== 'video' || hasValidHeaderVideoSource(child))
+            )
             .sort((a, b) => a.zIndex - b.zIndex)
             .map((child) => {
               if (renderChildWrapper) {

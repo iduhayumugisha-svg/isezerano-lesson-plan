@@ -181,6 +181,18 @@ const isDirectVideoPathnameOrMediaUrl = (parsed: URL, decodedPath: string): bool
   ) {
     return true;
   }
+  const respType = (
+    parsed.searchParams.get('response-content-type') ||
+    parsed.searchParams.get('mime') ||
+    ''
+  ).toLowerCase();
+  if (
+    respType === 'video/mp4' ||
+    respType === 'video/webm' ||
+    respType === 'video/quicktime'
+  ) {
+    return true;
+  }
   if (/\/video\/upload\//i.test(decodedPath) || parsed.searchParams.get('format') === 'mp4') {
     return true;
   }
@@ -332,6 +344,9 @@ export const looksLikeVideoUrl = (rawText: string): boolean => {
   if (!/^https?:\/\//i.test(trimmed)) return false;
   if (/\.(mp4|webm|mov|m4v|ogv)([?#].*)?$/i.test(trimmed)) return true;
   if (/firebasestorage\.googleapis\.com\/.*\.(mp4|webm|mov|m4v)/i.test(trimmed)) return true;
+  if (/[?&](?:response-content-type|mime)=video(?:%2f|\/)(?:mp4|webm|quicktime)/i.test(trimmed)) {
+    return true;
+  }
   if (/^https?:\/\/(?:www\.|m\.)?(?:youtube\.com\/(?:watch|shorts|embed|live)|youtu\.be\/|youtube-nocookie\.com\/embed\/|vimeo\.com\/(?:channels\/[^/]+\/)?\d+|player\.vimeo\.com\/video\/\d+)/i.test(trimmed)) {
     return true;
   }
@@ -372,8 +387,14 @@ export const detectVideoClipboardReference = (rawValue: string | null | undefine
   if ((/^\/(Users|home|var|tmp|mnt|media|storage|Volumes|sdcard)\//i.test(unquoted) || /^~\//.test(unquoted)) && videoFileExtRegex.test(unquoted)) {
     return VIDEO_CLIPBOARD_REFERENCE_MESSAGE;
   }
-  // Bare video filename copied without path (e.g. "clip.mp4")
-  if (!/\s/.test(unquoted) && !/^https?:\/\//i.test(unquoted) && videoFileExtRegex.test(unquoted)) {
+  // Bare video filename copied without path (e.g. "clip.mp4" or "My Promo Clip.mp4")
+  if (
+    !/[\r\n]/.test(unquoted) &&
+    unquoted.length <= 180 &&
+    !/^(?:https?:|\/\/|\/)/i.test(unquoted) &&
+    !/[.!?]\s/.test(unquoted) &&
+    videoFileExtRegex.test(unquoted)
+  ) {
     return VIDEO_CLIPBOARD_REFERENCE_MESSAGE;
   }
 
@@ -944,12 +965,58 @@ export const extractClipboardPayloadFromDataTransfer = (
     }
   }
 
-  // 3. Inspect URI list / plain text when no binary files or HTML blocks resolved
-  if (result.blocks.length === 0 && result.imageFiles.length === 0 && result.videoFiles.length === 0) {
-    const uriFirstLine = (uriList || '')
+  const uriFirstLine =
+    (uriList || '')
       .split(/\r?\n/)
       .map((l) => l.trim())
       .find((l) => l.length > 0 && !l.startsWith('#')) || '';
+
+  // Check if HTML resolved solely to a single text/link block representing a video URL or file reference
+  if (
+    result.imageFiles.length === 0 &&
+    result.videoFiles.length === 0 &&
+    result.blocks.length === 1 &&
+    (result.blocks[0].kind === 'text' || result.blocks[0].kind === 'heading')
+  ) {
+    const onlyBlock = result.blocks[0];
+    const linkHref = onlyBlock.runs.find((r) => Boolean(r.href))?.href || '';
+    const refCandidate =
+      detectVideoClipboardReference(uriFirstLine) ||
+      detectVideoClipboardReference(plain?.trim()) ||
+      detectVideoClipboardReference(onlyBlock.text) ||
+      detectVideoClipboardReference(linkHref);
+    if (refCandidate) {
+      result.blocks = [];
+      pushRejected(refCandidate);
+      return result;
+    }
+
+    const vidCandidate = [uriFirstLine, plain?.trim() || '', linkHref, onlyBlock.text.trim()].find(
+      (c) => c && looksLikeVideoUrl(c)
+    );
+    if (vidCandidate) {
+      const resolvedVid = resolveSafeVideoInputUrl(vidCandidate);
+      if (resolvedVid.valid) {
+        result.blocks = [
+          {
+            kind: 'video',
+            src: resolvedVid.videoUrl || vidCandidate,
+            sourceType: resolvedVid.sourceType || 'direct',
+            embedUrl: resolvedVid.videoEmbedUrl,
+            mimeType: resolvedVid.mimeType,
+            label:
+              resolvedVid.sourceType === 'embed'
+                ? 'Pasted Embedded Video'
+                : 'Pasted Header Video'
+          }
+        ];
+        return result;
+      }
+    }
+  }
+
+  // 3. Inspect URI list / plain text when no binary files or HTML blocks resolved
+  if (result.blocks.length === 0 && result.imageFiles.length === 0 && result.videoFiles.length === 0) {
     const candidateRef = uriFirstLine || (plain ? plain.trim() : '');
 
     // Detect non-uploadable local file reference, bare filename, or external blob: URL

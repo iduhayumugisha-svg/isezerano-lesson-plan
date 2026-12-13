@@ -51,6 +51,7 @@ import {
   applyMobileHeaderPreset,
   applyMobileHeaderTuning,
   clampElementResponsiveLayout,
+  clearHeaderDesignerSessionDraft,
   cloneElementsForClipboard,
   createDefaultHeaderDesignerConfig,
   createElementsFromClipboardBlocks,
@@ -129,8 +130,17 @@ export const VisualHeaderDesigner: React.FC = () => {
   } = useWebsiteDesign();
 
   const [config, setConfig] = useState<VisualHeaderDesignConfig>(() => {
+    const published = normalizeVisualHeaderDesignConfig(headerDesigner, publishedSettings);
     const sessionDraft = loadHeaderDesignerSessionDraft();
-    return sessionDraft || normalizeVisualHeaderDesignConfig(headerDesigner, publishedSettings);
+    if (sessionDraft) {
+      const pubMs = headerDesigner?.updatedAt ? Date.parse(headerDesigner.updatedAt) : 0;
+      const draftMs = sessionDraft.updatedAt ? Date.parse(sessionDraft.updatedAt) : 0;
+      if (!pubMs || !draftMs || draftMs >= pubMs) {
+        return sessionDraft;
+      }
+      clearHeaderDesignerSessionDraft();
+    }
+    return published;
   });
   const [past, setPast] = useState<VisualHeaderDesignConfig[]>([]);
   const [future, setFuture] = useState<VisualHeaderDesignConfig[]>([]);
@@ -193,11 +203,15 @@ export const VisualHeaderDesigner: React.FC = () => {
   const latestConfigRef = useRef<VisualHeaderDesignConfig>(config);
   latestConfigRef.current = config;
 
-  // Sync from saved headerDesigner if admin hasn't dirtied local editor yet
+  // Sync from saved headerDesigner if admin hasn't dirtied local editor yet (or if published version is newer)
   useEffect(() => {
     if (!hasUnsavedChanges && headerDesigner) {
       const sessionDraft = loadHeaderDesignerSessionDraft();
-      if (!sessionDraft) {
+      const pubMs = headerDesigner.updatedAt ? Date.parse(headerDesigner.updatedAt) : 0;
+      const draftMs = sessionDraft?.updatedAt ? Date.parse(sessionDraft.updatedAt) : 0;
+      const draftIsNewerOrEqual = Boolean(sessionDraft) && (!pubMs || !draftMs || draftMs >= pubMs);
+      if (!draftIsNewerOrEqual) {
+        if (sessionDraft) clearHeaderDesignerSessionDraft();
         const synced = normalizeVisualHeaderDesignConfig(headerDesigner, publishedSettings);
         latestConfigRef.current = synced;
         setConfig(synced);
@@ -537,8 +551,8 @@ export const VisualHeaderDesigner: React.FC = () => {
         ),
         mobile: clampElementResponsiveLayout(
           viewport === 'mobile'
-            ? { xPercent: Math.min(66, baseX), yPercent: baseY, widthPercent: 28, heightPx: 40, visible: true }
-            : { xPercent: 68, yPercent: 18, widthPercent: 19, heightPx: 38, visible: true },
+            ? { xPercent: Math.min(66, baseX), yPercent: Math.max(44, baseY), widthPercent: 28, heightPx: 36, visible: true }
+            : { xPercent: 68, yPercent: 48, widthPercent: 20, heightPx: 34, visible: true },
           vidEl.minWidthPercent,
           vidEl.maxWidthPercent,
           vidEl.minHeightPx,
@@ -717,8 +731,8 @@ export const VisualHeaderDesigner: React.FC = () => {
         ...vidEl.layout,
         mobile: clampElementResponsiveLayout(
           viewport === 'mobile'
-            ? { xPercent: 66, yPercent: 18, widthPercent: 28, heightPx: 40, visible: true }
-            : { xPercent: 68, yPercent: 18, widthPercent: 19, heightPx: 38, visible: true },
+            ? { xPercent: 66, yPercent: 46, widthPercent: 28, heightPx: 36, visible: true }
+            : { xPercent: 68, yPercent: 48, widthPercent: 20, heightPx: 34, visible: true },
           vidEl.minWidthPercent,
           vidEl.maxWidthPercent,
           vidEl.minHeightPx,
@@ -950,6 +964,49 @@ export const VisualHeaderDesigner: React.FC = () => {
           return;
         }
 
+        const cleanPlain = plainText.replace(/\r\n/g, '\n').trim().slice(0, 500);
+        const uriCandidate =
+          uriListText
+            .split(/\r?\n/)
+            .map((l) => l.trim())
+            .find((l) => l.length > 0 && !l.startsWith('#')) || '';
+
+        if (
+          regularBlocks.length === 1 &&
+          (regularBlocks[0].kind === 'text' || regularBlocks[0].kind === 'heading')
+        ) {
+          const onlyBlk = regularBlocks[0];
+          const linkHref = onlyBlk.runs.find((r) => Boolean(r.href))?.href || '';
+          const refCandidate =
+            detectVideoClipboardReference(uriCandidate) ||
+            detectVideoClipboardReference(cleanPlain) ||
+            detectVideoClipboardReference(onlyBlk.text) ||
+            detectVideoClipboardReference(linkHref);
+          if (refCandidate) {
+            setStatusBanner({ type: 'error', text: refCandidate });
+            return;
+          }
+          const vidUrlCandidate = [uriCandidate, cleanPlain, linkHref, onlyBlk.text.trim()].find(
+            (c) => c && looksLikeVideoUrl(c)
+          );
+          if (vidUrlCandidate) {
+            const vidResolved = resolveSafeVideoInputUrl(vidUrlCandidate);
+            if (vidResolved.valid) {
+              insertClipboardBlocksToCanvas([
+                {
+                  kind: 'video',
+                  src: vidResolved.videoUrl || vidUrlCandidate,
+                  sourceType: vidResolved.sourceType || 'direct',
+                  embedUrl: vidResolved.videoEmbedUrl,
+                  mimeType: vidResolved.mimeType,
+                  label: vidResolved.sourceType === 'embed' ? 'Embedded Video' : 'Header Video'
+                }
+              ]);
+              return;
+            }
+          }
+        }
+
         if (regularBlocks.length > 0) {
           insertClipboardBlocksToCanvas(regularBlocks);
           return;
@@ -960,11 +1017,6 @@ export const VisualHeaderDesigner: React.FC = () => {
           return;
         }
 
-        const cleanPlain = plainText.replace(/\r\n/g, '\n').trim().slice(0, 500);
-        const uriCandidate = uriListText
-          .split(/\r?\n/)
-          .map((l) => l.trim())
-          .find((l) => l.length > 0 && !l.startsWith('#')) || '';
         const refError = detectVideoClipboardReference(uriCandidate || cleanPlain);
         if (refError) {
           setStatusBanner({ type: 'error', text: refError });

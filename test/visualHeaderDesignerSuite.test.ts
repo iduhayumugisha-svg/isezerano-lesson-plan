@@ -1337,6 +1337,81 @@ async function test25_FirestoreVideoAssetUriNormalizationAndChunkedRestPlayback(
   (globalThis as any).fetch = prevFetch;
 }
 
+function test26_FilenameWithSpacesHtmlLinkPromotionAndSessionDraftSanitization() {
+  const { ls } = setupDom();
+  ls.clear();
+
+  // 1. Bare video filename containing spaces is rejected as non-uploadable reference (not pasted as text)
+  const spacedRef = detectVideoClipboardReference('My Header Promo Clip (2026).mp4');
+  assert.equal(spacedRef, VIDEO_CLIPBOARD_REFERENCE_MESSAGE);
+  const spacedPayload = extractClipboardPayloadFromDataTransfer({
+    items: [],
+    files: [],
+    getData: (t: string) =>
+      t === 'text/plain'
+        ? 'My Header Promo Clip (2026).mp4'
+        : t === 'text/html'
+        ? '<span>My Header Promo Clip (2026).mp4</span>'
+        : ''
+  } as unknown as DataTransfer);
+  assert.equal(spacedPayload.blocks.length, 0);
+  assert.equal(spacedPayload.rejectedReasons[0], VIDEO_CLIPBOARD_REFERENCE_MESSAGE);
+
+  // 2. HTML <a href="..."> wrapper around a direct MP4 or YouTube link promotes cleanly to a video block
+  const anchorVideoPayload = extractClipboardPayloadFromDataTransfer({
+    items: [],
+    files: [],
+    getData: (t: string) =>
+      t === 'text/html'
+        ? '<a href="https://cdn.example.com/news-intro.mp4">Intro Video</a>'
+        : t === 'text/plain'
+        ? 'https://cdn.example.com/news-intro.mp4'
+        : ''
+  } as unknown as DataTransfer);
+  assert.equal(anchorVideoPayload.blocks.length, 1);
+  assert.equal(anchorVideoPayload.blocks[0].kind, 'video');
+  assert.equal(
+    (anchorVideoPayload.blocks[0] as any).src,
+    'https://cdn.example.com/news-intro.mp4'
+  );
+
+  // 3. Signed query parameter response-content-type=video/mp4 works while generic webpage stays non-video
+  assert.equal(
+    looksLikeVideoUrl('https://storage.googleapis.com/bucket/asset?response-content-type=video%2Fmp4'),
+    true
+  );
+  assert.equal(looksLikeVideoUrl('https://isezerano.online/news/rwanda-update'), false);
+
+  // 4. loadHeaderDesignerSessionDraft strips transient empty/blob video placeholders automatically
+  const cfg = createDefaultHeaderDesignerConfig(DEFAULT_WEBSITE_DESIGN);
+  const badEmptyVid = createHeaderElementFromType('video', cfg.rows[0].id, cfg.rows[0].columns[0].id);
+  badEmptyVid.id = 'stale_empty_vid';
+  const goodVid = createHeaderElementFromType('video', cfg.rows[0].id, cfg.rows[0].columns[0].id);
+  goodVid.id = 'good_firestore_vid';
+  goodVid.props = {
+    ...goodVid.props,
+    videoSourceType: 'direct',
+    videoUrl: 'firestore-video://hdr_media_kept_123'
+  };
+  saveHeaderDesignerSessionDraft({
+    ...cfg,
+    elements: [...cfg.elements, badEmptyVid, goodVid]
+  });
+  const loadedDraft = loadHeaderDesignerSessionDraft();
+  assert.ok(loadedDraft);
+  assert.equal(
+    loadedDraft!.elements.some((e) => e.id === 'stale_empty_vid'),
+    false,
+    'loadHeaderDesignerSessionDraft must strip empty broken video elements'
+  );
+  assert.equal(
+    loadedDraft!.elements.some((e) => e.id === 'good_firestore_vid'),
+    true,
+    'loadHeaderDesignerSessionDraft preserves valid persistent video elements'
+  );
+  clearHeaderDesignerSessionDraft();
+}
+
 async function runAll() {
   test1_MoveLogoHorizontalAndVertical();
   test2_ResizeLogoEdgesAndCorners();
@@ -1362,8 +1437,9 @@ async function runAll() {
   test23_OrdinaryWebpageUrlRejectedAsVideoAndTreatedAsText();
   await test24_EmptyAndTransientVideoGuardsAndPublicHide();
   await test25_FirestoreVideoAssetUriNormalizationAndChunkedRestPlayback();
+  test26_FilenameWithSpacesHtmlLinkPromotionAndSessionDraftSanitization();
 
-  console.log('ALL VISUAL HEADER DESIGNER TESTS PASSED (25/25 scenarios)');
+  console.log('ALL VISUAL HEADER DESIGNER TESTS PASSED (26/26 scenarios)');
 }
 
 runAll().catch((err) => {

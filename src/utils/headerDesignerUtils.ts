@@ -2273,7 +2273,8 @@ export const loadHeaderDesignerSessionDraft = (): VisualHeaderDesignConfig | nul
       window.localStorage?.getItem(HEADER_DESIGNER_SESSION_DRAFT_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    return normalizeVisualHeaderDesignConfig(parsed);
+    const normalized = normalizeVisualHeaderDesignConfig(parsed);
+    return stripTransientHeaderVideos(normalized, { stripInvalidEmptyVideos: true });
   } catch {
     return null;
   }

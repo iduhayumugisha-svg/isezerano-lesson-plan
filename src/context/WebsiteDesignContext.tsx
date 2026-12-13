@@ -1305,6 +1305,7 @@ export const WebsiteDesignProvider: React.FC<{ children: React.ReactNode }> = ({
       const adminUid = user?.uid || user?.email || 'admin';
       const result = await restoreWebsiteDesignVersion(version, adminUid);
       if (result.success && result.restoredSettings) {
+        clearHeaderDesignerSessionDraft();
         setPublishedSettings(result.restoredSettings);
         setDraftSettings(result.restoredSettings);
         setIsDraftDirty(false);
@@ -1346,6 +1347,7 @@ export const WebsiteDesignProvider: React.FC<{ children: React.ReactNode }> = ({
       }
 
       // Sync published state and DOM variables after confirmed Firestore save
+      clearHeaderDesignerSessionDraft();
       setPublishedSettings(payloadToPublish);
       setDraftSettings(payloadToPublish);
       setIsDraftDirty(false);
