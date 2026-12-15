@@ -528,7 +528,7 @@ export const VisualHeaderDesigner: React.FC = () => {
         loop: true,
         playsInline: true,
         showControls: false,
-        showSoundToggle: true,
+        showSoundToggle: false,
         videoFit: 'cover',
         objectPosition: 'center',
         pauseWhenOffscreen: true,
@@ -725,7 +725,7 @@ export const VisualHeaderDesigner: React.FC = () => {
         loop: true,
         playsInline: true,
         showControls: false,
-        showSoundToggle: true
+        showSoundToggle: false
       };
       vidEl.layout = {
         ...vidEl.layout,

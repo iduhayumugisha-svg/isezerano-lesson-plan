@@ -174,9 +174,23 @@ export const AdminBlogManager: React.FC = () => {
   const [quickAuthorName, setQuickAuthorName] = useState('');
   const [quickAuthorRole, setQuickAuthorRole] = useState('Journalist');
   const [quickAuthorPhotoUrl, setQuickAuthorPhotoUrl] = useState('');
+  const [quickAuthorPreviewUrl, setQuickAuthorPreviewUrl] = useState('');
   const [isUploadingQuickAuthorPhoto, setIsUploadingQuickAuthorPhoto] = useState(false);
   const [isSavingQuickAuthor, setIsSavingQuickAuthor] = useState(false);
   const quickAuthorFileRef = useRef<HTMLInputElement>(null);
+
+  const clearQuickAuthorPreview = () => {
+    setQuickAuthorPreviewUrl((prev) => {
+      if (prev && prev.startsWith('blob:')) {
+        try {
+          URL.revokeObjectURL(prev);
+        } catch {
+          // ignore
+        }
+      }
+      return '';
+    });
+  };
 
   // Preview & Delete confirmation modals
   const [previewPost, setPreviewPost] = useState<BlogPost | null>(null);
@@ -232,8 +246,27 @@ export const AdminBlogManager: React.FC = () => {
 
   const handleStartNewArticle = () => {
     const defaultCat = categoryNames[0] || DEFAULT_AI_BLOG_CATEGORIES[0].name;
-    setDraft(createEmptyDraft(user?.displayName || 'ISEZERANO Admin', user?.email, defaultCat));
+    const normalizedAdminName = (user?.displayName || '').trim().replace(/\s+/g, ' ').toLowerCase();
+    const matchedDefaultAuthor = normalizedAdminName
+      ? authorProfiles.find(
+          (a) => a.name.trim().replace(/\s+/g, ' ').toLowerCase() === normalizedAdminName
+        )
+      : undefined;
+
+    const initialDraft = createEmptyDraft(
+      matchedDefaultAuthor?.name || user?.displayName || 'ISEZERANO Admin',
+      user?.email,
+      defaultCat
+    );
+    if (matchedDefaultAuthor) {
+      initialDraft.authorId = matchedDefaultAuthor.id;
+      initialDraft.authorRole = matchedDefaultAuthor.role || 'Journalist';
+      initialDraft.authorPhotoUrl = matchedDefaultAuthor.photoUrl || '';
+    }
+
+    setDraft(initialDraft);
     setIsEditingExisting(false);
+    clearQuickAuthorPreview();
     setIsQuickAuthorOpen(false);
     setStorageNotice(null);
     setStatusBanner(null);
@@ -248,8 +281,13 @@ export const AdminBlogManager: React.FC = () => {
         ? post.thumbnailIsCustomOverride
         : Boolean(resolvedThumb && firstContentThumb && resolvedThumb !== firstContentThumb);
 
+    const postAuthorNameKey = (post.author?.name || '').trim().replace(/\s+/g, ' ').toLowerCase();
     const matchedProfile = post.author?.id
       ? authorProfiles.find((a) => a.id === post.author?.id)
+      : postAuthorNameKey
+      ? authorProfiles.find(
+          (a) => a.name.trim().replace(/\s+/g, ' ').toLowerCase() === postAuthorNameKey
+        )
       : undefined;
 
     setDraft({
@@ -257,7 +295,7 @@ export const AdminBlogManager: React.FC = () => {
       title: post.title,
       slug: post.slug,
       category: post.category || categoryNames[0] || DEFAULT_AI_BLOG_CATEGORIES[0].name,
-      authorId: post.author?.id || '',
+      authorId: matchedProfile?.id || post.author?.id || '',
       authorName: matchedProfile?.name || post.author?.name || user?.displayName || 'ISEZERANO Admin',
       authorRole: matchedProfile?.role || post.author?.role || 'Administrator',
       authorPhotoUrl:
@@ -275,6 +313,7 @@ export const AdminBlogManager: React.FC = () => {
       views: typeof post.views === 'number' ? post.views : 0
     });
     setIsEditingExisting(true);
+    clearQuickAuthorPreview();
     setIsQuickAuthorOpen(false);
     setStorageNotice(null);
     setStatusBanner(null);
@@ -382,14 +421,22 @@ export const AdminBlogManager: React.FC = () => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    clearQuickAuthorPreview();
+    try {
+      setQuickAuthorPreviewUrl(URL.createObjectURL(file));
+    } catch {
+      // ignore preview errors
+    }
     setIsUploadingQuickAuthorPhoto(true);
     try {
       const tempId = createAuthorProfileId(quickAuthorName || 'author');
       const res = await uploadAuthorProfilePhoto(file, tempId);
       if (!res.success || !res.url) {
+        clearQuickAuthorPreview();
         showBanner('error', res.error || 'Could not upload author photo.');
         return;
       }
+      clearQuickAuthorPreview();
       setQuickAuthorPhotoUrl(res.url);
     } finally {
       setIsUploadingQuickAuthorPhoto(false);
@@ -432,6 +479,7 @@ export const AdminBlogManager: React.FC = () => {
         authorRole: newProfile.role || 'Journalist',
         authorPhotoUrl: newProfile.photoUrl || ''
       }));
+      clearQuickAuthorPreview();
       setQuickAuthorName('');
       setQuickAuthorRole('Journalist');
       setQuickAuthorPhotoUrl('');
@@ -460,9 +508,15 @@ export const AdminBlogManager: React.FC = () => {
         ? draft.thumbnailStorageMode
         : undefined;
 
+    const draftAuthorNameKey = draft.authorName.trim().replace(/\s+/g, ' ').toLowerCase();
     const matchedProfile = draft.authorId
       ? authorProfiles.find((a) => a.id === draft.authorId)
+      : draftAuthorNameKey
+      ? authorProfiles.find(
+          (a) => a.name.trim().replace(/\s+/g, ' ').toLowerCase() === draftAuthorNameKey
+        )
       : undefined;
+    const resolvedAuthorId = matchedProfile?.id || draft.authorId || '';
     const resolvedAuthorName =
       matchedProfile?.name?.trim() || draft.authorName.trim() || 'ISEZERANO Editorial';
     const resolvedAuthorRole =
@@ -487,7 +541,7 @@ export const AdminBlogManager: React.FC = () => {
       thumbnailIsCustomOverride: draft.thumbnailIsCustomOverride,
       category: draft.category,
       author: {
-        ...(draft.authorId ? { id: draft.authorId } : {}),
+        ...(resolvedAuthorId ? { id: resolvedAuthorId } : {}),
         name: resolvedAuthorName,
         role: resolvedAuthorRole,
         photoUrl: resolvedAuthorPhoto,
@@ -1748,21 +1802,21 @@ export const AdminBlogManager: React.FC = () => {
                   </div>
 
                   <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-                    <div className="w-12 h-12 rounded-full overflow-hidden border border-slate-300 bg-teal-50 flex items-center justify-center shrink-0">
-                      {isValidPersistentImageSrc(quickAuthorPhotoUrl) ? (
+                    <div className="w-12 h-12 rounded-full overflow-hidden border border-slate-300 bg-slate-100 flex items-center justify-center shrink-0">
+                      {quickAuthorPreviewUrl || isValidPersistentImageSrc(quickAuthorPhotoUrl) ? (
                         <img
-                          src={quickAuthorPhotoUrl}
+                          src={quickAuthorPreviewUrl || quickAuthorPhotoUrl}
                           alt={quickAuthorName || 'New author'}
-                          className="w-full h-full object-cover"
+                          className="w-full h-full object-cover object-center"
                         />
                       ) : (
-                        <User className="w-5 h-5 text-teal-700" />
+                        <User className="w-5 h-5 text-slate-500" />
                       )}
                     </div>
                     <input
                       ref={quickAuthorFileRef}
                       type="file"
-                      accept="image/png,image/jpeg,image/webp,image/gif"
+                      accept="image/jpeg,image/jpg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
                       onChange={handleQuickAuthorPhotoSelected}
                       data-testid="quick-author-photo-input"
                       className="hidden"
@@ -1778,18 +1832,21 @@ export const AdminBlogManager: React.FC = () => {
                         <span>
                           {isUploadingQuickAuthorPhoto
                             ? 'Uploading...'
-                            : quickAuthorPhotoUrl
-                            ? 'Change Photo'
-                            : 'Upload Photo'}
+                            : quickAuthorPhotoUrl || quickAuthorPreviewUrl
+                            ? 'Replace Photo'
+                            : 'Choose Image from Device'}
                         </span>
                       </button>
-                      {quickAuthorPhotoUrl && (
+                      {(quickAuthorPhotoUrl || quickAuthorPreviewUrl) && (
                         <button
                           type="button"
-                          onClick={() => setQuickAuthorPhotoUrl('')}
+                          onClick={() => {
+                            clearQuickAuthorPreview();
+                            setQuickAuthorPhotoUrl('');
+                          }}
                           className="text-xs font-semibold text-rose-700 hover:underline cursor-pointer"
                         >
-                          Remove
+                          Remove Photo
                         </button>
                       )}
                     </div>

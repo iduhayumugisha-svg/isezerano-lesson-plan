@@ -85,6 +85,12 @@ export const getAuthorInitials = (name?: string | null): string => {
   return `${parts[0][0] || ''}${parts[parts.length - 1][0] || ''}`.toUpperCase();
 };
 
+const normalizeAuthorNameKey = (name?: string | null): string =>
+  String(name || '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+
 export const resolveAuthorDisplay = (
   author: Partial<BlogAuthor> | null | undefined,
   authorProfiles: AuthorProfile[] = [],
@@ -95,9 +101,16 @@ export const resolveAuthorDisplay = (
   const storedRole = typeof author?.role === 'string' ? author.role.trim() : '';
   const storedPhoto = sanitizeAuthorPhotoUrl(author?.photoUrl);
 
-  const matchedProfile = authorId
+  let matchedProfile = authorId
     ? authorProfiles.find((profile) => profile.id === authorId)
     : undefined;
+
+  if (!matchedProfile && storedName) {
+    const targetNameKey = normalizeAuthorNameKey(storedName);
+    matchedProfile = authorProfiles.find(
+      (profile) => normalizeAuthorNameKey(profile.name) === targetNameKey
+    );
+  }
 
   if (matchedProfile) {
     const resolvedName = matchedProfile.name.trim() || storedName || fallbackName;

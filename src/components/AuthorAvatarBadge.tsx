@@ -17,9 +17,9 @@ export interface AuthorAvatarBadgeProps {
 }
 
 const SIZE_CLASSES: Record<'xs' | 'sm' | 'md' | 'lg', { avatar: string; text: string; icon: string }> = {
-  xs: { avatar: 'w-5 h-5 text-[9px]', text: 'text-xs', icon: 'w-3 h-3' },
+  xs: { avatar: 'w-6 h-6 text-[10px]', text: 'text-xs', icon: 'w-3.5 h-3.5' },
   sm: { avatar: 'w-6 h-6 text-[10px]', text: 'text-xs', icon: 'w-3.5 h-3.5' },
-  md: { avatar: 'w-7 h-7 text-[11px]', text: 'text-xs', icon: 'w-3.5 h-3.5' },
+  md: { avatar: 'w-7 h-7 text-[11px]', text: 'text-xs', icon: 'w-4 h-4' },
   lg: { avatar: 'w-9 h-9 text-xs', text: 'text-xs sm:text-sm', icon: 'w-4 h-4' }
 };
 
@@ -57,7 +57,7 @@ export const AuthorAvatarBadge: React.FC<AuthorAvatarBadgeProps> = ({
           loading="lazy"
           decoding="async"
           onError={() => setImageFailed(true)}
-          className={`${sizeCfg.avatar} rounded-full object-cover shrink-0 border`}
+          className={`${sizeCfg.avatar} aspect-square rounded-full object-cover object-center shrink-0 border`}
           style={{
             borderColor: 'var(--app-border-color, #e2e8f0)',
             backgroundColor: 'var(--app-accent-bg, #f1f5f9)'
@@ -67,14 +67,14 @@ export const AuthorAvatarBadge: React.FC<AuthorAvatarBadgeProps> = ({
         <span
           aria-hidden="true"
           data-testid="author-default-avatar"
-          className={`${sizeCfg.avatar} rounded-full shrink-0 border inline-flex items-center justify-center font-bold select-none`}
+          className={`${sizeCfg.avatar} aspect-square rounded-full shrink-0 border inline-flex items-center justify-center select-none`}
           style={{
-            backgroundColor: 'var(--app-primary-soft, #f0fdfa)',
+            backgroundColor: 'var(--app-accent-bg, #f1f5f9)',
             borderColor: 'var(--app-border-color, #cbd5e1)',
-            color: 'var(--app-primary, #0f766e)'
+            color: 'var(--app-muted-text, #64748b)'
           }}
         >
-          {resolved.initials || <User className={sizeCfg.icon} />}
+          <User className={sizeCfg.icon} />
         </span>
       )}
 

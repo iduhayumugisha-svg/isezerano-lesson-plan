@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Plus,
   Edit3,
@@ -16,7 +16,7 @@ import { AuthorProfile } from '../types/websiteDesign';
 import { BlogPost } from '../types/blog';
 import { useWebsiteDesign } from '../context/WebsiteDesignContext';
 import { uploadAuthorProfilePhoto } from '../services/websiteDesignService';
-import { createAuthorProfileId, getAuthorInitials } from '../utils/authorAndViewUtils';
+import { createAuthorProfileId } from '../utils/authorAndViewUtils';
 import { isValidPersistentImageSrc } from '../utils/thumbnailUtils';
 
 interface AuthorProfileManagerProps {
@@ -35,6 +35,9 @@ export const AuthorProfileManager: React.FC<AuthorProfileManagerProps> = ({
   const [authorName, setAuthorName] = useState('');
   const [authorRole, setAuthorRole] = useState('Journalist');
   const [authorPhotoUrl, setAuthorPhotoUrl] = useState('');
+  const [localPreviewUrl, setLocalPreviewUrl] = useState('');
+  const [previewLoadFailed, setPreviewLoadFailed] = useState(false);
+  const [failedListAvatarIds, setFailedListAvatarIds] = useState<Record<string, boolean>>({});
   const [draftAuthorId, setDraftAuthorId] = useState('');
 
   const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
@@ -49,6 +52,25 @@ export const AuthorProfileManager: React.FC<AuthorProfileManagerProps> = ({
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  const clearLocalPreview = () => {
+    setLocalPreviewUrl((prev) => {
+      if (prev && prev.startsWith('blob:')) {
+        try {
+          URL.revokeObjectURL(prev);
+        } catch {
+          // ignore
+        }
+      }
+      return '';
+    });
+  };
+
+  useEffect(() => {
+    return () => {
+      clearLocalPreview();
+    };
+  }, []);
+
   const report = (type: 'success' | 'error', message: string) => {
     setLocalFeedback({ type, message });
     onNotify?.(type, message);
@@ -58,6 +80,8 @@ export const AuthorProfileManager: React.FC<AuthorProfileManagerProps> = ({
   };
 
   const openAddForm = () => {
+    clearLocalPreview();
+    setPreviewLoadFailed(false);
     setEditingAuthor(null);
     setDraftAuthorId(createAuthorProfileId('author'));
     setAuthorName('');
@@ -68,6 +92,8 @@ export const AuthorProfileManager: React.FC<AuthorProfileManagerProps> = ({
   };
 
   const openEditForm = (profile: AuthorProfile) => {
+    clearLocalPreview();
+    setPreviewLoadFailed(false);
     setEditingAuthor(profile);
     setDraftAuthorId(profile.id);
     setAuthorName(profile.name);
@@ -78,6 +104,8 @@ export const AuthorProfileManager: React.FC<AuthorProfileManagerProps> = ({
   };
 
   const closeForm = () => {
+    clearLocalPreview();
+    setPreviewLoadFailed(false);
     setIsFormOpen(false);
     setEditingAuthor(null);
     setAuthorName('');
@@ -91,6 +119,15 @@ export const AuthorProfileManager: React.FC<AuthorProfileManagerProps> = ({
     e.target.value = '';
     if (!file) return;
 
+    clearLocalPreview();
+    setPreviewLoadFailed(false);
+    try {
+      const objectUrl = URL.createObjectURL(file);
+      setLocalPreviewUrl(objectUrl);
+    } catch {
+      // ignore preview URL errors
+    }
+
     setIsUploadingPhoto(true);
     setUploadProgress(15);
     setLocalFeedback(null);
@@ -99,10 +136,13 @@ export const AuthorProfileManager: React.FC<AuthorProfileManagerProps> = ({
       const targetId = draftAuthorId || createAuthorProfileId(authorName || 'author');
       const res = await uploadAuthorProfilePhoto(file, targetId, (pct) => setUploadProgress(pct));
       if (!res.success || !res.url) {
+        clearLocalPreview();
         report('error', res.error || 'Could not upload author profile photo.');
         return;
       }
+      clearLocalPreview();
       setAuthorPhotoUrl(res.url);
+      setPreviewLoadFailed(false);
     } finally {
       setIsUploadingPhoto(false);
     }
@@ -194,7 +234,8 @@ export const AuthorProfileManager: React.FC<AuthorProfileManagerProps> = ({
   };
 
   const hasValidPhoto = isValidPersistentImageSrc(authorPhotoUrl);
-  const previewInitials = getAuthorInitials(authorName || 'Author');
+  const activePreviewSrc = localPreviewUrl || (hasValidPhoto ? authorPhotoUrl : '');
+  const showPreviewImage = Boolean(activePreviewSrc && !previewLoadFailed);
 
   return (
     <div className="space-y-4" data-testid="author-profile-manager">
@@ -266,17 +307,21 @@ export const AuthorProfileManager: React.FC<AuthorProfileManagerProps> = ({
           <div className="flex flex-col sm:flex-row sm:items-center gap-5">
             {/* Circular Profile Photo Preview & Actions */}
             <div className="flex items-center gap-4">
-              <div className="w-20 h-20 rounded-full overflow-hidden border-2 border-slate-200 bg-teal-50 flex items-center justify-center shrink-0">
-                {hasValidPhoto ? (
+              <div className="w-20 h-20 rounded-full overflow-hidden border-2 border-slate-200 bg-slate-100 flex items-center justify-center shrink-0">
+                {showPreviewImage ? (
                   <img
-                    src={authorPhotoUrl}
+                    src={activePreviewSrc}
                     alt={authorName || 'Author preview'}
-                    className="w-full h-full object-cover"
+                    onError={() => setPreviewLoadFailed(true)}
+                    className="w-full h-full object-cover object-center"
                     referrerPolicy="no-referrer"
                   />
                 ) : (
-                  <span className="text-lg font-bold text-teal-800 select-none">
-                    {authorName.trim() ? previewInitials : <User className="w-7 h-7 text-teal-700" />}
+                  <span
+                    className="w-full h-full flex items-center justify-center text-slate-500 select-none"
+                    data-testid="author-preview-default-avatar"
+                  >
+                    <User className="w-8 h-8" />
                   </span>
                 )}
               </div>
@@ -285,7 +330,7 @@ export const AuthorProfileManager: React.FC<AuthorProfileManagerProps> = ({
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept="image/png,image/jpeg,image/webp,image/gif"
+                  accept="image/jpeg,image/jpg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
                   onChange={handlePhotoFileChange}
                   data-testid="author-photo-file-input"
                   className="hidden"
@@ -307,16 +352,20 @@ export const AuthorProfileManager: React.FC<AuthorProfileManagerProps> = ({
                     <span>
                       {isUploadingPhoto
                         ? `Uploading ${uploadProgress}%`
-                        : hasValidPhoto
+                        : hasValidPhoto || localPreviewUrl
                         ? 'Replace Photo'
-                        : 'Upload Photo'}
+                        : 'Choose Image from Device'}
                     </span>
                   </button>
 
-                  {hasValidPhoto && (
+                  {(hasValidPhoto || localPreviewUrl) && (
                     <button
                       type="button"
-                      onClick={() => setAuthorPhotoUrl('')}
+                      onClick={() => {
+                        clearLocalPreview();
+                        setAuthorPhotoUrl('');
+                        setPreviewLoadFailed(false);
+                      }}
                       data-testid="remove-author-photo-btn"
                       className="inline-flex items-center space-x-1 px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-xs font-semibold text-rose-700 cursor-pointer"
                     >
@@ -326,7 +375,7 @@ export const AuthorProfileManager: React.FC<AuthorProfileManagerProps> = ({
                   )}
                 </div>
                 <p className="text-[11px] text-slate-500">
-                  PNG, JPG, or WebP. Clean default avatar displays automatically if omitted.
+                  JPG, JPEG, PNG, or WebP from computer or phone. Uploads to Firebase Storage; neutral default avatar appears if removed.
                 </p>
               </div>
             </div>
@@ -402,8 +451,14 @@ export const AuthorProfileManager: React.FC<AuthorProfileManagerProps> = ({
         ) : (
           <div className="divide-y divide-slate-100">
             {authorProfiles.map((profile) => {
-              const articleCount = posts.filter((p) => p.author?.id === profile.id).length;
-              const profilePhotoValid = isValidPersistentImageSrc(profile.photoUrl);
+              const articleCount = posts.filter(
+                (p) =>
+                  p.author?.id === profile.id ||
+                  (!p.author?.id &&
+                    p.author?.name?.trim().toLowerCase() === profile.name.trim().toLowerCase())
+              ).length;
+              const profilePhotoValid =
+                isValidPersistentImageSrc(profile.photoUrl) && !failedListAvatarIds[profile.id];
 
               return (
                 <div
@@ -412,17 +467,20 @@ export const AuthorProfileManager: React.FC<AuthorProfileManagerProps> = ({
                   className="p-4 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70 transition-colors"
                 >
                   <div className="flex items-center gap-3.5 min-w-0">
-                    <div className="w-12 h-12 rounded-full overflow-hidden border border-slate-200 bg-teal-50 flex items-center justify-center shrink-0">
+                    <div className="w-12 h-12 rounded-full overflow-hidden border border-slate-200 bg-slate-100 flex items-center justify-center shrink-0">
                       {profilePhotoValid ? (
                         <img
                           src={profile.photoUrl}
                           alt={profile.name}
-                          className="w-full h-full object-cover"
+                          onError={() =>
+                            setFailedListAvatarIds((prev) => ({ ...prev, [profile.id]: true }))
+                          }
+                          className="w-full h-full object-cover object-center"
                           referrerPolicy="no-referrer"
                         />
                       ) : (
-                        <span className="text-xs font-bold text-teal-800">
-                          {getAuthorInitials(profile.name)}
+                        <span className="text-slate-500 flex items-center justify-center">
+                          <User className="w-5 h-5" />
                         </span>
                       )}
                     </div>

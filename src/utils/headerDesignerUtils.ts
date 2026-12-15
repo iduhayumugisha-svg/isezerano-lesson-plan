@@ -524,7 +524,7 @@ export const createHeaderElementFromType = (
         loop: true,
         playsInline: true,
         showControls: false,
-        showSoundToggle: true,
+        showSoundToggle: false,
         videoFit: 'cover',
         objectPosition: 'center',
         pauseWhenOffscreen: true,
@@ -1242,7 +1242,7 @@ export const createElementsFromClipboardBlocks = (
         loop: true,
         playsInline: true,
         showControls: false,
-        showSoundToggle: true
+        showSoundToggle: false
       };
       vidEl.layout = {
         desktop: clampElementResponsiveLayout({ xPercent: offsetX, yPercent: offsetY, widthPercent: 18, heightPx: 56, visible: true }, vidEl.minWidthPercent, vidEl.maxWidthPercent, vidEl.minHeightPx, vidEl.maxHeightPx),
@@ -2020,12 +2020,7 @@ export const normalizeHeaderElement = (
       : type === 'video'
       ? { playsInline: true }
       : {}),
-    ...(typeof propsRaw.showControls === 'boolean' ? { showControls: propsRaw.showControls } : {}),
-    ...(typeof propsRaw.showSoundToggle === 'boolean'
-      ? { showSoundToggle: propsRaw.showSoundToggle }
-      : type === 'video'
-      ? { showSoundToggle: true }
-      : {}),
+    ...(type === 'video' ? { showControls: false, showSoundToggle: false } : {}),
     ...(propsRaw.videoFit === 'contain' || propsRaw.videoFit === 'cover'
       ? { videoFit: propsRaw.videoFit }
       : {}),

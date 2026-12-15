@@ -22,8 +22,7 @@ import {
   Smartphone,
   Trash2,
   Unlock,
-  Upload,
-  Volume2
+  Upload
 } from 'lucide-react';
 import {
   HeaderDesignerColumn,
@@ -1145,8 +1144,6 @@ export const HeaderDesignerInspector: React.FC<HeaderDesignerInspectorProps> = (
                         ['muted', 'Muted (Autoplay)', true],
                         ['loop', 'Loop Video', true],
                         ['playsInline', 'Plays Inline', true],
-                        ['showControls', 'Show Controls', false],
-                        ['showSoundToggle', 'Sound Button', true],
                         ['pauseWhenOffscreen', 'Pause Offscreen', true]
                       ] as const
                     ).map(([propKey, label, defVal]) => {
@@ -1245,8 +1242,8 @@ export const HeaderDesignerInspector: React.FC<HeaderDesignerInspectorProps> = (
 
                   {primary.props.autoplay !== false && (
                     <p className="text-[10px] text-slate-500 flex items-center gap-1">
-                      <Volume2 className="w-3 h-3 text-teal-700 shrink-0" />
-                      <span>Starts muted for browser autoplay compatibility; visitors can tap unmute.</span>
+                      <Film className="w-3 h-3 text-teal-700 shrink-0" />
+                      <span>Plays automatically while muted and looping; sound controls stay hidden.</span>
                     </p>
                   )}
                 </div>

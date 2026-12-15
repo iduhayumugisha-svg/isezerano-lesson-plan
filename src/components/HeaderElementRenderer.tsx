@@ -25,8 +25,6 @@ import {
   Sparkles,
   Star,
   User,
-  Volume2,
-  VolumeX,
   X
 } from 'lucide-react';
 import {
@@ -110,8 +108,7 @@ const HeaderVideoPlayer: React.FC<HeaderVideoPlayerProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
 
   const shouldAutoplay = props.autoplay !== false;
-  const effectiveMutedInit = shouldAutoplay ? true : props.muted !== false;
-  const [isMuted, setIsMuted] = useState<boolean>(effectiveMutedInit);
+  const shouldMute = shouldAutoplay ? true : props.muted !== false;
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [videoError, setVideoError] = useState(false);
@@ -180,19 +177,16 @@ const HeaderVideoPlayer: React.FC<HeaderVideoPlayerProps> = ({
   }, [isFirestoreAsset, rawVideoUrl, props.videoMimeType]);
 
   useEffect(() => {
-    const nextMuted = props.autoplay !== false ? true : props.muted !== false;
-    setIsMuted(nextMuted);
     if (videoRef.current) {
-      videoRef.current.defaultMuted = nextMuted;
-      videoRef.current.muted = nextMuted;
+      videoRef.current.defaultMuted = shouldMute;
+      videoRef.current.muted = shouldMute;
     }
-  }, [props.muted, props.autoplay]);
+  }, [shouldMute]);
 
   const attemptMutedAutoplay = (videoEl: HTMLVideoElement | null) => {
     if (!videoEl || !shouldAutoplay) return;
     videoEl.defaultMuted = true;
     videoEl.muted = true;
-    setIsMuted(true);
     const playPromise = videoEl.play();
     if (playPromise && typeof playPromise.then === 'function') {
       playPromise
@@ -249,20 +243,6 @@ const HeaderVideoPlayer: React.FC<HeaderVideoPlayerProps> = ({
     return () => observer.disconnect();
   }, [isEditorMode, effectiveSourceType, safeDirectVideoUrl, props.pauseWhenOffscreen, shouldAutoplay, autoplayBlocked]);
 
-  const handleToggleSound = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    e.preventDefault();
-    const videoEl = videoRef.current;
-    const nextMuted = !isMuted;
-    setIsMuted(nextMuted);
-    if (videoEl) {
-      videoEl.muted = nextMuted;
-      if (!nextMuted && videoEl.paused) {
-        videoEl.play().catch(() => {});
-      }
-    }
-  };
-
   const handleManualPlay = (e: React.MouseEvent) => {
     e.stopPropagation();
     e.preventDefault();
@@ -276,7 +256,6 @@ const HeaderVideoPlayer: React.FC<HeaderVideoPlayerProps> = ({
       })
       .catch(() => {
         videoEl.muted = true;
-        setIsMuted(true);
         videoEl.play().catch(() => {});
       });
   };
@@ -285,9 +264,9 @@ const HeaderVideoPlayer: React.FC<HeaderVideoPlayerProps> = ({
     const embedSrc = buildSafeAutoplayEmbedUrl(
       safeEmbedBaseUrl,
       shouldAutoplay,
-      props.muted !== false,
+      shouldMute,
       props.loop !== false,
-      props.showControls === true
+      false
     );
     return (
       <div
@@ -361,10 +340,10 @@ const HeaderVideoPlayer: React.FC<HeaderVideoPlayerProps> = ({
         src={safeDirectVideoUrl}
         poster={safePosterUrl || undefined}
         autoPlay={shouldAutoplay}
-        muted={isMuted}
+        muted={shouldMute}
         loop={props.loop !== false}
         playsInline={props.playsInline !== false}
-        controls={props.showControls === true && !isEditorMode}
+        controls={false}
         preload={effectivePreload}
         aria-label={props.imageAlt || element.name || 'Header video'}
         onLoadedData={() => {
@@ -385,7 +364,7 @@ const HeaderVideoPlayer: React.FC<HeaderVideoPlayerProps> = ({
       />
 
       {/* Fallback Play button ONLY when autoplay failed/blocked OR autoplay is disabled */}
-      {!isEditorMode && (autoplayBlocked || (!shouldAutoplay && !isPlaying)) && !props.showControls && (
+      {!isEditorMode && (autoplayBlocked || (!shouldAutoplay && !isPlaying)) && (
         <button
           type="button"
           onClick={handleManualPlay}
@@ -396,20 +375,6 @@ const HeaderVideoPlayer: React.FC<HeaderVideoPlayerProps> = ({
           <span className="w-9 h-9 rounded-full bg-white/90 text-slate-900 flex items-center justify-center shadow-lg">
             <Play className="w-4 h-4 fill-current ml-0.5" />
           </span>
-        </button>
-      )}
-
-      {/* Minimal Mute / Unmute Audio Control */}
-      {props.showSoundToggle !== false && !isEditorMode && (
-        <button
-          type="button"
-          onClick={handleToggleSound}
-          data-testid={`header-video-sound-toggle-${element.id}`}
-          aria-label={isMuted ? 'Unmute header video' : 'Mute header video'}
-          title={isMuted ? 'Unmute sound' : 'Mute sound'}
-          className="absolute bottom-1.5 right-1.5 w-6 h-6 rounded-full bg-slate-950/70 hover:bg-slate-950/90 text-white flex items-center justify-center backdrop-blur-xs shadow-sm transition-opacity cursor-pointer z-10"
-        >
-          {isMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
         </button>
       )}
     </div>

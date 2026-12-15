@@ -1985,9 +1985,111 @@ export interface AuthorPhotoUploadResult {
   error?: string;
 }
 
+export const validateAuthorPhotoFile = (file: File): { valid: boolean; error?: string } => {
+  if (!file) {
+    return { valid: false, error: 'No author photo selected.' };
+  }
+
+  const validTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+  const ext = file.name.split('.').pop()?.toLowerCase() || '';
+  const validExts = ['jpg', 'jpeg', 'png', 'webp'];
+  const normalizedType = (file.type || '').toLowerCase();
+
+  if (!validTypes.includes(normalizedType) && !validExts.includes(ext)) {
+    return {
+      valid: false,
+      error: `Unsupported image format (${file.type || ext || 'unknown'}). Please select a JPG, JPEG, PNG, or WebP photo.`
+    };
+  }
+
+  const maxBytes = 10 * 1024 * 1024;
+  if (file.size > maxBytes) {
+    const sizeMb = (file.size / (1024 * 1024)).toFixed(2);
+    return {
+      valid: false,
+      error: `Photo is too large (${sizeMb} MB). Maximum allowed image size is 10.0 MB.`
+    };
+  }
+
+  return { valid: true };
+};
+
+const optimizeAuthorPhotoForStorage = async (
+  file: File,
+  maxDimension = 640
+): Promise<{ uploadPayload: Blob | File; contentType: string; ext: string }> => {
+  const rawExt = file.name.split('.').pop()?.toLowerCase() || 'jpg';
+  const defaultExt = rawExt === 'jpeg' ? 'jpg' : rawExt;
+  const defaultMime = file.type || (defaultExt === 'png' ? 'image/png' : defaultExt === 'webp' ? 'image/webp' : 'image/jpeg');
+
+  if (typeof document === 'undefined' || typeof Image === 'undefined' || typeof FileReader === 'undefined') {
+    return { uploadPayload: file, contentType: defaultMime, ext: defaultExt };
+  }
+
+  // Keep already-compact files crisp without re-encoding unless oversized
+  if (file.size <= 220 * 1024) {
+    return { uploadPayload: file, contentType: defaultMime, ext: defaultExt };
+  }
+
+  try {
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('Failed to read image file'));
+      reader.readAsDataURL(file);
+    });
+
+    const blob = await new Promise<Blob | null>((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        let width = img.naturalWidth || img.width;
+        let height = img.naturalHeight || img.height;
+        if (!width || !height) {
+          resolve(null);
+          return;
+        }
+        if (width > maxDimension || height > maxDimension) {
+          if (width > height) {
+            height = Math.round((height * maxDimension) / width);
+            width = maxDimension;
+          } else {
+            width = Math.round((width * maxDimension) / height);
+            height = maxDimension;
+          }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, width);
+        canvas.height = Math.max(1, height);
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(null);
+          return;
+        }
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(img, 0, 0, width, height);
+        const outMime = defaultMime === 'image/png' ? 'image/png' : defaultMime === 'image/webp' ? 'image/webp' : 'image/jpeg';
+        canvas.toBlob((outBlob) => resolve(outBlob), outMime, outMime === 'image/png' ? undefined : 0.88);
+      };
+      img.onerror = () => resolve(null);
+      img.src = dataUrl;
+    });
+
+    if (blob && blob.size > 0 && blob.size < file.size) {
+      const outType = blob.type || defaultMime;
+      const outExt = outType === 'image/png' ? 'png' : outType === 'image/webp' ? 'webp' : 'jpg';
+      return { uploadPayload: blob, contentType: outType, ext: outExt };
+    }
+  } catch {
+    // Fall back cleanly to original File upload
+  }
+
+  return { uploadPayload: file, contentType: defaultMime, ext: defaultExt };
+};
+
 /**
  * Uploads an author profile photo to Firebase Storage under website_assets/author-photos/
- * (permitted by storage.rules for verified Admin) with compact compressed Data URI fallback.
+ * (permitted by storage.rules for verified Admin) and saves its permanent download URL.
  */
 export const uploadAuthorProfilePhoto = async (
   file: File,
@@ -1995,7 +2097,7 @@ export const uploadAuthorProfilePhoto = async (
   onProgress?: (percent: number) => void
 ): Promise<AuthorPhotoUploadResult> => {
   onProgress?.(10);
-  const validation = validateLogoFile(file);
+  const validation = validateAuthorPhotoFile(file);
   if (!validation.valid) {
     return { success: false, error: validation.error || 'Invalid author image file.' };
   }
@@ -2011,10 +2113,10 @@ export const uploadAuthorProfilePhoto = async (
 
   const app = await getFirebaseAppAsync();
   const bucketName = resolveConfiguredStorageBucket();
-  const rawExt = file.name.split('.').pop()?.toLowerCase() || 'jpg';
-  const cleanExt = rawExt === 'jpeg' ? 'jpg' : rawExt;
   const safeId = (authorId || 'author').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 40);
-  const storagePath = `website_assets/author-photos/${safeId}_${Date.now()}.${cleanExt}`;
+
+  const optimized = await optimizeAuthorPhotoForStorage(file, 640);
+  const storagePath = `website_assets/author-photos/${safeId}_${Date.now()}.${optimized.ext}`;
 
   if (app && !isBucketRecentlyUnavailable(bucketName)) {
     try {
@@ -2022,14 +2124,15 @@ export const uploadAuthorProfilePhoto = async (
       const { getStorage, ref, uploadBytes, getDownloadURL } = await import('firebase/storage');
       const storage = getStorage(app, `gs://${bucketName}`);
       try {
-        storage.maxUploadRetryTime = 4500;
-        storage.maxOperationRetryTime = 4500;
+        storage.maxUploadRetryTime = 15000;
+        storage.maxOperationRetryTime = 15000;
       } catch {
         // ignore
       }
       const storageRef = ref(storage, storagePath);
       const metadata = {
-        contentType: file.type || `image/${cleanExt}`,
+        contentType: optimized.contentType,
+        cacheControl: 'public,max-age=31536000',
         customMetadata: {
           uploadedBy: currentUser.email || 'admin',
           authorId: safeId,
@@ -2037,16 +2140,17 @@ export const uploadAuthorProfilePhoto = async (
         }
       };
 
-      const uploadPromise = uploadBytes(storageRef, file, metadata);
+      const uploadPromise = uploadBytes(storageRef, optimized.uploadPayload, metadata);
       const timeoutPromise = new Promise<never>((_, reject) => {
         setTimeout(() => {
           const timeoutErr: any = new Error('Storage upload timed out.');
           timeoutErr.code = 'storage/timeout';
           reject(timeoutErr);
-        }, 4500);
+        }, 15000);
       });
 
       const uploadResult = await Promise.race([uploadPromise, timeoutPromise]);
+      onProgress?.(85);
       const url = await getDownloadURL(uploadResult.ref);
       onProgress?.(100);
       return { success: true, url, isFallbackDataUri: false };
@@ -2055,16 +2159,17 @@ export const uploadAuthorProfilePhoto = async (
     }
   }
 
+  // Only allow tiny avatar thumbnail fallback (<= 45 KB) if Storage bucket is unavailable; never store large Base64 in Firestore
   try {
     onProgress?.(70);
-    let candidate = await compressLogoFile(file, 256);
-    if (candidate.length > 90_000) {
-      candidate = await compressLogoFile(file, 180);
+    let candidate = await compressLogoFile(file, 160);
+    if (candidate.length > 45_000) {
+      candidate = await compressLogoFile(file, 112);
     }
-    if (candidate.length > 160_000) {
+    if (candidate.length > 55_000) {
       return {
         success: false,
-        error: 'Author photo exceeds safe document size limits. Please choose a smaller image.'
+        error: 'Could not upload to Firebase Storage and image cannot fit compact limits. Please check Firebase Storage connection and try again.'
       };
     }
     onProgress?.(100);
