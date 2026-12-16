@@ -63,9 +63,18 @@ import {
   resolveHeaderBackgroundOverlayRgba
 } from '../src/utils/appearanceUtils';
 import { HomeView } from '../src/views/HomeView';
+import { WebsiteHeader } from '../src/components/WebsiteHeader';
+import {
+  cloneElementsForClipboard,
+  deleteHeaderElements,
+  duplicateSelectedHeaderElements,
+  normalizeVisualHeaderDesignConfig,
+  pasteHeaderElements
+} from '../src/utils/headerDesignerUtils';
 import { AuthProvider } from '../src/context/AuthContext';
 import { WebsiteDesignProvider } from '../src/context/WebsiteDesignContext';
-import { BlogPost } from '../src/types/blog';
+import { LanguageProvider } from '../src/i18n/LanguageContext';
+import { BlogPost, DEFAULT_AI_BLOG_CATEGORIES } from '../src/types/blog';
 import { __resetAdsSettingsCacheForTests } from '../src/services/siteSettingsService';
 
 const EXACT_ONCLICK_POPUNDER =
@@ -1321,6 +1330,368 @@ async function testCloudflareHeaderMediaWorkerAndKvLifecycle(): Promise<void> {
   console.log('✓ 7. Cloudflare Header Media Worker, RS256 Firebase ID Token & HTTP KV replace/delete lifecycle verified');
 }
 
+function testHeaderNavigationScrollbarRemoval(): void {
+  const indexCssSrc = fs.readFileSync(path.resolve('src/index.css'), 'utf8');
+  assert.match(indexCssSrc, /\.header-nav-scroll\s*\{[\s\S]*?-ms-overflow-style:\s*none\s*!important;[\s\S]*?scrollbar-width:\s*none\s*!important;/);
+  assert.doesNotMatch(indexCssSrc, /\.header-nav-scroll\s*\{[^}]*scrollbar-color:/);
+  assert.match(indexCssSrc, /\.header-nav-scroll::-webkit-scrollbar/);
+  assert.match(indexCssSrc, /\.header-nav-scroll::-webkit-scrollbar-button/);
+  assert.match(indexCssSrc, /\.header-nav-scroll::-webkit-scrollbar-track/);
+  assert.match(indexCssSrc, /\.header-nav-scroll::-webkit-scrollbar-thumb/);
+  // Must stay strictly scoped to Header Navigation containers (no global * / html / body scrollbar suppression)
+  assert.doesNotMatch(indexCssSrc, /(?:^|[\s,{])(?:\*|html|body)::-webkit-scrollbar/m);
+
+  const headerSrc = fs.readFileSync(path.resolve('src/components/WebsiteHeader.tsx'), 'utf8');
+  assert.match(headerSrc, /overflow-x-auto overflow-y-hidden touch-pan-x header-nav-scroll/);
+  assert.doesNotMatch(headerSrc, /\bno-scrollbar\b/);
+
+  const rendererSrc = fs.readFileSync(path.resolve('src/components/HeaderElementRenderer.tsx'), 'utf8');
+  assert.match(rendererSrc, /const wrapOnDesktop = viewport === 'desktop' && bpLayout\.heightPx >= 64;/);
+  const navScrollMatches = rendererSrc.match(/header-nav-scroll/g) || [];
+  assert.ok(navScrollMatches.length >= 3, 'Both category_nav and menu header elements must use header-nav-scroll');
+  assert.doesNotMatch(rendererSrc, /\bno-scrollbar\b/);
+
+  const catMgrSrc = fs.readFileSync(path.resolve('src/components/CategoryAppearanceManager.tsx'), 'utf8');
+  assert.match(catMgrSrc, /overflow-x-auto overflow-y-hidden touch-pan-x header-nav-scroll/);
+  assert.doesNotMatch(catMgrSrc, /\bno-scrollbar\b/);
+
+  const blogViewSrc = fs.readFileSync(path.resolve('src/views/BlogView.tsx'), 'utf8');
+  assert.match(blogViewSrc, /header-nav-scroll/);
+  assert.doesNotMatch(blogViewSrc, /\bno-scrollbar\b/);
+
+  const renderedHeaderHtml = renderToString(
+    React.createElement(
+      LanguageProvider,
+      null,
+      React.createElement(
+        AuthProvider,
+        null,
+        React.createElement(
+          WebsiteDesignProvider,
+          null,
+          React.createElement(WebsiteHeader, {
+            currentPage: 'home',
+            onNavigate: () => undefined,
+            newsCategories: DEFAULT_AI_BLOG_CATEGORIES,
+            selectedCategory: 'All Categories'
+          })
+        )
+      )
+    )
+  );
+
+  const dom = new JSDOM(`<body>${renderedHeaderHtml}</body>`);
+  const navEl = dom.window.document.querySelector('nav[aria-label="News categories"]');
+  assert.ok(navEl, 'Header News categories nav must remain rendered');
+  const scrollContainer = navEl.parentElement;
+  assert.ok(scrollContainer, 'Header nav scroll wrapper must exist');
+  assert.equal(scrollContainer.classList.contains('header-nav-scroll'), true);
+  assert.equal(scrollContainer.classList.contains('overflow-x-auto'), true);
+  assert.equal(scrollContainer.classList.contains('overflow-y-hidden'), true);
+  assert.equal(scrollContainer.classList.contains('touch-pan-x'), true);
+  assert.equal(scrollContainer.classList.contains('no-scrollbar'), false);
+
+  const buttonTexts = Array.from(navEl.querySelectorAll('button')).map((b) => b.textContent?.trim());
+  for (const cat of DEFAULT_AI_BLOG_CATEGORIES) {
+    assert.ok(buttonTexts.includes(cat.name), `Category "${cat.name}" must remain accessible in Header nav`);
+  }
+
+  // Verify custom Visual Header Designer restores missing Hamburger Menu, Website Name ("ISEZERANO NEWS"), and Notification Bell without duplicating existing elements
+  const prevLs = (globalThis as any).localStorage;
+  try {
+    const partialDesignPayload = {
+      branding: { platformTitle: 'ISEZERANO NEWS', allNewsLabel: 'All Categories' },
+      headerDesigner: {
+        enabled: true,
+        rows: [
+          {
+            id: 'hdr_row_categories',
+            name: 'Empty Row',
+            enabled: true,
+            heightPx: { desktop: 52, tablet: 48, mobile: 48 },
+            visible: { desktop: true, tablet: true, mobile: true },
+            columns: [{ id: 'hdr_col_categories_main', widthPercent: 100 }]
+          },
+          {
+            id: 'hrow_cats',
+            name: 'Cat Row',
+            enabled: true,
+            heightPx: { desktop: 156, tablet: 52, mobile: 52 },
+            visible: { desktop: true, tablet: true, mobile: true },
+            columns: [{ id: 'hcol_cats', widthPercent: 100 }]
+          }
+        ],
+        elements: [
+          {
+            id: 'hdr_el_category_nav',
+            type: 'category_nav',
+            rowId: 'hrow_cats',
+            columnId: 'hcol_cats',
+            layout: {
+              desktop: { xPercent: 0, yPercent: 50, widthPercent: 100, heightPx: 76, visible: true },
+              tablet: { xPercent: 0, yPercent: 8, widthPercent: 100, heightPx: 40, visible: true },
+              mobile: { xPercent: 0, yPercent: 8, widthPercent: 100, heightPx: 40, visible: true }
+            }
+          }
+        ]
+      }
+    };
+    (globalThis as any).localStorage = {
+      getItem: (k: string) =>
+        k === 'isezerano_website_design' ? JSON.stringify(partialDesignPayload) : null,
+      setItem: () => undefined,
+      removeItem: () => undefined
+    };
+
+    const restoredHtml = renderToString(
+      React.createElement(
+        LanguageProvider,
+        null,
+        React.createElement(
+          AuthProvider,
+          null,
+          React.createElement(
+            WebsiteDesignProvider,
+            null,
+            React.createElement(WebsiteHeader, {
+              currentPage: 'home',
+              onNavigate: () => undefined,
+              newsCategories: DEFAULT_AI_BLOG_CATEGORIES,
+              selectedCategory: 'All Categories'
+            })
+          )
+        )
+      )
+    );
+    const restoredDom = new JSDOM(`<body>${restoredHtml}</body>`).window.document;
+    assert.ok(restoredDom.querySelector('[data-testid="website-custom-visual-header"]'));
+    // Partial Firestore headerDesigner auto-hydrates all 3 masthead items into editable Visual Header elements (zero duplicate restored topbar)
+    assert.equal(restoredDom.querySelector('[data-testid="website-header-restored-topbar"]'), null);
+    assert.ok(restoredDom.querySelector('[data-testid="public-header-el-hdr_el_hamburger"]'));
+    assert.ok(restoredDom.querySelector('[data-testid="public-header-el-hdr_el_site_title"]'));
+    assert.ok(restoredDom.querySelector('[data-testid="public-header-el-hdr_el_notification_bell"]'));
+    assert.equal(restoredDom.querySelectorAll('[data-testid="header-hamburger-button"]').length, 1);
+    assert.match(
+      restoredDom.querySelector('[data-testid="header-site-title-text-hdr_el_site_title"]')?.textContent || '',
+      /ISEZERANO NEWS/
+    );
+    assert.equal(
+      restoredDom.querySelectorAll('button[aria-label="News Alerts & Announcements"]').length,
+      1
+    );
+    assert.ok(restoredDom.querySelector('nav[aria-label="News categories"]'));
+
+    // Verify normalizeVisualHeaderDesignConfig auto-hydration + move/resize/duplicate/copy-paste/hide/delete lifecycle
+    const hydratedCfg = normalizeVisualHeaderDesignConfig(partialDesignPayload.headerDesigner as any, {
+      branding: partialDesignPayload.branding as any
+    });
+    assert.equal(hydratedCfg.mastheadElementsInitialized, true);
+    assert.equal(hydratedCfg.rows[0].id, 'hdr_row_categories');
+    assert.equal(hydratedCfg.rows[0].name, 'Main Masthead Row');
+    assert.ok(hydratedCfg.elements.some((el) => el.type === 'hamburger_menu' && el.rowId === 'hdr_row_categories'));
+    assert.ok(hydratedCfg.elements.some((el) => el.type === 'site_title' && el.rowId === 'hdr_row_categories'));
+    assert.ok(hydratedCfg.elements.some((el) => el.type === 'notification_bell' && el.rowId === 'hdr_row_categories'));
+    assert.ok(hydratedCfg.elements.some((el) => el.type === 'category_nav' && el.rowId === 'hrow_cats'));
+
+    // Duplicate + Copy/Paste
+    const dupRes = duplicateSelectedHeaderElements(hydratedCfg.elements, ['hdr_el_notification_bell']);
+    assert.equal(dupRes.duplicatedIds.length, 1);
+    const clip = cloneElementsForClipboard(hydratedCfg.elements, ['hdr_el_site_title']);
+    const pasteRes = pasteHeaderElements(dupRes.elements, clip, { targetRowId: 'hdr_row_categories', targetColumnId: 'hdr_col_categories_main' });
+    assert.equal(pasteRes.pastedIds.length, 1);
+
+    // Intentional deletion stays deleted across subsequent normalizations once mastheadElementsInitialized === true
+    const afterDeleteEls = deleteHeaderElements(hydratedCfg.elements, ['hdr_el_notification_bell']);
+    const reNormalizedAfterDelete = normalizeVisualHeaderDesignConfig({
+      ...hydratedCfg,
+      elements: afterDeleteEls
+    });
+    assert.equal(reNormalizedAfterDelete.elements.some((el) => el.type === 'notification_bell'), false);
+
+    // Intentional hide on desktop removes element cleanly WITHOUT triggering fallback restored topbar
+    const hiddenBellCfg = {
+      ...hydratedCfg,
+      elements: hydratedCfg.elements.map((el) =>
+        el.type === 'notification_bell'
+          ? { ...el, layout: { ...el.layout, desktop: { ...el.layout.desktop, visible: false } } }
+          : el.type === 'site_title'
+          ? { ...el, layout: { ...el.layout, desktop: { ...el.layout.desktop, xPercent: 18, yPercent: 20, widthPercent: 64, heightPx: 50 } } }
+          : el
+      )
+    };
+    (globalThis as any).localStorage = {
+      getItem: (k: string) =>
+        k === 'isezerano_website_design'
+          ? JSON.stringify({ branding: partialDesignPayload.branding, headerDesigner: hiddenBellCfg })
+          : null,
+      setItem: () => undefined,
+      removeItem: () => undefined
+    };
+    const hiddenBellHtml = renderToString(
+      React.createElement(
+        LanguageProvider,
+        null,
+        React.createElement(
+          AuthProvider,
+          null,
+          React.createElement(
+            WebsiteDesignProvider,
+            null,
+            React.createElement(WebsiteHeader, {
+              currentPage: 'home',
+              onNavigate: () => undefined,
+              newsCategories: DEFAULT_AI_BLOG_CATEGORIES,
+              selectedCategory: 'All Categories'
+            })
+          )
+        )
+      )
+    );
+    const hiddenBellDom = new JSDOM(`<body>${hiddenBellHtml}</body>`).window.document;
+    assert.equal(hiddenBellDom.querySelector('[data-testid="website-header-restored-topbar"]'), null);
+    assert.equal(hiddenBellDom.querySelectorAll('button[aria-label="News Alerts & Announcements"]').length, 0);
+    const movedTitleWrapper = hiddenBellDom.querySelector('[data-testid="public-header-el-hdr_el_site_title"]') as HTMLElement | null;
+    assert.ok(movedTitleWrapper);
+    assert.equal(movedTitleWrapper.style.left, '18%');
+    assert.equal(movedTitleWrapper.style.width, '64%');
+
+    // Full designer config with all 3 elements must NOT render duplicate restored topbar
+    const fullDesignPayload = {
+      branding: { platformTitle: 'ISEZERANO NEWS', allNewsLabel: 'All Categories' },
+      headerDesigner: {
+        enabled: true,
+        rows: [
+          {
+            id: 'r1',
+            name: 'Top',
+            enabled: true,
+            heightPx: { desktop: 78, tablet: 76, mobile: 68 },
+            visible: { desktop: true, tablet: true, mobile: true },
+            columns: [{ id: 'c1', widthPercent: 100 }]
+          }
+        ],
+        elements: [
+          {
+            id: 'e1',
+            type: 'hamburger_menu',
+            rowId: 'r1',
+            columnId: 'c1',
+            layout: {
+              desktop: { xPercent: 0, yPercent: 15, widthPercent: 5, heightPx: 42, visible: true },
+              tablet: { xPercent: 0, yPercent: 15, widthPercent: 7, heightPx: 42, visible: true },
+              mobile: { xPercent: 0, yPercent: 15, widthPercent: 11, heightPx: 38, visible: true }
+            }
+          },
+          {
+            id: 'e2',
+            type: 'site_title',
+            rowId: 'r1',
+            columnId: 'c1',
+            layout: {
+              desktop: { xPercent: 25, yPercent: 10, widthPercent: 50, heightPx: 50, visible: true },
+              tablet: { xPercent: 20, yPercent: 10, widthPercent: 60, heightPx: 50, visible: true },
+              mobile: { xPercent: 20, yPercent: 10, widthPercent: 60, heightPx: 48, visible: true }
+            }
+          },
+          {
+            id: 'e3',
+            type: 'notification_bell',
+            rowId: 'r1',
+            columnId: 'c1',
+            layout: {
+              desktop: { xPercent: 92, yPercent: 15, widthPercent: 8, heightPx: 42, visible: true },
+              tablet: { xPercent: 89, yPercent: 15, widthPercent: 11, heightPx: 42, visible: true },
+              mobile: { xPercent: 88, yPercent: 15, widthPercent: 11, heightPx: 38, visible: true }
+            }
+          }
+        ]
+      }
+    };
+    (globalThis as any).localStorage = {
+      getItem: (k: string) =>
+        k === 'isezerano_website_design' ? JSON.stringify(fullDesignPayload) : null,
+      setItem: () => undefined,
+      removeItem: () => undefined
+    };
+
+    const fullHtml = renderToString(
+      React.createElement(
+        LanguageProvider,
+        null,
+        React.createElement(
+          AuthProvider,
+          null,
+          React.createElement(
+            WebsiteDesignProvider,
+            null,
+            React.createElement(WebsiteHeader, {
+              currentPage: 'home',
+              onNavigate: () => undefined,
+              newsCategories: DEFAULT_AI_BLOG_CATEGORIES,
+              selectedCategory: 'All Categories'
+            })
+          )
+        )
+      )
+    );
+    const fullDom = new JSDOM(`<body>${fullHtml}</body>`).window.document;
+    assert.equal(fullDom.querySelector('[data-testid="website-header-restored-topbar"]'), null);
+    assert.equal(fullDom.querySelectorAll('button[aria-label="More sections menu"]').length, 1);
+    assert.equal(fullDom.querySelectorAll('button[aria-label="News Alerts & Announcements"]').length, 1);
+
+    const visualHeaderEl = restoredDom.querySelector('[data-testid="website-custom-visual-header"]');
+    assert.ok(
+      visualHeaderEl && !/\bsticky\b/.test(visualHeaderEl.getAttribute('class') || ''),
+      'Inner <header> must not duplicate sticky top-0 inside outer top-header-sticky-group'
+    );
+
+    // Standard header fallback (pre-hydration or visual header disabled) must also render centered 3-slot flex topbar
+    (globalThis as any).localStorage = {
+      getItem: () => null,
+      setItem: () => undefined,
+      removeItem: () => undefined
+    };
+    const standardHtml = renderToString(
+      React.createElement(
+        LanguageProvider,
+        null,
+        React.createElement(
+          AuthProvider,
+          null,
+          React.createElement(
+            WebsiteDesignProvider,
+            null,
+            React.createElement(WebsiteHeader, {
+              currentPage: 'home',
+              onNavigate: () => undefined,
+              newsCategories: DEFAULT_AI_BLOG_CATEGORIES,
+              selectedCategory: 'All Categories'
+            })
+          )
+        )
+      )
+    );
+    const standardDom = new JSDOM(`<body>${standardHtml}</body>`).window.document;
+    const standardTopbar = standardDom.querySelector('[data-testid="website-standard-topbar"]');
+    assert.ok(standardTopbar, 'Standard header must render balanced topbar');
+    const standardTopbarClass = standardTopbar.getAttribute('class') || '';
+    assert.match(standardTopbarClass, /\bflex\b/);
+    assert.match(standardTopbarClass, /\bitems-center\b/);
+    assert.match(standardTopbarClass, /\bjustify-between\b/);
+    assert.ok(!/\bhidden\b/.test(standardTopbarClass), 'Standard topbar must never hide');
+    assert.equal(standardDom.querySelectorAll('[data-testid="header-hamburger-button"]').length, 1);
+    assert.ok(standardDom.querySelector('[data-testid="standard-header-site-title"]'));
+    assert.equal(
+      standardDom.querySelectorAll('button[aria-label="News Alerts & Announcements"]').length,
+      1
+    );
+  } finally {
+    (globalThis as any).localStorage = prevLs;
+  }
+
+  console.log('✓ 8. Header Navigation Menu horizontal scrollbar suppression, editable masthead elements & zero-duplication verified');
+}
+
 async function run(): Promise<void> {
   testPopunderIsolationAndMonetagPreservation();
   await testRuntimeMonetagExecutionAndContainerPopunderBlocking();
@@ -1329,6 +1700,7 @@ async function run(): Promise<void> {
   await testOptInGlobalOnclickVsDomGuardAndLinkSafety();
   testAdsManagerSaveReloadNormalizationWithMonetag();
   await testCloudflareHeaderMediaWorkerAndKvLifecycle();
+  testHeaderNavigationScrollbarRemoval();
   console.log('\nALL HOMEPAGE IN-FEED ADS, MONETAG, CLOUDFLARE KV & SECURITY TESTS PASSED!');
 }
 

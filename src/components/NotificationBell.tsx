@@ -67,10 +67,14 @@ const getCachedAnnouncementsSync = (): PushAnnouncement[] => {
 
 interface NotificationBellProps {
   onSelectAnnouncement?: (announcement: PushAnnouncement) => void;
+  fillContainer?: boolean;
+  buttonStyle?: React.CSSProperties;
 }
 
 export const NotificationBell: React.FC<NotificationBellProps> = ({
-  onSelectAnnouncement
+  onSelectAnnouncement,
+  fillContainer = false,
+  buttonStyle
 }) => {
   const { user } = useAuth();
   const [announcements, setAnnouncements] = useState<PushAnnouncement[]>(() =>
@@ -231,35 +235,43 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
   const hasDeviceToken = Boolean(getSavedDeviceTokenSync());
 
   return (
-    <div className="relative" ref={dropdownRef}>
+    <div className={fillContainer ? 'relative w-full h-full flex items-center justify-center' : 'relative'} ref={dropdownRef}>
       {/* Notification Bell Button */}
       <button
         type="button"
+        data-testid="header-notification-bell-button"
         onClick={() => setIsOpen(!isOpen)}
         aria-label="News Alerts & Announcements"
         title="News Alerts & Announcements"
-        className="relative p-2 border transition-all cursor-pointer flex items-center justify-center hover:opacity-90"
+        className={
+          fillContainer
+            ? 'relative w-full h-full min-w-[36px] min-h-[36px] border transition-all cursor-pointer flex items-center justify-center hover:opacity-90'
+            : 'relative min-w-[44px] min-h-[44px] sm:min-w-[40px] sm:min-h-[40px] p-2 border transition-all cursor-pointer flex items-center justify-center hover:opacity-90'
+        }
         style={
           isOpen
             ? {
+                ...(buttonStyle || {}),
                 backgroundColor: 'var(--app-primary)',
                 color: 'var(--app-primary-btn-text)',
                 borderColor: 'var(--app-primary)',
-                borderRadius: 'var(--app-radius-btn)'
+                borderRadius: buttonStyle?.borderRadius || 'var(--app-radius-btn)'
               }
             : {
                 backgroundColor: 'var(--app-body-bg)',
                 color: 'var(--app-header-text)',
                 borderColor: 'var(--app-border-color)',
-                borderRadius: 'var(--app-radius-btn)'
+                borderRadius: 'var(--app-radius-btn)',
+                ...(buttonStyle || {})
               }
         }
       >
-        <Bell className="w-4 h-4 sm:w-5 sm:h-5" />
+        <Bell className="w-5 h-5 shrink-0" aria-hidden="true" />
 
         {unreadCount > 0 && (
           <span
-            className="absolute -top-1 -right-1 text-[10px] font-black w-4 h-4 sm:w-5 sm:h-5 rounded-full flex items-center justify-center shadow-md animate-pulse"
+            data-testid="notification-bell-unread-badge"
+            className="absolute -top-1 -right-1 z-10 text-[10px] font-black w-4 h-4 sm:w-5 sm:h-5 rounded-full flex items-center justify-center shadow-md animate-pulse"
             style={{ backgroundColor: 'var(--app-error-bg)', color: 'var(--app-error-text)' }}
           >
             {unreadCount > 9 ? '9+' : unreadCount}
@@ -270,7 +282,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
       {/* Dropdown Menu */}
       {isOpen && (
         <div
-          className="theme-modal-card absolute right-0 mt-2 w-80 sm:w-96 max-w-[calc(100vw-1rem)] max-h-[calc(100dvh-5.5rem)] overflow-y-auto shadow-2xl border py-3 z-50 animate-in fade-in zoom-in-95 duration-150 origin-top-right"
+          className="theme-modal-card absolute right-0 top-full mt-2 w-80 sm:w-96 max-w-[calc(100vw-1rem)] max-h-[calc(100dvh-5.5rem)] overflow-y-auto shadow-2xl border py-3 z-50 animate-in fade-in zoom-in-95 duration-150 origin-top-right"
           role="dialog"
         >
           {/* Header */}

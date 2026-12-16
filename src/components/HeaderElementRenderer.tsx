@@ -415,6 +415,7 @@ export interface HeaderElementRendererProps {
   viewport: HeaderDeviceViewport;
   previewWidthPx?: number;
   isEditorMode?: boolean;
+  hasSeparateLogoElement?: boolean;
   childElements?: HeaderDesignerElement[];
   renderChildWrapper?: (child: HeaderDesignerElement) => React.ReactNode;
   currentPage?: string;
@@ -432,6 +433,7 @@ export const HeaderElementRenderer: React.FC<HeaderElementRendererProps> = ({
   viewport,
   previewWidthPx,
   isEditorMode = false,
+  hasSeparateLogoElement = false,
   childElements = [],
   renderChildWrapper,
   currentPage = 'home',
@@ -564,10 +566,11 @@ export const HeaderElementRenderer: React.FC<HeaderElementRendererProps> = ({
   switch (type) {
     case 'hamburger_menu':
       return (
-        <div ref={menuRef} className="relative w-full h-full flex items-center justify-center">
+        <div ref={menuRef} className="relative w-full h-full flex items-center justify-center overflow-visible">
           <button
             type="button"
             disabled={isEditorMode}
+            data-testid={!isEditorMode ? 'header-hamburger-button' : undefined}
             onClick={() => {
               if (!isEditorMode) setIsMenuOpen((p) => !p);
             }}
@@ -576,8 +579,14 @@ export const HeaderElementRenderer: React.FC<HeaderElementRendererProps> = ({
             aria-expanded={isMenuOpen}
             style={{
               ...baseBoxStyle,
-              backgroundColor: isMenuOpen ? 'var(--app-primary)' : style.backgroundColor || 'var(--app-card-bg)',
-              color: isMenuOpen ? 'var(--app-primary-btn-text)' : style.textColor || 'var(--app-header-text)'
+              backgroundColor: isMenuOpen
+                ? 'var(--app-primary)'
+                : style.backgroundColor && style.backgroundColor !== 'transparent'
+                ? style.backgroundColor
+                : 'var(--app-card-bg)',
+              color: isMenuOpen
+                ? 'var(--app-primary-btn-text)'
+                : style.textColor || 'var(--app-header-text)'
             }}
             className={`w-full h-full flex items-center justify-center gap-1.5 transition-all ${
               isEditorMode ? 'pointer-events-none' : 'cursor-pointer hover:opacity-90'
@@ -669,7 +678,10 @@ export const HeaderElementRenderer: React.FC<HeaderElementRendererProps> = ({
                 </p>
                 <button
                   type="button"
+                  data-testid="language-dropdown-trigger"
                   onClick={() => setIsLangDropdownOpen((p) => !p)}
+                  aria-haspopup="menu"
+                  aria-expanded={isLangDropdownOpen}
                   style={{
                     backgroundColor: 'var(--app-body-bg)',
                     borderColor: 'var(--app-border-color)',
@@ -685,11 +697,19 @@ export const HeaderElementRenderer: React.FC<HeaderElementRendererProps> = ({
                   <ChevronDown className={`w-4 h-4 transition-transform ${isLangDropdownOpen ? 'rotate-180' : ''}`} />
                 </button>
                 {isLangDropdownOpen && (
-                  <div className="border shadow-lg overflow-hidden divide-y rounded-lg" style={{ borderColor: 'var(--app-border-color)' }}>
+                  <div
+                    data-testid="language-dropdown-menu"
+                    role="menu"
+                    aria-label="Language options"
+                    className="border shadow-lg overflow-hidden divide-y rounded-lg"
+                    style={{ borderColor: 'var(--app-border-color)' }}
+                  >
                     {languageOptions.map((opt) => (
                       <button
                         key={opt.code}
                         type="button"
+                        role="menuitemradio"
+                        aria-checked={language === opt.code}
                         onClick={() => {
                           setLanguage(opt.code);
                           setIsLangDropdownOpen(false);
@@ -782,12 +802,12 @@ export const HeaderElementRenderer: React.FC<HeaderElementRendererProps> = ({
         style.fontFamily ||
         typography?.websiteNameFontFamily ||
         "'Times New Roman', Times, Baskerville, Georgia, serif";
-      const rawTitleText = props.text || branding?.platformTitle || 'ISEZERANO ONLINE';
+      const rawTitleText = props.text || branding?.platformTitle || 'ISEZERANO NEWS';
       const allowWrap = props.allowWrap !== false || viewport === 'mobile';
       const effectiveVpWidth =
         previewWidthPx ||
         (typeof window !== 'undefined' ? window.innerWidth : viewport === 'mobile' ? 390 : 1200);
-      const containerPct = Math.max(25, bpLayout.widthPercent || 65);
+      const containerPct = Math.max(20, bpLayout.widthPercent || 65);
       const estimatedBoxWidthPx = Math.max(
         115,
         ((effectiveVpWidth - 20) * containerPct) / 100 - effectivePadding * 2
@@ -795,9 +815,35 @@ export const HeaderElementRenderer: React.FC<HeaderElementRendererProps> = ({
       const charFactor = Math.max(8, rawTitleText.length * 0.62);
       const adaptiveMobilePx = Math.floor((estimatedBoxWidthPx / charFactor) * 10) / 10;
       const adminMobileMaxPx = bpLayout.fontSizePx ?? 16;
-      const computedMobilePx = Math.max(10.5, Math.min(adminMobileMaxPx, Math.max(12, adaptiveMobilePx)));
+      const computedMobilePx = Math.max(
+        10.5,
+        bpLayout.fontSizePx !== undefined
+          ? Math.min(adminMobileMaxPx, Math.max(12, adaptiveMobilePx + 4))
+          : Math.min(18, Math.max(12, adaptiveMobilePx))
+      );
       const titleFontCss =
         viewport === 'mobile' ? `${computedMobilePx}px` : `${effectiveFontSize || 24}px`;
+
+      const inlineLogoUrl = sanitizeSafeColumnUrl(logoUrl, true);
+      const showInlineLogo =
+        props.showLogo !== false &&
+        !hasSeparateLogoElement &&
+        logoSettings?.showInHeader !== false &&
+        Boolean(inlineLogoUrl) &&
+        !logoError;
+
+      const justifyHorizontal =
+        effectiveTextAlign === 'center'
+          ? 'justify-center'
+          : effectiveTextAlign === 'right'
+          ? 'justify-end'
+          : 'justify-start';
+      const alignItemsClass =
+        effectiveTextAlign === 'center'
+          ? 'items-center'
+          : effectiveTextAlign === 'right'
+          ? 'items-end'
+          : 'items-start';
 
       const showDesc =
         props.showDescription !== false &&
@@ -813,67 +859,103 @@ export const HeaderElementRenderer: React.FC<HeaderElementRendererProps> = ({
         <div
           onClick={() => !isEditorMode && handleLinkAction(props.href || 'home')}
           style={{
-            ...baseBoxStyle,
-            justifyContent: 'center'
+            ...baseBoxStyle
           }}
-          className={`w-full min-h-full flex flex-col select-none ${
+          className={`w-full min-h-full flex items-center ${justifyHorizontal} gap-2 select-none ${
             allowWrap ? 'overflow-visible' : 'overflow-hidden'
           } ${isEditorMode ? 'pointer-events-none' : 'cursor-pointer'}`}
         >
-          {branding?.showWebsiteName !== false && (
+          {showInlineLogo && (
             <span
-              data-testid={`header-site-title-text-${element.id}`}
-              className={`font-extrabold tracking-tight block ${
-                allowWrap
-                  ? 'whitespace-normal break-words leading-[1.1]'
-                  : 'leading-tight truncate'
+              className={`shrink-0 overflow-hidden bg-white border shadow-2xs flex items-center justify-center ${
+                logoSettings?.borderRadius || 'rounded-full'
               }`}
               style={{
-                fontFamily: websiteNameFont,
-                fontSize: titleFontCss,
-                fontWeight: Number(style.fontWeight) || 800,
-                color: style.textColor || colors.headerText || '#0f172a',
-                textAlign: effectiveTextAlign
+                borderColor: 'var(--app-border-color)',
+                height: `${Math.min(Math.max(logoSettings?.displayHeight || 32, 24), Math.max(24, bpLayout.heightPx - 6))}px`,
+                width: `${Math.min(Math.max(logoSettings?.displayHeight || 32, 24), Math.max(24, bpLayout.heightPx - 6))}px`
               }}
             >
-              {rawTitleText}
+              <img
+                src={inlineLogoUrl}
+                alt={logoSettings?.altText || branding?.platformTitle || 'Website Logo'}
+                className={`w-full h-full ${logoSettings?.displayFit === 'contain' ? 'object-contain p-0.5' : 'object-cover'}`}
+                referrerPolicy="no-referrer"
+                onError={() => setLogoError(true)}
+              />
             </span>
           )}
-          {showSub && (
-            <span
-              className="font-semibold tracking-wider uppercase leading-none mt-0.5 text-[10px] sm:text-[11px] truncate block"
-              style={{
-                color: 'var(--app-nav-link-active)',
-                textAlign: effectiveTextAlign
-              }}
-            >
-              {props.subtitle || branding?.platformSubtitle}
-            </span>
-          )}
-          {showDesc && (
-            <span
-              className="text-[11px] leading-snug truncate block mt-0.5"
-              style={{
-                color: 'var(--app-muted-text)',
-                textAlign: effectiveTextAlign
-              }}
-            >
-              {branding?.websiteDescription}
-            </span>
-          )}
+          <div className={`min-w-0 max-w-full flex flex-col justify-center ${alignItemsClass}`}>
+            {branding?.showWebsiteName !== false && (
+              <span
+                data-testid={`header-site-title-text-${element.id}`}
+                className={`font-extrabold tracking-tight block max-w-full ${
+                  allowWrap
+                    ? 'whitespace-normal break-words leading-[1.1]'
+                    : 'leading-tight truncate'
+                }`}
+                style={{
+                  fontFamily: websiteNameFont,
+                  fontSize: titleFontCss,
+                  fontWeight: Number(style.fontWeight) || 800,
+                  color: style.textColor || typography?.websiteNameColor || colors.headerText || '#0f172a',
+                  textAlign: effectiveTextAlign
+                }}
+              >
+                {rawTitleText}
+              </span>
+            )}
+            {showSub && (
+              <span
+                className="font-semibold tracking-wider uppercase leading-none mt-0.5 text-[10px] sm:text-[11px] truncate block max-w-full"
+                style={{
+                  color: 'var(--app-nav-link-active)',
+                  textAlign: effectiveTextAlign
+                }}
+              >
+                {props.subtitle || branding?.platformSubtitle}
+              </span>
+            )}
+            {showDesc && (
+              <span
+                className="text-[11px] leading-snug truncate block mt-0.5 max-w-full"
+                style={{
+                  color: 'var(--app-muted-text)',
+                  textAlign: effectiveTextAlign
+                }}
+              >
+                {branding?.websiteDescription}
+              </span>
+            )}
+          </div>
         </div>
       );
     }
 
-    case 'category_nav':
+    case 'category_nav': {
+      const wrapOnDesktop = viewport === 'desktop' && bpLayout.heightPx >= 64;
+      const navScrollStyle = {
+        ...baseBoxStyle,
+        scrollbarWidth: 'none',
+        msOverflowStyle: 'none'
+      } as React.CSSProperties;
       return (
         <div
-          style={baseBoxStyle}
-          className={`w-full h-full flex items-center overflow-x-auto no-scrollbar ${
-            isEditorMode ? 'pointer-events-none' : ''
-          }`}
+          style={navScrollStyle}
+          className={`w-full h-full flex items-center ${
+            wrapOnDesktop
+              ? 'overflow-x-hidden overflow-y-auto header-nav-scroll'
+              : 'overflow-x-auto overflow-y-hidden touch-pan-x header-nav-scroll'
+          } ${isEditorMode ? 'pointer-events-none' : ''}`}
         >
-          <nav aria-label="News categories" className="flex items-center gap-2 sm:gap-3 min-w-max">
+          <nav
+            aria-label="News categories"
+            className={
+              wrapOnDesktop
+                ? 'flex flex-wrap items-center gap-x-2 gap-y-1.5 w-full min-w-0'
+                : 'flex items-center gap-2 sm:gap-3 min-w-max'
+            }
+          >
             <button
               type="button"
               disabled={isEditorMode}
@@ -913,18 +995,46 @@ export const HeaderElementRenderer: React.FC<HeaderElementRendererProps> = ({
           </nav>
         </div>
       );
+    }
 
-    case 'notification_bell':
+    case 'notification_bell': {
+      const bellJustify =
+        effectiveTextAlign === 'left'
+          ? 'justify-start'
+          : effectiveTextAlign === 'center'
+          ? 'justify-center'
+          : 'justify-end';
+      const customBellStyle: React.CSSProperties = {
+        ...(style.backgroundColor && style.backgroundColor !== 'transparent'
+          ? { backgroundColor: style.backgroundColor }
+          : {}),
+        ...(style.textColor ? { color: style.textColor } : {}),
+        borderWidth: `${style.borderWidthPx ?? 1}px`,
+        borderStyle: (style.borderWidthPx ?? 1) > 0 ? 'solid' : 'none',
+        ...(style.borderColor ? { borderColor: style.borderColor } : {}),
+        borderRadius: `${style.borderRadiusPx ?? 10}px`,
+        ...(effectivePadding ? { padding: `${effectivePadding}px` } : {}),
+        ...(baseBoxStyle.boxShadow ? { boxShadow: baseBoxStyle.boxShadow } : {})
+      };
       return (
         <div
-          style={baseBoxStyle}
-          className={`w-full h-full flex items-center justify-end ${
+          style={{
+            margin: baseBoxStyle.margin,
+            opacity: baseBoxStyle.opacity,
+            ...(baseBoxStyle.transform ? { transform: baseBoxStyle.transform } : {})
+          }}
+          className={`w-full h-full flex items-center ${bellJustify} overflow-visible ${
             isEditorMode ? 'pointer-events-none' : ''
           }`}
         >
-          <NotificationBell onSelectAnnouncement={onSelectAnnouncement} />
+          <NotificationBell
+            fillContainer
+            buttonStyle={customBellStyle}
+            onSelectAnnouncement={onSelectAnnouncement}
+          />
         </div>
       );
+    }
 
     case 'language_selector':
       return (
@@ -1045,8 +1155,12 @@ export const HeaderElementRenderer: React.FC<HeaderElementRendererProps> = ({
       return (
         <nav
           aria-label={element.name}
-          style={baseBoxStyle}
-          className={`w-full h-full flex items-center gap-3 overflow-x-auto no-scrollbar ${
+          style={{
+            ...baseBoxStyle,
+            scrollbarWidth: 'none',
+            msOverflowStyle: 'none'
+          } as React.CSSProperties}
+          className={`w-full h-full flex items-center gap-3 overflow-x-auto overflow-y-hidden touch-pan-x header-nav-scroll ${
             style.textAlign === 'center'
               ? 'justify-center'
               : style.textAlign === 'right'

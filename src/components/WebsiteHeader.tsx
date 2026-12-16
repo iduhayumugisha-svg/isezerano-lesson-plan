@@ -200,9 +200,9 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
   const websiteNameFont =
     typography?.websiteNameFontFamily || "'Times New Roman', Times, Baskerville, Georgia, serif";
   const websiteNameBaseSize = Math.min(Math.max(Number(typography?.websiteNameSize) || 26, 14), 48);
-  const rawBrandTitle = branding?.platformTitle || 'ISEZERANO ONLINE';
-  const mobileMinFontPx = rawBrandTitle.length >= 13 ? 11.5 : 13;
-  const websiteNameResponsiveSize = `clamp(${Math.min(mobileMinFontPx, websiteNameBaseSize)}px, 3.8vw, ${websiteNameBaseSize}px)`;
+  const rawBrandTitle = branding?.platformTitle || 'ISEZERANO NEWS';
+  const mobileMinFontPx = rawBrandTitle.length >= 22 ? 12 : 13.5;
+  const websiteNameResponsiveSize = `clamp(${Math.min(mobileMinFontPx, websiteNameBaseSize)}px, 4.1vw, ${websiteNameBaseSize}px)`;
   const websiteNameColor = typography?.websiteNameColor || colors.headerText || '#0f172a';
   const websiteNameCssColor = 'var(--app-website-name-color, ' + websiteNameColor + ')';
 
@@ -248,12 +248,315 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
       </div>
     ) : null;
 
+  const renderHamburgerControl = () => (
+    <div className="relative shrink-0" ref={menuRef}>
+      <button
+        type="button"
+        data-testid="header-hamburger-button"
+        onClick={() => setIsMenuOpen((prev) => !prev)}
+        aria-label="More sections menu"
+        aria-haspopup="menu"
+        aria-expanded={isMenuOpen}
+        title="Menu & Settings"
+        style={
+          isMenuOpen
+            ? {
+                backgroundColor: 'var(--app-primary)',
+                color: 'var(--app-primary-btn-text)',
+                borderColor: 'var(--app-primary)',
+                borderRadius: 'var(--app-radius-btn)'
+              }
+            : {
+                backgroundColor: 'var(--app-card-bg)',
+                color: 'var(--app-header-text)',
+                borderColor: 'var(--app-border-color)',
+                borderRadius: 'var(--app-radius-btn)'
+              }
+        }
+        className="min-w-[44px] min-h-[44px] sm:min-w-[40px] sm:min-h-[40px] px-2.5 py-2 border transition-all cursor-pointer flex items-center justify-center gap-1.5 hover:opacity-90"
+      >
+        <Menu className="w-5 h-5 shrink-0" aria-hidden="true" />
+        {isAdmin && (
+          <span
+            className="w-2 h-2 rounded-full bg-emerald-500 shrink-0"
+            title="Admin signed in"
+          />
+        )}
+      </button>
+
+      {isMenuOpen && (
+        <div
+          className="absolute left-0 mt-2 w-72 sm:w-80 max-w-[calc(100vw-2rem)] max-h-[calc(100dvh-5.5rem)] overflow-y-auto shadow-2xl border py-2 z-50"
+          style={{
+            backgroundColor: 'var(--app-card-bg)',
+            borderColor: 'var(--app-border-color)',
+            color: 'var(--app-body-text)',
+            borderRadius: 'var(--app-radius-card)'
+          }}
+          role="menu"
+        >
+          {/* Admin Session Badge (Only shown when Admin is authenticated) */}
+          {isAdmin && user && (
+            <div className="px-4 py-2.5 border-b border-slate-100 bg-slate-50/70 mb-1">
+              <div className="flex items-center space-x-2.5">
+                <div className="w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs shrink-0 border bg-amber-100 text-amber-900 border-amber-300">
+                  {user.displayName ? user.displayName.charAt(0).toUpperCase() : 'A'}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center space-x-1.5">
+                    <p className="text-xs font-bold text-slate-900 truncate">
+                      {user.displayName || user.email?.split('@')[0] || 'Administrator'}
+                    </p>
+                    <span className="text-[10px] px-1.5 py-0.2 rounded font-extrabold uppercase bg-amber-100 text-amber-900">
+                      Admin
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-500 truncate font-mono">
+                    {user.email}
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Quick Newsroom Sections */}
+          <div className="px-4 pt-2 pb-1">
+            <p
+              className="text-[10px] font-bold uppercase tracking-widest"
+              style={{ color: 'var(--app-muted-text)' }}
+            >
+              Sections &amp; Pages
+            </p>
+          </div>
+
+          <div className="px-1.5 py-0.5 space-y-0.5">
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => handleNavClick('home')}
+              style={
+                currentPage === 'home'
+                  ? { backgroundColor: 'var(--app-primary-soft)', color: 'var(--app-primary)', borderRadius: 'var(--app-radius-btn)' }
+                  : { color: 'var(--app-body-text)', borderRadius: 'var(--app-radius-btn)' }
+              }
+              className="w-full flex items-center justify-between px-3.5 py-2 text-xs font-bold transition-colors text-left cursor-pointer hover:opacity-85"
+            >
+              <span className="flex items-center space-x-3">
+                <Newspaper className="w-4 h-4 shrink-0" style={{ color: 'var(--app-primary)' }} />
+                <span>{allNewsLabel} (Front Page)</span>
+              </span>
+              <ChevronRight className="w-3.5 h-3.5 opacity-60" />
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => handleNavClick('about')}
+              style={
+                currentPage === 'about'
+                  ? { backgroundColor: 'var(--app-primary-soft)', color: 'var(--app-primary)', borderRadius: 'var(--app-radius-btn)' }
+                  : { color: 'var(--app-body-text)', borderRadius: 'var(--app-radius-btn)' }
+              }
+              className="w-full flex items-center justify-between px-3.5 py-2 text-xs font-semibold transition-colors text-left cursor-pointer hover:opacity-85"
+            >
+              <span className="flex items-center space-x-3">
+                <Info className="w-4 h-4 shrink-0" style={{ color: 'var(--app-muted-text)' }} />
+                <span>{t.navAbout || 'About Us'}</span>
+              </span>
+              <ChevronRight className="w-3.5 h-3.5 opacity-60" />
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => handleNavClick('contact')}
+              style={
+                currentPage === 'contact'
+                  ? { backgroundColor: 'var(--app-primary-soft)', color: 'var(--app-primary)', borderRadius: 'var(--app-radius-btn)' }
+                  : { color: 'var(--app-body-text)', borderRadius: 'var(--app-radius-btn)' }
+              }
+              className="w-full flex items-center justify-between px-3.5 py-2 text-xs font-semibold transition-colors text-left cursor-pointer hover:opacity-85"
+            >
+              <span className="flex items-center space-x-3">
+                <Mail className="w-4 h-4 shrink-0" style={{ color: 'var(--app-muted-text)' }} />
+                <span>{t.navContact || 'Contact Us'}</span>
+              </span>
+              <ChevronRight className="w-3.5 h-3.5 opacity-60" />
+            </button>
+          </div>
+
+          {/* Language / Translation Dropdown inside Hamburger Menu */}
+          <div className="my-1.5 border-t" style={{ borderColor: 'var(--app-border-color)' }} />
+          <div className="px-3.5 py-2 space-y-2" ref={langDropdownRef}>
+            <p
+              className="text-[10px] font-bold uppercase tracking-widest"
+              style={{ color: 'var(--app-muted-text)' }}
+            >
+              Language / Ururimi
+            </p>
+
+            <button
+              type="button"
+              data-testid="language-dropdown-trigger"
+              aria-haspopup="menu"
+              aria-expanded={isLangDropdownOpen}
+              aria-label={`Language selector: ${activeLanguageOption.label}`}
+              onClick={() => setIsLangDropdownOpen((prev) => !prev)}
+              style={{
+                backgroundColor: isLangDropdownOpen ? 'var(--app-primary-soft)' : 'var(--app-body-bg)',
+                borderColor: isLangDropdownOpen ? 'var(--app-primary)' : 'var(--app-border-color)',
+                color: 'var(--app-body-text)',
+                borderRadius: 'var(--app-radius-btn)'
+              }}
+              className="w-full min-h-[42px] px-3 py-2 border text-left transition-colors cursor-pointer flex items-center justify-between gap-2.5 focus-visible:outline-none"
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <span
+                  className="font-sans text-[17px] leading-none shrink-0 inline-flex items-center justify-center select-none"
+                  aria-hidden="true"
+                >
+                  {activeLanguageOption.flag}
+                </span>
+                <span className="text-xs font-bold truncate">
+                  {activeLanguageOption.label}
+                </span>
+              </span>
+              <ChevronDown
+                className={`w-4 h-4 shrink-0 transition-transform duration-200 ${
+                  isLangDropdownOpen ? 'rotate-180' : ''
+                }`}
+                style={{ color: isLangDropdownOpen ? 'var(--app-primary)' : 'var(--app-muted-text)' }}
+                aria-hidden="true"
+              />
+            </button>
+
+            {isLangDropdownOpen && (
+              <div
+                role="menu"
+                aria-label="Language selection"
+                data-testid="language-dropdown-menu"
+                style={{
+                  backgroundColor: 'var(--app-card-bg)',
+                  borderColor: 'var(--app-border-color)',
+                  borderRadius: 'var(--app-radius-btn)'
+                }}
+                className="border shadow-lg overflow-hidden divide-y"
+              >
+                {languageOptions.map((langOpt) => {
+                  const isSelectedLang = language === langOpt.code;
+                  return (
+                    <button
+                      key={langOpt.code}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={isSelectedLang}
+                      aria-label={`Switch language to ${langOpt.label}`}
+                      onClick={() => {
+                        setLanguage(langOpt.code);
+                        setIsLangDropdownOpen(false);
+                      }}
+                      style={{
+                        backgroundColor: isSelectedLang ? 'var(--app-primary-soft)' : 'var(--app-card-bg)',
+                        color: isSelectedLang ? 'var(--app-primary)' : 'var(--app-body-text)',
+                        borderColor: 'var(--app-border-color)'
+                      }}
+                      className={`w-full min-h-[44px] px-3 py-2.5 text-xs transition-colors cursor-pointer flex items-center justify-between gap-2.5 text-left hover:opacity-90 ${
+                        isSelectedLang ? 'font-bold' : 'font-semibold'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <span
+                          className="font-sans text-[17px] leading-none shrink-0 inline-flex items-center justify-center select-none"
+                          aria-hidden="true"
+                        >
+                          {langOpt.flag}
+                        </span>
+                        <span className="truncate">{langOpt.label}</span>
+                      </span>
+                      {isSelectedLang && (
+                        <Check className="w-4 h-4 shrink-0" style={{ color: 'var(--app-primary)' }} aria-hidden="true" />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Administrator Portal */}
+          <div className="my-1.5 border-t" style={{ borderColor: 'var(--app-border-color)' }} />
+          <div className="px-1.5 py-0.5 space-y-0.5">
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => handleNavClick('admin')}
+              style={
+                currentPage === 'admin'
+                  ? { backgroundColor: 'var(--app-primary-soft)', color: 'var(--app-primary)', borderRadius: 'var(--app-radius-btn)' }
+                  : { color: 'var(--app-body-text)', borderRadius: 'var(--app-radius-btn)' }
+              }
+              className="w-full flex items-center justify-between px-3.5 py-2.5 text-xs font-bold transition-colors text-left cursor-pointer hover:opacity-85"
+            >
+              <span className="flex items-center space-x-3">
+                <ShieldCheck className="w-4 h-4 shrink-0" style={{ color: 'var(--app-primary)' }} />
+                <span>{isAdmin ? 'Admin Dashboard' : 'Admin Portal'}</span>
+              </span>
+              <ChevronRight className="w-3.5 h-3.5 opacity-60" />
+            </button>
+          </div>
+
+          {/* Admin Sign Out */}
+          {isAdmin && user && (
+            <>
+              <div className="my-1 border-t" style={{ borderColor: 'var(--app-border-color)' }} />
+              <div className="px-1.5 py-0.5">
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={handleSignOut}
+                  className="w-full flex items-center space-x-3 px-3.5 py-2 text-xs font-semibold text-rose-600 hover:opacity-80 rounded-xl transition-colors text-left cursor-pointer"
+                >
+                  <LogOut className="w-4 h-4 text-rose-600" />
+                  <span>Sign Out</span>
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+
   if (headerDesigner?.enabled && Array.isArray(headerDesigner.rows) && headerDesigner.rows.length > 0) {
     const validElementIds = new Set(headerDesigner.elements.map((e) => e.id));
+    const visibleDesignerElements = headerDesigner.elements.filter((el) => {
+      if (el.layout[activeViewport]?.visible === false) return false;
+      const row = headerDesigner.rows.find((r) => r.id === el.rowId);
+      if (!row || !row.enabled || row.visible[activeViewport] === false) return false;
+      if (el.parentId) {
+        const parent = headerDesigner.elements.find((p) => p.id === el.parentId);
+        if (!parent || parent.layout[activeViewport]?.visible === false) return false;
+      }
+      if (el.type === 'video' && !hasValidHeaderVideoSource(el)) return false;
+      return true;
+    });
+    const configuredElements = headerDesigner.elements;
+    const hasDesignerHamburger = visibleDesignerElements.some((el) => el.type === 'hamburger_menu');
+    const hasDesignerLogo = visibleDesignerElements.some((el) => el.type === 'logo');
+    const hasDesignerSiteTitle = visibleDesignerElements.some((el) => el.type === 'site_title');
+    const hasDesignerNotificationBell = visibleDesignerElements.some(
+      (el) => el.type === 'notification_bell'
+    );
+    const needsRestoredTopBar =
+      headerDesigner.mastheadElementsInitialized !== true &&
+      (!configuredElements.some((el) => el.type === 'hamburger_menu') ||
+        !configuredElements.some((el) => el.type === 'site_title') ||
+        !configuredElements.some((el) => el.type === 'notification_bell'));
+
     return (
       <header
         data-testid="website-custom-visual-header"
-        className={`no-print ${headerDesigner.sticky ? 'sticky top-0' : 'relative'} z-40 shadow-2xs transition-colors backdrop-blur-md`}
+        className="no-print relative z-40 w-full shadow-2xs transition-colors backdrop-blur-md"
         style={{
           backgroundColor: headerDesigner.backgroundColor || 'var(--app-header-bg)',
           borderBottom: `${headerDesigner.borderBottomWidthPx ?? 1}px solid ${
@@ -267,8 +570,94 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
           className="isezerano-container-header w-full relative z-10"
           style={resolveHeaderCanvasContainerStyle(headerDesigner, activeViewport)}
         >
+          {needsRestoredTopBar && (
+            <div
+              data-testid="website-header-restored-topbar"
+              className="relative z-30 flex items-center justify-between gap-2 sm:gap-3 md:gap-4 min-h-[58px] sm:min-h-[68px] py-2 border-b w-full overflow-visible"
+              style={{
+                borderColor: headerDesigner.borderBottomColor || 'var(--app-header-border)'
+              }}
+            >
+              <div className="flex items-center justify-start shrink-0 min-w-[44px] sm:min-w-[40px]">
+                {!hasDesignerHamburger && renderHamburgerControl()}
+              </div>
+
+              <div className="flex-1 min-w-0 flex items-center justify-center px-1 sm:px-2">
+                {!hasDesignerSiteTitle && (
+                  <button
+                    type="button"
+                    onClick={() => handleNavClick('home')}
+                    data-testid="restored-header-site-title"
+                    className="group inline-flex items-center justify-center gap-1.5 sm:gap-2.5 text-center cursor-pointer select-none min-w-0 max-w-full focus-visible:outline-none"
+                    title={`${branding?.platformTitle || 'ISEZERANO NEWS'}${branding?.platformSubtitle ? ` – ${branding.platformSubtitle}` : ''}`}
+                  >
+                    {!hasDesignerLogo && logoSettings?.showInHeader !== false && logoUrl && !logoLoadError && (
+                      <span
+                        className={`shrink-0 overflow-hidden bg-white border shadow-2xs flex items-center justify-center ${logoSettings?.borderRadius || 'rounded-full'}`}
+                        style={{
+                          borderColor: 'var(--app-border-color)',
+                          height: `${Math.min(Math.max(logoSettings?.displayHeight || 28, 24), 38)}px`,
+                          width: `${Math.min(Math.max(logoSettings?.displayHeight || 28, 24), 38)}px`
+                        }}
+                      >
+                        <img
+                          src={logoUrl}
+                          alt={logoSettings?.altText || branding?.platformTitle || 'Website Logo'}
+                          className={`w-full h-full ${logoSettings?.displayFit === 'contain' ? 'object-contain p-0.5' : 'object-cover'}`}
+                          referrerPolicy="no-referrer"
+                          loading="eager"
+                          decoding="async"
+                          onError={() => setLogoLoadError(true)}
+                        />
+                      </span>
+                    )}
+                    <span className="flex flex-col items-center justify-center min-w-0 max-w-full">
+                      {branding?.showWebsiteName !== false && (
+                        <span
+                          className="font-extrabold tracking-tight transition-colors whitespace-normal break-words leading-[1.15] max-w-full"
+                          style={{
+                            fontFamily: websiteNameFont,
+                            fontSize: websiteNameResponsiveSize,
+                            color: websiteNameCssColor
+                          }}
+                        >
+                          {branding?.platformTitle || 'ISEZERANO NEWS'}
+                        </span>
+                      )}
+                      {branding?.platformSubtitle && (
+                        <span
+                          className="font-semibold tracking-wider uppercase leading-none mt-0.5 text-[10px] sm:text-xs truncate max-w-full"
+                          style={{ color: 'var(--app-nav-link-active)' }}
+                        >
+                          {branding.platformSubtitle}
+                        </span>
+                      )}
+                    </span>
+                  </button>
+                )}
+              </div>
+
+              <div
+                className="flex items-center justify-end shrink-0 min-w-[44px] sm:min-w-[40px]"
+                data-testid="restored-header-notification-bell"
+              >
+                {!hasDesignerNotificationBell && (
+                  <NotificationBell onSelectAnnouncement={onSelectAnnouncement} />
+                )}
+              </div>
+            </div>
+          )}
+
           {headerDesigner.rows.map((row) => {
             if (!row.enabled || row.visible[activeViewport] === false) return null;
+            const rowVisibleElementCount = headerDesigner.elements.filter(
+              (el) =>
+                el.rowId === row.id &&
+                (!el.parentId || !validElementIds.has(el.parentId)) &&
+                el.layout[activeViewport]?.visible !== false &&
+                !(el.type === 'video' && !hasValidHeaderVideoSource(el))
+            ).length;
+            if (needsRestoredTopBar && rowVisibleElementCount === 0) return null;
             const rowHeight = row.heightPx[activeViewport] ?? 78;
             return (
               <div
@@ -327,6 +716,7 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
                             <div
                               key={el.id}
                               data-testid={`public-header-el-${el.id}`}
+                              className="overflow-visible"
                               style={{
                                 position: 'absolute',
                                 left: `${bp.xPercent}%`,
@@ -343,6 +733,7 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
                                   typeof window !== 'undefined' ? window.innerWidth : undefined
                                 }
                                 isEditorMode={false}
+                                hasSeparateLogoElement={hasDesignerLogo}
                                 childElements={children}
                                 currentPage={currentPage}
                                 onNavigate={onNavigate}
@@ -371,7 +762,7 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
   return (
     <header
       data-testid="website-standard-header"
-      className="no-print sticky top-0 z-40 border-b shadow-2xs transition-colors backdrop-blur-md"
+      className="no-print relative z-40 w-full border-b shadow-2xs transition-colors backdrop-blur-md"
       style={{
         backgroundColor: 'var(--app-header-bg)',
         borderColor: 'var(--app-header-border)',
@@ -379,304 +770,33 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
       }}
     >
       {renderHeaderBackgroundLayer()}
-      <div className="isezerano-container-header max-w-7xl mx-auto px-2.5 sm:px-6 lg:px-8 relative z-10">
-        {/* TIER 1: FAR-LEFT HAMBURGER MENU & BRANDING AREA (LOGO LEFT -> WEBSITE NAME & DESCRIPTION) + UPPER-RIGHT UTILITIES */}
+      <div className="isezerano-container-header max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 relative z-10">
+        {/* TIER 1: BALANCED 3-SLOT FLEX MASTHEAD (LEFT HAMBURGER | CENTER LOGO & TITLE | RIGHT NOTIFICATION BELL) */}
         <div
-          className="flex items-center justify-between gap-1.5 sm:gap-3 min-h-[68px] py-1.5 sm:py-0 sm:min-h-[78px] border-b"
+          data-testid="website-standard-topbar"
+          className="relative z-30 flex items-center justify-between gap-2 sm:gap-3 md:gap-4 min-h-[58px] sm:min-h-[68px] py-2 border-b w-full overflow-visible"
           style={{ borderColor: 'var(--app-border-color)' }}
         >
-          {/* Far-Left Hamburger Menu (☰) + Branding Area */}
-          <div className="flex items-center gap-2 sm:gap-3.5 min-w-0 flex-1">
-            {/* Hamburger Menu (☰): Language, Site Pages, Admin Portal */}
-            <div className="relative shrink-0" ref={menuRef}>
-              <button
-                type="button"
-                onClick={() => setIsMenuOpen((prev) => !prev)}
-                aria-label="More sections menu"
-                aria-haspopup="menu"
-                aria-expanded={isMenuOpen}
-                title="Menu & Settings"
-                style={
-                  isMenuOpen
-                    ? {
-                        backgroundColor: 'var(--app-primary)',
-                        color: 'var(--app-primary-btn-text)',
-                        borderColor: 'var(--app-primary)',
-                        borderRadius: 'var(--app-radius-btn)'
-                      }
-                    : {
-                        backgroundColor: 'var(--app-card-bg)',
-                        color: 'var(--app-header-text)',
-                        borderColor: 'var(--app-border-color)',
-                        borderRadius: 'var(--app-radius-btn)'
-                      }
-                }
-                className="min-w-[44px] min-h-[44px] sm:min-w-[40px] sm:min-h-[40px] px-2.5 py-2 border transition-all cursor-pointer flex items-center justify-center gap-1.5 hover:opacity-90"
-              >
-                <Menu className="w-5 h-5 shrink-0" aria-hidden="true" />
-                {isAdmin && (
-                  <span
-                    className="w-2 h-2 rounded-full bg-emerald-500 shrink-0"
-                    title="Admin signed in"
-                  />
-                )}
-              </button>
+          {/* Left: Hamburger Menu */}
+          <div className="flex items-center justify-start shrink-0 min-w-[44px] sm:min-w-[40px]">
+            {renderHamburgerControl()}
+          </div>
 
-              {isMenuOpen && (
-                <div
-                  className="absolute left-0 mt-2 w-72 sm:w-80 max-w-[calc(100vw-2rem)] max-h-[calc(100dvh-5.5rem)] overflow-y-auto shadow-2xl border py-2 z-50"
-                  style={{
-                    backgroundColor: 'var(--app-card-bg)',
-                    borderColor: 'var(--app-border-color)',
-                    color: 'var(--app-body-text)',
-                    borderRadius: 'var(--app-radius-card)'
-                  }}
-                  role="menu"
-                >
-                  {/* Admin Session Badge (Only shown when Admin is authenticated) */}
-                  {isAdmin && user && (
-                    <div className="px-4 py-2.5 border-b border-slate-100 bg-slate-50/70 mb-1">
-                      <div className="flex items-center space-x-2.5">
-                        <div className="w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs shrink-0 border bg-amber-100 text-amber-900 border-amber-300">
-                          {user.displayName ? user.displayName.charAt(0).toUpperCase() : 'A'}
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center space-x-1.5">
-                            <p className="text-xs font-bold text-slate-900 truncate">
-                              {user.displayName || user.email?.split('@')[0] || 'Administrator'}
-                            </p>
-                            <span className="text-[10px] px-1.5 py-0.2 rounded font-extrabold uppercase bg-amber-100 text-amber-900">
-                              Admin
-                            </span>
-                          </div>
-                          <p className="text-[11px] text-slate-500 truncate font-mono">
-                            {user.email}
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Quick Newsroom Sections */}
-                  <div className="px-4 pt-2 pb-1">
-                    <p
-                      className="text-[10px] font-bold uppercase tracking-widest"
-                      style={{ color: 'var(--app-muted-text)' }}
-                    >
-                      Sections &amp; Pages
-                    </p>
-                  </div>
-
-                  <div className="px-1.5 py-0.5 space-y-0.5">
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => handleNavClick('home')}
-                      style={
-                        currentPage === 'home'
-                          ? { backgroundColor: 'var(--app-primary-soft)', color: 'var(--app-primary)', borderRadius: 'var(--app-radius-btn)' }
-                          : { color: 'var(--app-body-text)', borderRadius: 'var(--app-radius-btn)' }
-                      }
-                      className="w-full flex items-center justify-between px-3.5 py-2 text-xs font-bold transition-colors text-left cursor-pointer hover:opacity-85"
-                    >
-                      <span className="flex items-center space-x-3">
-                        <Newspaper className="w-4 h-4 shrink-0" style={{ color: 'var(--app-primary)' }} />
-                        <span>{allNewsLabel} (Front Page)</span>
-                      </span>
-                      <ChevronRight className="w-3.5 h-3.5 opacity-60" />
-                    </button>
-
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => handleNavClick('about')}
-                      style={
-                        currentPage === 'about'
-                          ? { backgroundColor: 'var(--app-primary-soft)', color: 'var(--app-primary)', borderRadius: 'var(--app-radius-btn)' }
-                          : { color: 'var(--app-body-text)', borderRadius: 'var(--app-radius-btn)' }
-                      }
-                      className="w-full flex items-center justify-between px-3.5 py-2 text-xs font-semibold transition-colors text-left cursor-pointer hover:opacity-85"
-                    >
-                      <span className="flex items-center space-x-3">
-                        <Info className="w-4 h-4 shrink-0" style={{ color: 'var(--app-muted-text)' }} />
-                        <span>{t.navAbout || 'About Us'}</span>
-                      </span>
-                      <ChevronRight className="w-3.5 h-3.5 opacity-60" />
-                    </button>
-
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => handleNavClick('contact')}
-                      style={
-                        currentPage === 'contact'
-                          ? { backgroundColor: 'var(--app-primary-soft)', color: 'var(--app-primary)', borderRadius: 'var(--app-radius-btn)' }
-                          : { color: 'var(--app-body-text)', borderRadius: 'var(--app-radius-btn)' }
-                      }
-                      className="w-full flex items-center justify-between px-3.5 py-2 text-xs font-semibold transition-colors text-left cursor-pointer hover:opacity-85"
-                    >
-                      <span className="flex items-center space-x-3">
-                        <Mail className="w-4 h-4 shrink-0" style={{ color: 'var(--app-muted-text)' }} />
-                        <span>{t.navContact || 'Contact Us'}</span>
-                      </span>
-                      <ChevronRight className="w-3.5 h-3.5 opacity-60" />
-                    </button>
-                  </div>
-
-                  {/* Language / Translation Dropdown inside Hamburger Menu */}
-                  <div className="my-1.5 border-t" style={{ borderColor: 'var(--app-border-color)' }} />
-                  <div className="px-3.5 py-2 space-y-2" ref={langDropdownRef}>
-                    <p
-                      className="text-[10px] font-bold uppercase tracking-widest"
-                      style={{ color: 'var(--app-muted-text)' }}
-                    >
-                      Language / Ururimi
-                    </p>
-
-                    <button
-                      type="button"
-                      data-testid="language-dropdown-trigger"
-                      aria-haspopup="menu"
-                      aria-expanded={isLangDropdownOpen}
-                      aria-label={`Language selector: ${activeLanguageOption.label}`}
-                      onClick={() => setIsLangDropdownOpen((prev) => !prev)}
-                      style={{
-                        backgroundColor: isLangDropdownOpen ? 'var(--app-primary-soft)' : 'var(--app-body-bg)',
-                        borderColor: isLangDropdownOpen ? 'var(--app-primary)' : 'var(--app-border-color)',
-                        color: 'var(--app-body-text)',
-                        borderRadius: 'var(--app-radius-btn)'
-                      }}
-                      className="w-full min-h-[42px] px-3 py-2 border text-left transition-colors cursor-pointer flex items-center justify-between gap-2.5 focus-visible:outline-none"
-                    >
-                      <span className="flex items-center gap-2.5 min-w-0">
-                        <span
-                          className="font-sans text-[17px] leading-none shrink-0 inline-flex items-center justify-center select-none"
-                          aria-hidden="true"
-                        >
-                          {activeLanguageOption.flag}
-                        </span>
-                        <span className="text-xs font-bold truncate">
-                          {activeLanguageOption.label}
-                        </span>
-                      </span>
-                      <ChevronDown
-                        className={`w-4 h-4 shrink-0 transition-transform duration-200 ${
-                          isLangDropdownOpen ? 'rotate-180' : ''
-                        }`}
-                        style={{ color: isLangDropdownOpen ? 'var(--app-primary)' : 'var(--app-muted-text)' }}
-                        aria-hidden="true"
-                      />
-                    </button>
-
-                    {isLangDropdownOpen && (
-                      <div
-                        role="menu"
-                        aria-label="Language selection"
-                        data-testid="language-dropdown-menu"
-                        style={{
-                          backgroundColor: 'var(--app-card-bg)',
-                          borderColor: 'var(--app-border-color)',
-                          borderRadius: 'var(--app-radius-btn)'
-                        }}
-                        className="border shadow-lg overflow-hidden divide-y"
-                      >
-                        {languageOptions.map((langOpt) => {
-                          const isSelectedLang = language === langOpt.code;
-                          return (
-                            <button
-                              key={langOpt.code}
-                              type="button"
-                              role="menuitemradio"
-                              aria-checked={isSelectedLang}
-                              aria-label={`Switch language to ${langOpt.label}`}
-                              onClick={() => {
-                                setLanguage(langOpt.code);
-                                setIsLangDropdownOpen(false);
-                              }}
-                              style={{
-                                backgroundColor: isSelectedLang ? 'var(--app-primary-soft)' : 'var(--app-card-bg)',
-                                color: isSelectedLang ? 'var(--app-primary)' : 'var(--app-body-text)',
-                                borderColor: 'var(--app-border-color)'
-                              }}
-                              className={`w-full min-h-[44px] px-3 py-2.5 text-xs transition-colors cursor-pointer flex items-center justify-between gap-2.5 text-left hover:opacity-90 ${
-                                isSelectedLang ? 'font-bold' : 'font-semibold'
-                              }`}
-                            >
-                              <span className="flex items-center gap-2.5 min-w-0">
-                                <span
-                                  className="font-sans text-[17px] leading-none shrink-0 inline-flex items-center justify-center select-none"
-                                  aria-hidden="true"
-                                >
-                                  {langOpt.flag}
-                                </span>
-                                <span className="truncate">{langOpt.label}</span>
-                              </span>
-                              {isSelectedLang && (
-                                <Check className="w-4 h-4 shrink-0" style={{ color: 'var(--app-primary)' }} aria-hidden="true" />
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Administrator Portal */}
-                  <div className="my-1.5 border-t" style={{ borderColor: 'var(--app-border-color)' }} />
-                  <div className="px-1.5 py-0.5 space-y-0.5">
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => handleNavClick('admin')}
-                      style={
-                        currentPage === 'admin'
-                          ? { backgroundColor: 'var(--app-primary-soft)', color: 'var(--app-primary)', borderRadius: 'var(--app-radius-btn)' }
-                          : { color: 'var(--app-body-text)', borderRadius: 'var(--app-radius-btn)' }
-                      }
-                      className="w-full flex items-center justify-between px-3.5 py-2.5 text-xs font-bold transition-colors text-left cursor-pointer hover:opacity-85"
-                    >
-                      <span className="flex items-center space-x-3">
-                        <ShieldCheck className="w-4 h-4 shrink-0" style={{ color: 'var(--app-primary)' }} />
-                        <span>{isAdmin ? 'Admin Dashboard' : 'Admin Portal'}</span>
-                      </span>
-                      <ChevronRight className="w-3.5 h-3.5 opacity-60" />
-                    </button>
-                  </div>
-
-                  {/* Admin Sign Out */}
-                  {isAdmin && user && (
-                    <>
-                      <div className="my-1 border-t" style={{ borderColor: 'var(--app-border-color)' }} />
-                      <div className="px-1.5 py-0.5">
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={handleSignOut}
-                          className="w-full flex items-center space-x-3 px-3.5 py-2 text-xs font-semibold text-rose-600 hover:opacity-80 rounded-xl transition-colors text-left cursor-pointer"
-                        >
-                          <LogOut className="w-4 h-4 text-rose-600" />
-                          <span>Sign Out</span>
-                        </button>
-                      </div>
-                    </>
-                  )}
-                </div>
-              )}
-            </div>
-
-            {/* Branding Area: Horizontal Logo FIRST, followed by Website Name & Description */}
-            <div
+          {/* Center: Website Logo & Name */}
+          <div className="flex-1 min-w-0 flex items-center justify-center px-1 sm:px-2">
+            <button
+              type="button"
               onClick={() => handleNavClick('home')}
-              className="flex items-center gap-2 sm:gap-3.5 cursor-pointer group select-none min-w-0 flex-1"
-              title={`${branding?.platformTitle || 'ISEZERANO ONLINE'}${branding?.platformSubtitle ? ` – ${branding.platformSubtitle}` : ''}`}
+              className="group inline-flex items-center justify-center gap-1.5 sm:gap-2.5 text-center cursor-pointer select-none min-w-0 max-w-full focus-visible:outline-none"
+              title={`${branding?.platformTitle || 'ISEZERANO NEWS'}${branding?.platformSubtitle ? ` – ${branding.platformSubtitle}` : ''}`}
             >
               {logoSettings?.showInHeader !== false && logoUrl && !logoLoadError && (
-                <div
-                  className={`shrink-0 overflow-hidden bg-white border shadow-2xs flex items-center justify-center max-w-[34px] max-h-[34px] sm:max-w-none sm:max-h-none ${logoSettings?.borderRadius || 'rounded-xl'}`}
+                <span
+                  className={`shrink-0 overflow-hidden bg-white border shadow-2xs flex items-center justify-center ${logoSettings?.borderRadius || 'rounded-full'}`}
                   style={{
                     borderColor: 'var(--app-border-color)',
-                    height: `${Math.min(Math.max(logoSettings?.displayHeight || 44, 32), 64)}px`,
-                    width: `${Math.min(Math.max(logoSettings?.displayHeight || 44, 32), 64)}px`
+                    height: `${Math.min(Math.max(logoSettings?.displayHeight || 28, 24), 38)}px`,
+                    width: `${Math.min(Math.max(logoSettings?.displayHeight || 28, 24), 38)}px`
                   }}
                 >
                   <img
@@ -688,26 +808,26 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
                     decoding="async"
                     onError={() => setLogoLoadError(true)}
                   />
-                </div>
+                </span>
               )}
 
-              <div className="flex flex-col justify-center min-w-0 flex-1">
+              <span className="flex flex-col items-center justify-center min-w-0 max-w-full">
                 {branding?.showWebsiteName !== false && (
                   <>
                     <span
                       data-testid="standard-header-site-title"
-                      className="font-extrabold tracking-tight transition-colors whitespace-normal break-words leading-[1.12]"
+                      className="font-extrabold tracking-tight transition-colors whitespace-normal break-words leading-[1.15] max-w-full"
                       style={{
                         fontFamily: websiteNameFont,
                         fontSize: websiteNameResponsiveSize,
                         color: websiteNameCssColor
                       }}
                     >
-                      {branding?.platformTitle || 'ISEZERANO ONLINE'}
+                      {branding?.platformTitle || 'ISEZERANO NEWS'}
                     </span>
                     {branding?.platformSubtitle && (
                       <span
-                        className="font-semibold tracking-wider uppercase leading-none mt-0.5 text-[11px] sm:text-xs truncate"
+                        className="font-semibold tracking-wider uppercase leading-none mt-0.5 text-[10px] sm:text-xs truncate max-w-full"
                         style={{ color: 'var(--app-nav-link-active)' }}
                       >
                         {branding.platformSubtitle}
@@ -717,7 +837,7 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
                 )}
                 {branding?.showWebsiteDescription !== false && branding?.websiteDescription?.trim() && (
                   <span
-                    className={`text-[11px] sm:text-xs leading-snug line-clamp-1 max-w-xl ${
+                    className={`text-[10px] sm:text-xs leading-snug line-clamp-1 max-w-xl ${
                       branding?.showWebsiteName !== false ? 'mt-0.5' : ''
                     }`}
                     style={{ color: 'var(--app-muted-text)' }}
@@ -725,19 +845,22 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
                     {branding.websiteDescription}
                   </span>
                 )}
-              </div>
-            </div>
+              </span>
+            </button>
           </div>
 
-          {/* Upper-Right Utilities: Notification Bell */}
-          <div className="flex items-center space-x-2 sm:space-x-2.5 shrink-0">
+          {/* Right: Notification Bell */}
+          <div className="flex items-center justify-end shrink-0 min-w-[44px] sm:min-w-[40px]">
             <NotificationBell onSelectAnnouncement={onSelectAnnouncement} />
           </div>
         </div>
 
         {/* TIER 2: NEWSPAPER CATEGORY NAVIGATION BAR (DYNAMICALLY LOADED FROM FIRESTORE) */}
-        <div className="flex items-center min-h-[48px] py-1.5 overflow-x-auto no-scrollbar">
-          <nav aria-label="News categories" className="flex items-center gap-2 sm:gap-3 min-w-max">
+        <div
+          style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' } as React.CSSProperties}
+          className="flex items-center min-h-[48px] py-1.5 overflow-x-auto overflow-y-hidden touch-pan-x header-nav-scroll"
+        >
+          <nav aria-label="News categories" className="flex items-center gap-2 sm:gap-2.5 min-w-max">
             <button
               type="button"
               onClick={() => handleCategoryClick('All Categories')}

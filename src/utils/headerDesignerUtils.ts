@@ -75,7 +75,7 @@ export const HEADER_ELEMENT_LIBRARY: HeaderLibraryItemMeta[] = [
   { type: 'image', label: 'Image', category: 'Content', description: 'Upload or pick custom photo, badge, or banner graphic' },
   { type: 'video', label: 'Video', category: 'Content', description: 'Autoplay muted looping MP4/WebM clip or embed video' },
   { type: 'logo', label: 'Logo', category: 'Core', description: 'Synced website logo with custom size & fit' },
-  { type: 'site_title', label: 'Website Title', category: 'Core', description: 'Platform name, subtitle & description block' },
+  { type: 'site_title', label: 'Website Name / Logo', category: 'Core', description: 'Editable site title, optional inline logo, subtitle & description' },
   { type: 'icon', label: 'Icon', category: 'Content', description: 'Crisp vector icon badge with custom color' },
   { type: 'nav_link', label: 'Navigation Link', category: 'Navigation', description: 'Single clickable internal or external link' },
   { type: 'menu', label: 'Menu', category: 'Navigation', description: 'Multi-link horizontal navigation bar' },
@@ -222,16 +222,16 @@ export const createDefaultHeaderDesignerConfig = (
       rowId: row1Id,
       columnId: row1Col1Id,
       locked: false,
-      zIndex: 10,
-      lockAspectRatio: true,
-      minWidthPercent: 4,
-      maxWidthPercent: 25,
-      minHeightPx: 32,
-      maxHeightPx: 72,
+      zIndex: 20,
+      lockAspectRatio: false,
+      minWidthPercent: 2,
+      maxWidthPercent: 50,
+      minHeightPx: 24,
+      maxHeightPx: 120,
       layout: {
         desktop: { xPercent: 0, yPercent: 22, widthPercent: 4.5, heightPx: 42, visible: true },
         tablet: { xPercent: 0, yPercent: 22, widthPercent: 6.5, heightPx: 42, visible: true },
-        mobile: { xPercent: 0, yPercent: 18, widthPercent: 10.5, heightPx: 38, visible: true }
+        mobile: { xPercent: 0, yPercent: 18, widthPercent: 10.5, heightPx: 44, visible: true }
       },
       style: createDefaultElementStyle({
         backgroundColor: cardBg,
@@ -277,17 +277,17 @@ export const createDefaultHeaderDesignerConfig = (
     },
     {
       id: 'hdr_el_site_title',
-      name: 'Website Name & Tagline',
+      name: 'Website Name / Logo',
       type: 'site_title',
       rowId: row1Id,
       columnId: row1Col1Id,
       locked: false,
-      zIndex: 11,
+      zIndex: 15,
       lockAspectRatio: false,
-      minWidthPercent: 16,
-      maxWidthPercent: 98,
-      minHeightPx: 32,
-      maxHeightPx: 120,
+      minWidthPercent: 8,
+      maxWidthPercent: 100,
+      minHeightPx: 24,
+      maxHeightPx: 160,
       layout: {
         desktop: { xPercent: 11.8, yPercent: 10, widthPercent: 34, heightPx: 60, visible: true },
         tablet: { xPercent: 16.5, yPercent: 10, widthPercent: 48, heightPx: 58, visible: true },
@@ -303,6 +303,7 @@ export const createDefaultHeaderDesignerConfig = (
       props: {
         showSubtitle: true,
         showDescription: true,
+        showLogo: true,
         allowWrap: true
       }
     },
@@ -313,20 +314,24 @@ export const createDefaultHeaderDesignerConfig = (
       rowId: row1Id,
       columnId: row1Col1Id,
       locked: false,
-      zIndex: 14,
+      zIndex: 22,
       lockAspectRatio: false,
-      minWidthPercent: 4,
-      maxWidthPercent: 30,
-      minHeightPx: 32,
-      maxHeightPx: 72,
+      minWidthPercent: 2,
+      maxWidthPercent: 50,
+      minHeightPx: 24,
+      maxHeightPx: 120,
       layout: {
-        desktop: { xPercent: 92, yPercent: 22, widthPercent: 8, heightPx: 42, visible: true },
-        tablet: { xPercent: 89, yPercent: 22, widthPercent: 11, heightPx: 42, visible: true },
-        mobile: { xPercent: 88.5, yPercent: 18, widthPercent: 11, heightPx: 38, visible: true }
+        desktop: { xPercent: 92, yPercent: 22, widthPercent: 8, heightPx: 42, visible: true, textAlign: 'right' },
+        tablet: { xPercent: 89, yPercent: 22, widthPercent: 11, heightPx: 42, visible: true, textAlign: 'right' },
+        mobile: { xPercent: 88.5, yPercent: 18, widthPercent: 11, heightPx: 44, visible: true, textAlign: 'right' }
       },
       style: createDefaultElementStyle({
         backgroundColor: 'transparent',
         textColor: headerText,
+        borderWidthPx: 1,
+        borderColor: '#e2e8f0',
+        borderRadiusPx: 10,
+        textAlign: 'right',
         paddingPx: 0
       }),
       props: {}
@@ -432,6 +437,7 @@ export const createDefaultHeaderDesignerConfig = (
     },
     rows,
     elements,
+    mastheadElementsInitialized: true,
     updatedAt: new Date().toISOString(),
     updatedBy: primaryColor ? 'system' : 'system'
   };
@@ -563,17 +569,22 @@ export const createHeaderElementFromType = (
       heightPx = 48;
       break;
     case 'site_title':
-      props = { showSubtitle: true, showDescription: true };
+      props = { showSubtitle: true, showDescription: false, showLogo: true, allowWrap: true };
       style = createDefaultElementStyle({
         textColor: '#0f172a',
         fontSizePx: 24,
         fontWeight: '800',
+        textAlign: 'center',
         paddingPx: 2
       });
-      widthD = 38;
-      widthT = 46;
-      widthM = 60;
-      heightPx = 56;
+      minWidthPercent = 8;
+      maxWidthPercent = 100;
+      minHeightPx = 24;
+      maxHeightPx = 160;
+      widthD = 42;
+      widthT = 54;
+      widthM = 68;
+      heightPx = 54;
       break;
     case 'icon':
       props = { iconName: 'Newspaper', href: 'home' };
@@ -660,9 +671,13 @@ export const createHeaderElementFromType = (
         borderRadiusPx: 10,
         paddingPx: 4
       });
+      minWidthPercent = 2;
+      maxWidthPercent = 50;
+      minHeightPx = 24;
+      maxHeightPx = 120;
       widthD = 4.5;
       widthT = 7;
-      widthM = 13;
+      widthM = 12.5;
       heightPx = 42;
       break;
     case 'language_selector':
@@ -683,10 +698,22 @@ export const createHeaderElementFromType = (
       heightPx = 36;
       break;
     case 'notification_bell':
-      style = createDefaultElementStyle({ textColor: '#0f172a', paddingPx: 0 });
-      widthD = 8;
-      widthT = 11;
-      widthM = 15;
+      style = createDefaultElementStyle({
+        backgroundColor: 'transparent',
+        textColor: '#0f172a',
+        borderWidthPx: 1,
+        borderColor: '#e2e8f0',
+        borderRadiusPx: 10,
+        textAlign: 'right',
+        paddingPx: 0
+      });
+      minWidthPercent = 2;
+      maxWidthPercent = 50;
+      minHeightPx = 24;
+      maxHeightPx = 120;
+      widthD = 4.5;
+      widthT = 7;
+      widthM = 12.5;
       heightPx = 42;
       break;
     case 'container':
@@ -1312,9 +1339,14 @@ export const applyMobileHeaderPreset = (
     };
   }
 
-  const mastheadRowId = config.rows[0]?.id || 'hdr_row_masthead';
-  const nextRows = config.rows.map((r, idx) => {
-    if (idx !== 0) return r;
+  const mastheadRowId =
+    config.elements.find(
+      (el) => el.type === 'site_title' || el.type === 'hamburger_menu' || el.type === 'notification_bell'
+    )?.rowId ||
+    config.rows[0]?.id ||
+    'hdr_row_masthead';
+  const nextRows = config.rows.map((r) => {
+    if (r.id !== mastheadRowId) return r;
     return {
       ...r,
       heightPx: {
@@ -1484,7 +1516,12 @@ export const applyMobileHeaderTuning = (
   config: VisualHeaderDesignConfig,
   tuning: MobileHeaderTuningInput
 ): VisualHeaderDesignConfig => {
-  const mastheadRowId = config.rows[0]?.id || 'hdr_row_masthead';
+  const mastheadRowId =
+    config.elements.find(
+      (el) => el.type === 'site_title' || el.type === 'hamburger_menu' || el.type === 'notification_bell'
+    )?.rowId ||
+    config.rows[0]?.id ||
+    'hdr_row_masthead';
   const nextElements = config.elements.map((el) => {
     if (el.rowId !== mastheadRowId) return el;
     const prevM = el.layout.mobile;
@@ -2066,6 +2103,7 @@ export const normalizeHeaderElement = (
     ...(typeof propsRaw.showDescription === 'boolean'
       ? { showDescription: propsRaw.showDescription }
       : {}),
+    ...(typeof propsRaw.showLogo === 'boolean' ? { showLogo: propsRaw.showLogo } : {}),
     ...(typeof propsRaw.showLanguageFlags === 'boolean'
       ? { showLanguageFlags: propsRaw.showLanguageFlags }
       : {}),
@@ -2076,6 +2114,10 @@ export const normalizeHeaderElement = (
       ? { buttonVariant: propsRaw.buttonVariant }
       : {})
   };
+
+  const resolvedMinW =
+    type === 'hamburger_menu' || type === 'notification_bell' ? Math.min(minW, 2) : minW;
+  const resolvedMaxW = Math.max(maxW, type === 'site_title' ? 100 : maxW);
 
   return {
     id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : createUniqueHeaderId('el'),
@@ -2090,14 +2132,14 @@ export const normalizeHeaderElement = (
     locked: Boolean(raw.locked),
     zIndex: Math.round(clampNumber(raw.zIndex, 1, 200, 10)),
     lockAspectRatio: Boolean(raw.lockAspectRatio),
-    minWidthPercent: minW,
-    maxWidthPercent: Math.max(maxW, type === 'site_title' ? 98 : maxW),
+    minWidthPercent: resolvedMinW,
+    maxWidthPercent: resolvedMaxW,
     minHeightPx: minH,
     maxHeightPx: maxH,
     layout: {
-      desktop: clampElementResponsiveLayout(raw.layout?.desktop, minW, Math.max(maxW, type === 'site_title' ? 98 : maxW), minH, maxH),
-      tablet: clampElementResponsiveLayout(raw.layout?.tablet, minW, Math.max(maxW, type === 'site_title' ? 98 : maxW), minH, maxH),
-      mobile: clampElementResponsiveLayout(raw.layout?.mobile, minW, Math.max(maxW, type === 'site_title' ? 98 : maxW), minH, maxH)
+      desktop: clampElementResponsiveLayout(raw.layout?.desktop, resolvedMinW, resolvedMaxW, minH, maxH),
+      tablet: clampElementResponsiveLayout(raw.layout?.tablet, resolvedMinW, resolvedMaxW, minH, maxH),
+      mobile: clampElementResponsiveLayout(raw.layout?.mobile, resolvedMinW, resolvedMaxW, minH, maxH)
     },
     style,
     props
@@ -2194,6 +2236,234 @@ export const normalizeVisualHeaderDesignConfig = (
     return el;
   });
 
+  // One-time hydration for legacy/partial Header Designer configs (e.g. only category_nav stored in Firestore)
+  // so Hamburger Menu, Website Name / Logo, and Notification Bell appear as independent editable elements.
+  // Once mastheadElementsInitialized === true, intentional deletions or per-viewport hides are strictly respected.
+  let finalRows = rows;
+  let finalElements = sanitizedElements;
+  if (raw.mastheadElementsInitialized !== true) {
+    const missingHamburger = !finalElements.some((el) => el.type === 'hamburger_menu');
+    const missingSiteTitle = !finalElements.some((el) => el.type === 'site_title');
+    const missingNotificationBell = !finalElements.some((el) => el.type === 'notification_bell');
+
+    if (missingHamburger || missingSiteTitle || missingNotificationBell) {
+      const firstRow = finalRows[0];
+      const firstRowHasMasthead = finalElements.some(
+        (el) =>
+          el.rowId === firstRow.id &&
+          (el.type === 'hamburger_menu' ||
+            el.type === 'site_title' ||
+            el.type === 'notification_bell' ||
+            el.type === 'logo')
+      );
+      const firstRowIsEmpty = !finalElements.some((el) => el.rowId === firstRow.id);
+
+      let targetRowId = firstRow.id;
+      let targetColId = firstRow.columns[0].id;
+
+      if (firstRowIsEmpty || firstRowHasMasthead) {
+        finalRows = finalRows.map((row, idx) => {
+          if (idx !== 0) return row;
+          const shouldRename =
+            firstRowIsEmpty &&
+            (row.name === 'Category Navigation Row' || row.name === 'Empty Row' || row.name === 'Header Section 1');
+          return {
+            ...row,
+            name: shouldRename ? 'Main Masthead Row' : row.name,
+            enabled: true,
+            visible: { desktop: true, tablet: true, mobile: true },
+            heightPx: {
+              desktop: Math.max(row.heightPx.desktop, 74),
+              tablet: Math.max(row.heightPx.tablet, 66),
+              mobile: Math.max(row.heightPx.mobile, 58)
+            },
+            columns: row.columns.map((c, cIdx) =>
+              cIdx === 0 ? { ...c, minHeightPx: Math.max(c.minHeightPx, 58) } : c
+            )
+          };
+        });
+      } else if (finalRows.length < MAX_HEADER_ROWS) {
+        const mastheadRowId = validRowIds.has('hdr_row_masthead')
+          ? createUniqueHeaderId('hdr_row_masthead')
+          : 'hdr_row_masthead';
+        const mastheadColId = 'hdr_col_masthead_main';
+        const headerBorder = sanitizeColorOrTransparent(
+          designSettings?.colors?.headerBorder || designSettings?.colors?.borderColor,
+          '#e2e8f0'
+        );
+        const newMastheadRow: HeaderDesignerRow = {
+          id: mastheadRowId,
+          name: 'Main Masthead Row',
+          enabled: true,
+          backgroundColor: 'transparent',
+          borderBottomColor: headerBorder === 'transparent' ? '#e2e8f0' : headerBorder,
+          borderBottomWidthPx: 1,
+          columnGapPx: 12,
+          stackOnMobile: false,
+          paddingX: { desktop: 0, tablet: 0, mobile: 0 },
+          paddingY: { desktop: 0, tablet: 0, mobile: 0 },
+          heightPx: { desktop: 78, tablet: 68, mobile: 60 },
+          visible: { desktop: true, tablet: true, mobile: true },
+          columns: [
+            createDefaultHeaderColumn({
+              id: mastheadColId,
+              name: 'Masthead Canvas',
+              widthPercent: 100,
+              minHeightPx: 58
+            })
+          ]
+        };
+        finalRows = [newMastheadRow, ...finalRows];
+        targetRowId = mastheadRowId;
+        targetColId = mastheadColId;
+      }
+
+      const usedIds = new Set(finalElements.map((e) => e.id));
+      const pickMastheadId = (preferred: string): string => {
+        if (!usedIds.has(preferred)) {
+          usedIds.add(preferred);
+          return preferred;
+        }
+        const generated = createUniqueHeaderId('el');
+        usedIds.add(generated);
+        return generated;
+      };
+
+      const headerText = sanitizeHexColor(designSettings?.colors?.headerText, '#0f172a');
+      const cardBg = sanitizeHexColor(designSettings?.colors?.cardBg, '#ffffff');
+      const borderColor = sanitizeColorOrTransparent(
+        designSettings?.colors?.headerBorder || designSettings?.colors?.borderColor,
+        '#e2e8f0'
+      );
+      const seededMasthead: HeaderDesignerElement[] = [];
+
+      if (missingHamburger) {
+        seededMasthead.push({
+          id: pickMastheadId('hdr_el_hamburger'),
+          name: 'Menu Button (☰)',
+          type: 'hamburger_menu',
+          rowId: targetRowId,
+          columnId: targetColId,
+          locked: false,
+          zIndex: 20,
+          lockAspectRatio: false,
+          minWidthPercent: 2,
+          maxWidthPercent: 50,
+          minHeightPx: 24,
+          maxHeightPx: 120,
+          layout: {
+            desktop: { xPercent: 0, yPercent: 22, widthPercent: 4, heightPx: 42, visible: true },
+            tablet: { xPercent: 0, yPercent: 18, widthPercent: 6.5, heightPx: 42, visible: true },
+            mobile: { xPercent: 0, yPercent: 12, widthPercent: 12.5, heightPx: 44, visible: true }
+          },
+          style: createDefaultElementStyle({
+            backgroundColor: cardBg,
+            textColor: headerText,
+            borderWidthPx: 1,
+            borderColor,
+            borderRadiusPx: 10,
+            paddingPx: 4
+          }),
+          props: { text: 'Menu' }
+        });
+      }
+
+      if (missingSiteTitle) {
+        const hasLogoEl = finalElements.some((el) => el.type === 'logo');
+        seededMasthead.push({
+          id: pickMastheadId('hdr_el_site_title'),
+          name: 'Website Name / Logo',
+          type: 'site_title',
+          rowId: targetRowId,
+          columnId: targetColId,
+          locked: false,
+          zIndex: 15,
+          lockAspectRatio: false,
+          minWidthPercent: 8,
+          maxWidthPercent: 100,
+          minHeightPx: 24,
+          maxHeightPx: 160,
+          layout: {
+            desktop: {
+              xPercent: hasLogoEl ? 14 : 20,
+              yPercent: 14,
+              widthPercent: hasLogoEl ? 58 : 60,
+              heightPx: 54,
+              visible: true,
+              textAlign: 'center'
+            },
+            tablet: {
+              xPercent: hasLogoEl ? 18 : 16,
+              yPercent: 12,
+              widthPercent: hasLogoEl ? 64 : 68,
+              heightPx: 48,
+              visible: true,
+              textAlign: 'center'
+            },
+            mobile: {
+              xPercent: 15,
+              yPercent: 10,
+              widthPercent: 70,
+              heightPx: 46,
+              visible: true,
+              fontSizePx: 16,
+              textAlign: 'center',
+              paddingPx: 2
+            }
+          },
+          style: createDefaultElementStyle({
+            backgroundColor: 'transparent',
+            textColor: designSettings?.typography?.websiteNameColor || headerText,
+            fontSizePx: clampNumber(designSettings?.typography?.websiteNameSize, 14, 48, 26),
+            fontWeight: '800',
+            textAlign: 'center',
+            paddingPx: 2
+          }),
+          props: {
+            showSubtitle: true,
+            showDescription: false,
+            showLogo: true,
+            allowWrap: true
+          }
+        });
+      }
+
+      if (missingNotificationBell) {
+        seededMasthead.push({
+          id: pickMastheadId('hdr_el_notification_bell'),
+          name: 'Notification Bell',
+          type: 'notification_bell',
+          rowId: targetRowId,
+          columnId: targetColId,
+          locked: false,
+          zIndex: 22,
+          lockAspectRatio: false,
+          minWidthPercent: 2,
+          maxWidthPercent: 50,
+          minHeightPx: 24,
+          maxHeightPx: 120,
+          layout: {
+            desktop: { xPercent: 96, yPercent: 22, widthPercent: 4, heightPx: 42, visible: true, textAlign: 'right' },
+            tablet: { xPercent: 93.5, yPercent: 18, widthPercent: 6.5, heightPx: 42, visible: true, textAlign: 'right' },
+            mobile: { xPercent: 87.5, yPercent: 12, widthPercent: 12.5, heightPx: 44, visible: true, textAlign: 'right' }
+          },
+          style: createDefaultElementStyle({
+            backgroundColor: 'transparent',
+            textColor: headerText,
+            borderWidthPx: 1,
+            borderColor,
+            borderRadiusPx: 10,
+            textAlign: 'right',
+            paddingPx: 0
+          }),
+          props: {}
+        });
+      }
+
+      finalElements = [...seededMasthead, ...finalElements].slice(0, MAX_HEADER_ELEMENTS);
+    }
+  }
+
   const mobileLayoutMode: MobileHeaderLayoutMode =
     raw.mobileLayoutMode === 'two-row' || raw.mobileLayoutMode === 'custom'
       ? raw.mobileLayoutMode
@@ -2214,8 +2484,9 @@ export const normalizeVisualHeaderDesignConfig = (
       tablet: normalizeCanvasBp(raw.canvas?.tablet, fallback.canvas.tablet, false),
       mobile: normalizeCanvasBp(raw.canvas?.mobile, fallback.canvas.mobile, true)
     },
-    rows,
-    elements: sanitizedElements,
+    rows: finalRows,
+    elements: finalElements,
+    mastheadElementsInitialized: true,
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : fallback.updatedAt,
     updatedBy: typeof raw.updatedBy === 'string' ? raw.updatedBy : fallback.updatedBy
   };

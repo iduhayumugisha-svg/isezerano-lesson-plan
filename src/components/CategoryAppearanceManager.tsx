@@ -698,7 +698,7 @@ export const CategoryAppearanceManager: React.FC = () => {
             </span>
             <span className="text-[10px] uppercase tracking-wider">Category Bar Preview</span>
           </div>
-          <div className="px-4 min-h-[48px] py-1.5 flex items-center overflow-x-auto no-scrollbar">
+          <div className="px-4 min-h-[48px] py-1.5 flex items-center overflow-x-auto overflow-y-hidden touch-pan-x header-nav-scroll">
             <div className="flex items-center gap-2 sm:gap-3 min-w-max">
               {editableCategoryItems.map((item) => {
                 const isActive = previewSelectedKey === item.key;

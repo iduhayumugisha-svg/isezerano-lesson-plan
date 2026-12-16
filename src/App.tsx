@@ -96,7 +96,8 @@ const getBlogSlugFromUrl = (): string | null => {
 
 function AppContent() {
   const { user, isAdmin, signOutUser, ensureAuthSession } = useAuth();
-  const { branding, logoUrl } = useWebsiteDesign();
+  const { branding, logoUrl, headerDesigner } = useWebsiteDesign();
+  const isHeaderSticky = headerDesigner?.enabled ? Boolean(headerDesigner.sticky) : true;
 
   // Route state initialized from browser URL
   const [currentPage, setCurrentPage] = useState<AppPage>(() => getPageFromUrl());
@@ -317,7 +318,7 @@ function AppContent() {
       {/* 1. Unified Sticky Top Area: Global Newspaper Header */}
       <div
         data-testid="top-header-sticky-group"
-        className="sticky top-0 z-40 w-full"
+        className={`${isHeaderSticky ? 'sticky top-0' : 'relative'} z-40 w-full`}
       >
         <WebsiteHeader
           currentPage={currentPage}

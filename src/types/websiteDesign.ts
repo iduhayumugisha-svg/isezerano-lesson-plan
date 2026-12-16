@@ -479,6 +479,7 @@ export interface HeaderElementProps {
   menuLinks?: HeaderMenuLinkEntry[];
   showSubtitle?: boolean;
   showDescription?: boolean;
+  showLogo?: boolean;
   showLanguageFlags?: boolean;
   adLabel?: string;
   buttonVariant?: 'primary' | 'secondary' | 'outline';
@@ -552,6 +553,7 @@ export interface VisualHeaderDesignConfig {
   canvas: Record<HeaderDeviceViewport, HeaderCanvasBreakpointConfig>;
   rows: HeaderDesignerRow[];
   elements: HeaderDesignerElement[];
+  mastheadElementsInitialized?: boolean;
   updatedAt?: string;
   updatedBy?: string;
 }

@@ -317,3 +317,35 @@
   }
 }
 
+/* ==================== HEADER NAVIGATION SCROLLBAR SUPPRESSION ==================== */
+/* Strictly scoped to Header Navigation containers so page/article/modal scrollbars remain untouched */
+.header-nav-scroll {
+  -ms-overflow-style: none !important;
+  scrollbar-width: none !important;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+}
+
+.header-nav-scroll::-webkit-scrollbar,
+.header-nav-scroll::-webkit-scrollbar-button,
+.header-nav-scroll::-webkit-scrollbar-button:start:decrement,
+.header-nav-scroll::-webkit-scrollbar-button:end:increment,
+.header-nav-scroll::-webkit-scrollbar-button:horizontal:decrement,
+.header-nav-scroll::-webkit-scrollbar-button:horizontal:increment,
+.header-nav-scroll::-webkit-scrollbar-track,
+.header-nav-scroll::-webkit-scrollbar-track-piece,
+.header-nav-scroll::-webkit-scrollbar-thumb,
+.header-nav-scroll::-webkit-scrollbar-corner,
+.header-nav-scroll::-webkit-resizer {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  background: transparent !important;
+  border: 0 !important;
+  appearance: none !important;
+  -webkit-appearance: none !important;
+}
+
+

@@ -162,9 +162,13 @@ export const VisualHeaderDesigner: React.FC = () => {
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
 
   const [viewport, setViewport] = useState<HeaderDeviceViewport>('desktop');
-  const [selectedElementIds, setSelectedElementIds] = useState<string[]>(() =>
-    config.elements[1] ? [config.elements[1].id] : []
-  );
+  const [selectedElementIds, setSelectedElementIds] = useState<string[]>(() => {
+    const preferred =
+      config.elements.find((e) => e.type === 'site_title') ||
+      config.elements[1] ||
+      config.elements[0];
+    return preferred ? [preferred.id] : [];
+  });
   const [selectedRowId, setSelectedRowId] = useState<string | null>(
     () => config.rows[0]?.id || null
   );
@@ -1836,12 +1840,15 @@ export const VisualHeaderDesigner: React.FC = () => {
             className="w-full h-full px-2 py-1 text-xs font-semibold border-2 border-teal-600 rounded bg-white text-slate-900 shadow-md outline-none"
           />
         ) : (
-          <div className="w-full h-full" ref={(node) => { if (el.type === 'container') containerRefs.current[el.id] = node; }}>
+          <div className="w-full h-full overflow-visible" ref={(node) => { if (el.type === 'container') containerRefs.current[el.id] = node; }}>
             <HeaderElementRenderer
               element={el}
               viewport={viewport}
               previewWidthPx={activeViewportPreviewWidth}
               isEditorMode={!isCleanPreview}
+              hasSeparateLogoElement={config.elements.some(
+                (item) => item.type === 'logo' && item.layout[viewport]?.visible !== false
+              )}
               childElements={childElements}
               renderChildWrapper={(child) => renderElementOnCanvas(child)}
               newsCategories={previewCategories}

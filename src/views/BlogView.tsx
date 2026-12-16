@@ -763,7 +763,14 @@ export const BlogView: React.FC<BlogViewProps> = ({
 
       {/* Category Filter Tabs (Live Firestore categories) */}
       <div className="space-y-2.5">
-        <div className="overflow-x-auto border-b py-1.5 no-scrollbar" style={{ borderColor: 'var(--app-border-color)' }}>
+        <div
+          className="overflow-x-auto overflow-y-hidden touch-pan-x border-b py-1.5 header-nav-scroll"
+          style={{
+            borderColor: 'var(--app-border-color)',
+            scrollbarWidth: 'none',
+            msOverflowStyle: 'none'
+          } as React.CSSProperties}
+        >
           <div className="flex items-center gap-2 sm:gap-3 min-w-max">
             {categoryTabs.map((category) => {
               const active = selectedCategory === category;

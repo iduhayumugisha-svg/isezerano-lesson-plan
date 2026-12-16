@@ -814,6 +814,20 @@ export const HeaderDesignerInspector: React.FC<HeaderDesignerInspectorProps> = (
                   <label className="inline-flex items-center gap-2 text-[11px] text-slate-700 cursor-pointer">
                     <input
                       type="checkbox"
+                      data-testid="inspector-show-logo-checkbox"
+                      checked={primary.props.showLogo !== false}
+                      onChange={(e) =>
+                        onUpdateElement(primary.id, (el) => ({
+                          ...el,
+                          props: { ...el.props, showLogo: e.target.checked }
+                        }))
+                      }
+                    />
+                    <span>Show Synced Site Logo Inline</span>
+                  </label>
+                  <label className="inline-flex items-center gap-2 text-[11px] text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
                       checked={primary.props.showSubtitle !== false}
                       onChange={(e) =>
                         onUpdateElement(primary.id, (el) => ({
@@ -838,6 +852,18 @@ export const HeaderDesignerInspector: React.FC<HeaderDesignerInspectorProps> = (
                     <span>Show Website Description</span>
                   </label>
                 </div>
+              )}
+
+              {primary.type === 'hamburger_menu' && (
+                <p className="text-[10px] text-slate-500 bg-slate-50 border border-slate-200 rounded px-2 py-1.5 leading-snug">
+                  Interactive Navigation Menu button: opens Sections &amp; Pages, Language Switcher (EN/RW/FR), and Admin Portal on the live site.
+                </p>
+              )}
+
+              {primary.type === 'notification_bell' && (
+                <p className="text-[10px] text-slate-500 bg-slate-50 border border-slate-200 rounded px-2 py-1.5 leading-snug">
+                  Interactive Breaking News Alert Bell: retains unread badge count and opens push notification alerts dialog on click.
+                </p>
               )}
 
               {primary.type === 'search' && (
