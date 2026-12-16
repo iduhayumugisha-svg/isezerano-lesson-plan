@@ -3,6 +3,7 @@ import {
   WebsiteDesignSettings, 
   WebsiteColorSettings, 
   WebsiteAppearanceSettings,
+  HeaderBackgroundSettings,
   AppearanceMode,
   WebsiteTypographySettings, 
   WebsiteLogoSettings,
@@ -24,6 +25,7 @@ import {
   DEFAULT_WEBSITE_DESIGN,
   DEFAULT_WEBSITE_COLORS,
   DEFAULT_APPEARANCE_STATE,
+  DEFAULT_HEADER_BACKGROUND,
   DEFAULT_WEBSITE_TYPOGRAPHY,
   DEFAULT_WEBSITE_LOGO,
   DEFAULT_WEBSITE_BRANDING,
@@ -62,6 +64,7 @@ import {
   getRelativeLuminance,
   normalizeAppearanceSettings,
   normalizeColorSettings,
+  normalizeHeaderBackgroundSettings,
   resolveEffectiveAppearanceMode
 } from '../utils/appearanceUtils';
 import { 
@@ -75,6 +78,8 @@ import {
   subscribeToWebsiteDesign,
   uploadAndSaveWebsiteLogo,
   removeAndSaveWebsiteLogo,
+  deleteHeaderBackgroundImage,
+  isManagedCloudflareHeaderBgUrl,
   LogoUploadProgress,
   LogoUploadResult
 } from '../services/websiteDesignService';
@@ -93,6 +98,8 @@ interface WebsiteDesignContextType {
   updateDraftBranding: (branding: Partial<WebsiteBrandingSettings>) => void;
   updateDraftColors: (colors: Partial<WebsiteColorSettings>) => void;
   updateDraftAppearance: (appearance: Partial<WebsiteAppearanceSettings>) => void;
+  updateDraftHeaderBackground: (headerBackground: Partial<HeaderBackgroundSettings>) => void;
+  resetHeaderBackground: () => void;
   applyAppearancePreset: (presetId: string) => void;
   setAppearanceMode: (mode: AppearanceMode) => void;
   updateDraftTypography: (typography: Partial<WebsiteTypographySettings>) => void;
@@ -376,6 +383,44 @@ export const WebsiteDesignProvider: React.FC<{ children: React.ReactNode }> = ({
       const next = {
         ...prev,
         appearance: nextAppearance
+      };
+      applyDesignCssVariables(next);
+      return next;
+    });
+    setIsDraftDirty(true);
+    isDraftDirtyRef.current = true;
+  };
+
+  const updateDraftHeaderBackground = (partialHeaderBackground: Partial<HeaderBackgroundSettings>) => {
+    setDraftSettings(prev => {
+      const currentAppearance = normalizeAppearanceSettings(prev.appearance);
+      const mergedHeaderBackground = normalizeHeaderBackgroundSettings({
+        ...(currentAppearance.headerBackground || DEFAULT_HEADER_BACKGROUND),
+        ...partialHeaderBackground
+      });
+      const next = {
+        ...prev,
+        appearance: {
+          ...currentAppearance,
+          headerBackground: mergedHeaderBackground
+        }
+      };
+      applyDesignCssVariables(next);
+      return next;
+    });
+    setIsDraftDirty(true);
+    isDraftDirtyRef.current = true;
+  };
+
+  const resetHeaderBackground = () => {
+    setDraftSettings(prev => {
+      const currentAppearance = normalizeAppearanceSettings(prev.appearance);
+      const next = {
+        ...prev,
+        appearance: {
+          ...currentAppearance,
+          headerBackground: { ...DEFAULT_HEADER_BACKGROUND }
+        }
       };
       applyDesignCssVariables(next);
       return next;
@@ -1257,7 +1302,10 @@ export const WebsiteDesignProvider: React.FC<{ children: React.ReactNode }> = ({
         updated.colors = { ...DEFAULT_WEBSITE_COLORS };
       }
       if (section === 'appearance' || section === 'all') {
-        updated.appearance = { ...DEFAULT_APPEARANCE_STATE };
+        updated.appearance = {
+          ...DEFAULT_APPEARANCE_STATE,
+          headerBackground: { ...DEFAULT_HEADER_BACKGROUND }
+        };
       }
       if (section === 'typography' || section === 'all') {
         updated.typography = { ...DEFAULT_WEBSITE_TYPOGRAPHY };
@@ -1337,6 +1385,11 @@ export const WebsiteDesignProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const cancelDraft = () => {
+    const draftBgUrl = normalizeHeaderBackgroundSettings(draftSettings.appearance?.headerBackground).imageUrl;
+    const publishedBgUrl = normalizeHeaderBackgroundSettings(publishedSettings.appearance?.headerBackground).imageUrl;
+    if (draftBgUrl && draftBgUrl !== publishedBgUrl && isManagedCloudflareHeaderBgUrl(draftBgUrl)) {
+      void deleteHeaderBackgroundImage(draftBgUrl);
+    }
     setDraftSettings(publishedSettings);
     setIsDraftDirty(false);
     isDraftDirtyRef.current = false;
@@ -1376,6 +1429,9 @@ export const WebsiteDesignProvider: React.FC<{ children: React.ReactNode }> = ({
     setIsPublishing(true);
     try {
       const adminUid = user?.uid || user?.email || 'admin';
+      const prevPublishedHeaderBgUrl = normalizeHeaderBackgroundSettings(
+        publishedSettings.appearance?.headerBackground
+      ).imageUrl;
       const payloadToPublish: WebsiteDesignSettings = {
         ...draftSettings,
         ...(draftSettings.headerDesigner
@@ -1393,6 +1449,17 @@ export const WebsiteDesignProvider: React.FC<{ children: React.ReactNode }> = ({
           success: false,
           error: result.error || 'Failed to publish website settings to Cloud Firestore.'
         };
+      }
+
+      const nextPublishedHeaderBgUrl = normalizeHeaderBackgroundSettings(
+        payloadToPublish.appearance?.headerBackground
+      ).imageUrl;
+      if (
+        prevPublishedHeaderBgUrl &&
+        prevPublishedHeaderBgUrl !== nextPublishedHeaderBgUrl &&
+        isManagedCloudflareHeaderBgUrl(prevPublishedHeaderBgUrl)
+      ) {
+        void deleteHeaderBackgroundImage(prevPublishedHeaderBgUrl);
       }
 
       // Sync published state and DOM variables after confirmed Firestore save
@@ -1482,6 +1549,8 @@ export const WebsiteDesignProvider: React.FC<{ children: React.ReactNode }> = ({
         updateDraftBranding,
         updateDraftColors,
         updateDraftAppearance,
+        updateDraftHeaderBackground,
+        resetHeaderBackground,
         applyAppearancePreset,
         setAppearanceMode,
         updateDraftTypography,

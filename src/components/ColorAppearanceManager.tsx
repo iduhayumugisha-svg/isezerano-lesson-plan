@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Palette,
   Sun,
@@ -16,13 +16,20 @@ import {
   Sparkles,
   ShieldAlert,
   RefreshCw,
-  Check
+  Check,
+  Image as ImageIcon,
+  Upload,
+  Trash2,
+  Layers
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useWebsiteDesign } from '../context/WebsiteDesignContext';
 import {
   AppearanceMode,
   BorderRadiusPreset,
+  DEFAULT_HEADER_BACKGROUND,
+  HeaderBackgroundPosition,
+  HeaderBackgroundSize,
   LayoutSpacingDensity,
   WebsiteColorSettings
 } from '../types/websiteDesign';
@@ -33,9 +40,18 @@ import {
   getContrastRatio,
   getReadableContrastText,
   hexToRgba,
+  isSafeHeaderBackgroundUrl,
   isValidHexColor,
-  normalizeHexColor
+  normalizeHeaderBackgroundSettings,
+  normalizeHexColor,
+  resolveHeaderBackgroundOverlayRgba
 } from '../utils/appearanceUtils';
+import {
+  deleteHeaderBackgroundImage,
+  isManagedCloudflareHeaderBgUrl,
+  uploadHeaderBackgroundImage,
+  validateHeaderBackgroundFile
+} from '../services/websiteDesignService';
 
 interface ColorAppearanceManagerProps {
   embedded?: boolean;
@@ -217,6 +233,7 @@ const HexColorControl: React.FC<HexColorControlProps> = ({
 export const ColorAppearanceManager: React.FC<ColorAppearanceManagerProps> = ({ embedded = false }) => {
   const { isAdmin } = useAuth();
   const {
+    publishedSettings,
     colors,
     appearance,
     effectiveMode,
@@ -226,6 +243,8 @@ export const ColorAppearanceManager: React.FC<ColorAppearanceManagerProps> = ({ 
     isPublishing,
     updateDraftColors,
     updateDraftAppearance,
+    updateDraftHeaderBackground,
+    resetHeaderBackground,
     applyAppearancePreset,
     setAppearanceMode,
     setPreviewingDraft,
@@ -237,6 +256,175 @@ export const ColorAppearanceManager: React.FC<ColorAppearanceManagerProps> = ({ 
 
   const [previewViewport, setPreviewViewport] = useState<'desktop' | 'mobile'>('desktop');
   const [statusFeedback, setStatusFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [bgLocalPreviewUrl, setBgLocalPreviewUrl] = useState<string>('');
+  const [isUploadingBgImage, setIsUploadingBgImage] = useState<boolean>(false);
+  const [bgUploadProgress, setBgUploadProgress] = useState<number>(0);
+  const [bgUploadStage, setBgUploadStage] = useState<string>('');
+  const [bgUploadMessage, setBgUploadMessage] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
+  const bgFileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    return () => {
+      if (bgLocalPreviewUrl) {
+        try {
+          URL.revokeObjectURL(bgLocalPreviewUrl);
+        } catch {
+          // ignore
+        }
+      }
+    };
+  }, [bgLocalPreviewUrl]);
+
+  const publishedHeaderBgUrl = normalizeHeaderBackgroundSettings(
+    publishedSettings.appearance?.headerBackground
+  ).imageUrl;
+  const headerBgSettings = normalizeHeaderBackgroundSettings(appearance.headerBackground);
+  const activeHeaderBgPreviewUrl =
+    bgLocalPreviewUrl || (isSafeHeaderBackgroundUrl(headerBgSettings.imageUrl) ? headerBgSettings.imageUrl : '');
+  const showHeaderBgImageInPreview =
+    Boolean(activeHeaderBgPreviewUrl) && (headerBgSettings.mode === 'image' || Boolean(bgLocalPreviewUrl));
+  const previewOverlayRgba = resolveHeaderBackgroundOverlayRgba(
+    headerBgSettings,
+    colors.headerText,
+    colors.headerBg
+  );
+
+  const handleHeaderBgFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+
+    const validation = validateHeaderBackgroundFile(file);
+    if (!validation.valid) {
+      setBgUploadMessage({
+        type: 'error',
+        text: validation.error || 'Please choose a valid JPEG, PNG, or WebP image under 15 MB.'
+      });
+      return;
+    }
+
+    if (bgLocalPreviewUrl) {
+      try {
+        URL.revokeObjectURL(bgLocalPreviewUrl);
+      } catch {
+        // ignore
+      }
+    }
+    const objectUrl = URL.createObjectURL(file);
+    setBgLocalPreviewUrl(objectUrl);
+    setIsUploadingBgImage(true);
+    setBgUploadProgress(5);
+    setBgUploadStage('Optimizing image to WebP (max 1600px)...');
+    setBgUploadMessage({
+      type: 'info',
+      text: 'Preview ready. Optimizing to WebP and uploading to Cloudflare KV...'
+    });
+
+    const draftBgUrl = headerBgSettings.imageUrl;
+    const unsavedDraftUrl =
+      draftBgUrl && draftBgUrl !== publishedHeaderBgUrl && isManagedCloudflareHeaderBgUrl(draftBgUrl)
+        ? draftBgUrl
+        : undefined;
+
+    const res = await uploadHeaderBackgroundImage(
+      file,
+      (pct, stageText) => {
+        setBgUploadProgress(pct);
+        if (stageText) setBgUploadStage(stageText);
+      },
+      { previousUrl: unsavedDraftUrl }
+    );
+    setIsUploadingBgImage(false);
+
+    if (!res.success || !res.url) {
+      try {
+        URL.revokeObjectURL(objectUrl);
+      } catch {
+        // ignore
+      }
+      setBgLocalPreviewUrl('');
+      setBgUploadProgress(0);
+      setBgUploadStage('');
+      setBgUploadMessage({
+        type: 'error',
+        text: res.error || 'Failed to upload header background image.'
+      });
+      return;
+    }
+
+    updateDraftHeaderBackground({
+      mode: 'image',
+      imageUrl: res.url
+    });
+    setBgLocalPreviewUrl('');
+    setBgUploadProgress(100);
+    setBgUploadStage('');
+
+    const dimsLabel = res.width && res.height ? `${res.width}×${res.height}` : '';
+    const sizeLabel = res.byteSize ? `${Math.max(1, Math.round(res.byteSize / 1024))} KB WebP` : 'WebP';
+    const metaParts = [dimsLabel, sizeLabel].filter(Boolean).join(' • ');
+    setBgUploadMessage({
+      type: 'success',
+      text: `Background image optimized & stored in Cloudflare KV (${metaParts})! Preview it on the right, then click "Save Appearance Settings" to publish.`
+    });
+  };
+
+  const handleRemoveHeaderBgImage = () => {
+    if (bgLocalPreviewUrl) {
+      try {
+        URL.revokeObjectURL(bgLocalPreviewUrl);
+      } catch {
+        // ignore
+      }
+      setBgLocalPreviewUrl('');
+    }
+    const currentDraftUrl = headerBgSettings.imageUrl;
+    if (
+      currentDraftUrl &&
+      currentDraftUrl !== publishedHeaderBgUrl &&
+      isManagedCloudflareHeaderBgUrl(currentDraftUrl)
+    ) {
+      void deleteHeaderBackgroundImage(currentDraftUrl);
+    }
+    updateDraftHeaderBackground({
+      mode: 'color',
+      imageUrl: ''
+    });
+    setBgUploadProgress(0);
+    setBgUploadStage('');
+    setBgUploadMessage({
+      type: 'info',
+      text: publishedHeaderBgUrl
+        ? 'Header background image removed in draft. Click "Save Appearance Settings" to publish Solid Color mode and delete the file from Cloudflare KV.'
+        : 'Header background image removed and switched back to Solid Color mode. Click "Save Appearance Settings" to publish.'
+    });
+  };
+
+  const handleResetHeaderBg = () => {
+    if (bgLocalPreviewUrl) {
+      try {
+        URL.revokeObjectURL(bgLocalPreviewUrl);
+      } catch {
+        // ignore
+      }
+      setBgLocalPreviewUrl('');
+    }
+    const currentDraftUrl = headerBgSettings.imageUrl;
+    if (
+      currentDraftUrl &&
+      currentDraftUrl !== publishedHeaderBgUrl &&
+      isManagedCloudflareHeaderBgUrl(currentDraftUrl)
+    ) {
+      void deleteHeaderBackgroundImage(currentDraftUrl);
+    }
+    resetHeaderBackground();
+    setBgUploadProgress(0);
+    setBgUploadStage('');
+    setBgUploadMessage({
+      type: 'info',
+      text: 'Header background reset to Solid Color default in draft. Click "Save Appearance Settings" to publish.'
+    });
+  };
 
   if (!isAdmin) {
     return (
@@ -588,6 +776,383 @@ export const ColorAppearanceManager: React.FC<ColorAppearanceManagerProps> = ({ 
             </div>
           </div>
 
+          {/* 2B. Header Background Customization (Solid Color & Background Image) */}
+          <div
+            data-testid="header-background-customizer"
+            className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 sm:p-6 space-y-5"
+          >
+            <div className="pb-3 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                  <ImageIcon className="w-4 h-4 text-teal-600" />
+                  <span>Header Background Customization</span>
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Use a Solid Color or upload a custom Background Image across the entire website Header container.
+                </p>
+              </div>
+              <button
+                type="button"
+                data-testid="header-bg-reset-btn"
+                onClick={handleResetHeaderBg}
+                disabled={isUploadingBgImage}
+                className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer shrink-0 disabled:opacity-50"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Reset Background</span>
+              </button>
+            </div>
+
+            {/* Hidden File Input (supports desktop & mobile file pickers) */}
+            <input
+              ref={bgFileInputRef}
+              data-testid="header-bg-file-input"
+              type="file"
+              accept="image/jpeg,image/jpg,image/png,image/webp"
+              onChange={handleHeaderBgFileChange}
+              className="hidden"
+            />
+
+            {/* Background Mode: Solid Color / Background Image */}
+            <div className="space-y-2">
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-600">
+                Background Mode
+              </label>
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  data-testid="header-bg-mode-color"
+                  onClick={() => updateDraftHeaderBackground({ mode: 'color' })}
+                  className={`p-3 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between gap-2 ${
+                    headerBgSettings.mode === 'color'
+                      ? 'bg-slate-900 text-white border-slate-900 shadow-sm ring-2 ring-teal-500/30'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-white'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span
+                      className="w-5 h-5 rounded-md border border-slate-300 shrink-0"
+                      style={{ backgroundColor: colors.headerBg }}
+                    />
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold">Solid Color</div>
+                      <div className={`text-[10px] truncate ${headerBgSettings.mode === 'color' ? 'text-slate-300' : 'text-slate-500'}`}>
+                        Clean color header bar
+                      </div>
+                    </div>
+                  </div>
+                  {headerBgSettings.mode === 'color' && <Check className="w-4 h-4 text-teal-400 shrink-0" />}
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="header-bg-mode-image"
+                  onClick={() => updateDraftHeaderBackground({ mode: 'image' })}
+                  className={`p-3 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between gap-2 ${
+                    headerBgSettings.mode === 'image'
+                      ? 'bg-slate-900 text-white border-slate-900 shadow-sm ring-2 ring-teal-500/30'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-white'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <ImageIcon className={`w-5 h-5 shrink-0 ${headerBgSettings.mode === 'image' ? 'text-teal-400' : 'text-slate-500'}`} />
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold">Background Image</div>
+                      <div className={`text-[10px] truncate ${headerBgSettings.mode === 'image' ? 'text-slate-300' : 'text-slate-500'}`}>
+                        Custom photo or banner
+                      </div>
+                    </div>
+                  </div>
+                  {headerBgSettings.mode === 'image' && <Check className="w-4 h-4 text-teal-400 shrink-0" />}
+                </button>
+              </div>
+            </div>
+
+            {/* Solid Color Quick Picker synced with colors.headerBg */}
+            {headerBgSettings.mode === 'color' && (
+              <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <div className="text-xs font-bold text-slate-900">Header Background Color</div>
+                  <p className="text-[11px] text-slate-500">
+                    Active solid color behind the website logo, name, and category navigation bar.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <input
+                    type="color"
+                    aria-label="Quick Header Background Color picker"
+                    value={normalizeHexColor(colors.headerBg, '#ffffff')}
+                    onChange={(e) => updateDraftColors({ headerBg: normalizeHexColor(e.target.value, '#ffffff') })}
+                    className="w-9 h-9 rounded-lg border border-slate-300 cursor-pointer p-0.5 bg-white"
+                  />
+                  <span className="text-xs font-mono font-bold uppercase text-slate-700 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5">
+                    {colors.headerBg}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {/* Image Upload, Preview, Replace & Remove Actions */}
+            <div className="space-y-3 pt-1 border-t border-slate-100">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-bold text-slate-800">Header Image Preview &amp; Upload</div>
+                  <p className="text-[11px] text-slate-500">
+                    Supports JPEG, PNG, and WebP (up to 15 MB) — auto-converted to WebP (max 1600px) in Cloudflare KV.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="header-bg-upload-btn"
+                    onClick={() => bgFileInputRef.current?.click()}
+                    disabled={isUploadingBgImage}
+                    className="inline-flex items-center space-x-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-teal-700 hover:bg-teal-600 text-white shadow-xs transition-colors cursor-pointer disabled:opacity-60"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>
+                      {isUploadingBgImage
+                        ? `Uploading (${bgUploadProgress}%)...`
+                        : activeHeaderBgPreviewUrl
+                        ? 'Replace Image'
+                        : 'Upload Image'}
+                    </span>
+                  </button>
+
+                  {activeHeaderBgPreviewUrl && (
+                    <button
+                      type="button"
+                      data-testid="header-bg-remove-btn"
+                      onClick={handleRemoveHeaderBgImage}
+                      disabled={isUploadingBgImage}
+                      className="inline-flex items-center space-x-1.5 px-3 py-2 rounded-xl text-xs font-bold border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Remove Image</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {isUploadingBgImage && (
+                <div className="space-y-1" data-testid="header-bg-upload-progress">
+                  <div className="flex items-center justify-between text-[11px] font-semibold text-slate-700">
+                    <span>{bgUploadStage || 'Optimizing & uploading...'}</span>
+                    <span className="font-mono">{bgUploadProgress}%</span>
+                  </div>
+                  <div className="w-full h-2 rounded-full bg-slate-200 overflow-hidden">
+                    <div
+                      className="h-full bg-teal-600 transition-all duration-200"
+                      style={{ width: `${Math.max(5, Math.min(100, bgUploadProgress))}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Dedicated Image Preview Container */}
+              <div
+                data-testid="header-bg-image-preview"
+                className="relative w-full h-28 sm:h-32 rounded-xl border border-slate-200 overflow-hidden flex items-center justify-between px-4"
+                style={{ backgroundColor: colors.headerBg }}
+              >
+                {activeHeaderBgPreviewUrl && (
+                  <div
+                    aria-hidden="true"
+                    className="absolute inset-0 pointer-events-none"
+                    style={{
+                      backgroundImage: `url("${activeHeaderBgPreviewUrl}")`,
+                      backgroundSize: headerBgSettings.size,
+                      backgroundPosition: headerBgSettings.position,
+                      backgroundRepeat: 'no-repeat'
+                    }}
+                  />
+                )}
+                {activeHeaderBgPreviewUrl && headerBgSettings.overlayEnabled && (
+                  <div
+                    aria-hidden="true"
+                    className="absolute inset-0 pointer-events-none"
+                    style={{ backgroundColor: previewOverlayRgba }}
+                  />
+                )}
+                <div className="relative z-10 flex items-center justify-between w-full gap-3">
+                  <div className="min-w-0">
+                    <span
+                      className="text-xs sm:text-sm font-extrabold block truncate"
+                      style={{ color: colors.headerText }}
+                    >
+                      {branding.platformTitle || 'ISEZERANO NEWS'}
+                    </span>
+                    <span
+                      className="text-[11px] font-medium block truncate opacity-90"
+                      style={{ color: colors.headerText }}
+                    >
+                      {activeHeaderBgPreviewUrl
+                        ? `Preview (${headerBgSettings.size} • ${headerBgSettings.position} • Overlay ${
+                            headerBgSettings.overlayEnabled
+                              ? `${Math.round(headerBgSettings.overlayOpacity * 100)}%`
+                              : 'Off'
+                          })`
+                        : 'No background image uploaded yet — click "Upload Image" above.'}
+                    </span>
+                  </div>
+                  {activeHeaderBgPreviewUrl && (
+                    <span className="text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-lg bg-slate-900/75 text-white shrink-0">
+                      {headerBgSettings.mode === 'image' ? 'Image Active' : 'Color Active'}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {bgUploadMessage && (
+                <div
+                  role="status"
+                  data-testid="header-bg-upload-status"
+                  className={`px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 ${
+                    bgUploadMessage.type === 'error'
+                      ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                      : bgUploadMessage.type === 'success'
+                      ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                      : 'bg-slate-50 text-slate-700 border border-slate-200'
+                  }`}
+                >
+                  {bgUploadMessage.type === 'error' ? (
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                  ) : bgUploadMessage.type === 'success' ? (
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <Layers className="w-4 h-4 shrink-0" />
+                  )}
+                  <span>{bgUploadMessage.text}</span>
+                </div>
+              )}
+
+              {/* Background Image Controls: Size, Position, Repeat, Overlay & Opacity */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
+                {/* Background Size */}
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-bold uppercase tracking-wider text-slate-600">
+                    Background Size
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    {(
+                      [
+                        { id: 'cover', label: 'Cover' },
+                        { id: 'contain', label: 'Contain' }
+                      ] as Array<{ id: HeaderBackgroundSize; label: string }>
+                    ).map((opt) => {
+                      const active = headerBgSettings.size === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          data-testid={`header-bg-size-${opt.id}`}
+                          onClick={() => updateDraftHeaderBackground({ size: opt.id })}
+                          className={`px-3 py-2 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                            active
+                              ? 'bg-teal-700 text-white border-teal-700 shadow-2xs'
+                              : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-white'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="text-[10px] text-slate-500">Repeat: no-repeat (default)</p>
+                </div>
+
+                {/* Background Position */}
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-bold uppercase tracking-wider text-slate-600">
+                    Background Position
+                  </label>
+                  <div className="grid grid-cols-5 gap-1.5">
+                    {(
+                      [
+                        { id: 'center', label: 'Center' },
+                        { id: 'top', label: 'Top' },
+                        { id: 'bottom', label: 'Bottom' },
+                        { id: 'left', label: 'Left' },
+                        { id: 'right', label: 'Right' }
+                      ] as Array<{ id: HeaderBackgroundPosition; label: string }>
+                    ).map((opt) => {
+                      const active = headerBgSettings.position === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          data-testid={`header-bg-pos-${opt.id}`}
+                          onClick={() => updateDraftHeaderBackground({ position: opt.id })}
+                          className={`px-2 py-2 rounded-lg border text-[11px] font-bold transition-all cursor-pointer text-center ${
+                            active
+                              ? 'bg-teal-700 text-white border-teal-700 shadow-2xs'
+                              : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-white'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {/* Background Overlay Toggle + Opacity Slider */}
+              <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-bold text-slate-900">Background Overlay</div>
+                    <p className="text-[11px] text-slate-500">
+                      Softly tints the background image so header text, logo, and icons stay readable.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={headerBgSettings.overlayEnabled}
+                    data-testid="header-bg-overlay-toggle"
+                    onClick={() =>
+                      updateDraftHeaderBackground({ overlayEnabled: !headerBgSettings.overlayEnabled })
+                    }
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer shrink-0 ${
+                      headerBgSettings.overlayEnabled
+                        ? 'bg-teal-700 text-white border-teal-700'
+                        : 'bg-white text-slate-700 border-slate-300'
+                    }`}
+                  >
+                    {headerBgSettings.overlayEnabled ? 'Enabled' : 'Disabled'}
+                  </button>
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-xs font-semibold text-slate-700">
+                    <label htmlFor="header-bg-overlay-opacity">Overlay Opacity</label>
+                    <span className="font-mono font-bold text-slate-900">
+                      {Math.round(headerBgSettings.overlayOpacity * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    id="header-bg-overlay-opacity"
+                    data-testid="header-bg-overlay-opacity"
+                    type="range"
+                    min={0}
+                    max={90}
+                    step={5}
+                    disabled={!headerBgSettings.overlayEnabled}
+                    value={Math.round(headerBgSettings.overlayOpacity * 100)}
+                    onChange={(e) =>
+                      updateDraftHeaderBackground({
+                        overlayOpacity: Math.max(0, Math.min(0.9, Number(e.target.value) / 100))
+                      })
+                    }
+                    className="w-full accent-teal-700 cursor-pointer disabled:opacity-40"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+
           {/* 3. All 18 Global Color Customization Fields */}
           <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 sm:p-6 space-y-6">
             <div className="pb-3 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -684,36 +1249,55 @@ export const ColorAppearanceManager: React.FC<ColorAppearanceManagerProps> = ({ 
               >
                 {/* Simulated Header & Navigation */}
                 <div
-                  className="px-4 py-3 border-b flex items-center justify-between gap-2"
+                  data-testid="appearance-live-preview-header"
+                  className="relative px-4 py-3 border-b"
                   style={{
                     backgroundColor: colors.headerBg,
                     color: colors.headerText,
                     borderColor: colors.borderColor
                   }}
                 >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span
-                      className="w-6 h-6 flex items-center justify-center text-[10px] font-extrabold shrink-0"
-                      style={{
-                        backgroundColor: colors.primaryColor,
-                        color: colors.primaryButtonText,
-                        borderRadius: radiusTokens.button
-                      }}
-                    >
-                      IO
-                    </span>
-                    <span className="text-xs font-extrabold truncate">
-                      {branding.platformTitle || 'ISEZERANO ONLINE'}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-3 text-[11px] font-semibold">
-                    <span style={{ color: colors.primaryColor }}>Home</span>
-                    {previewViewport === 'desktop' && (
-                      <>
-                        <span style={{ color: colors.bodyText }}>All News</span>
-                        <span style={{ color: colors.linkColor }}>Contact</span>
-                      </>
-                    )}
+                  {showHeaderBgImageInPreview && (
+                    <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-0 overflow-hidden">
+                      <div
+                        className="absolute inset-0"
+                        style={{
+                          backgroundImage: `url("${activeHeaderBgPreviewUrl}")`,
+                          backgroundSize: headerBgSettings.size,
+                          backgroundPosition: headerBgSettings.position,
+                          backgroundRepeat: 'no-repeat'
+                        }}
+                      />
+                      {headerBgSettings.overlayEnabled && (
+                        <div className="absolute inset-0" style={{ backgroundColor: previewOverlayRgba }} />
+                      )}
+                    </div>
+                  )}
+                  <div className="relative z-10 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className="w-6 h-6 flex items-center justify-center text-[10px] font-extrabold shrink-0"
+                        style={{
+                          backgroundColor: colors.primaryColor,
+                          color: colors.primaryButtonText,
+                          borderRadius: radiusTokens.button
+                        }}
+                      >
+                        IO
+                      </span>
+                      <span className="text-xs font-extrabold truncate">
+                        {branding.platformTitle || 'ISEZERANO ONLINE'}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-3 text-[11px] font-semibold">
+                      <span style={{ color: colors.primaryColor }}>Home</span>
+                      {previewViewport === 'desktop' && (
+                        <>
+                          <span style={{ color: colors.headerText }}>All News</span>
+                          <span style={{ color: colors.linkColor }}>Contact</span>
+                        </>
+                      )}
+                    </div>
                   </div>
                 </div>
 

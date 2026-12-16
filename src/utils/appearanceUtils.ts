@@ -1,10 +1,15 @@
 import type {
   AppearanceMode,
   BorderRadiusPreset,
+  HeaderBackgroundPosition,
+  HeaderBackgroundSettings,
+  HeaderBackgroundSize,
   LayoutSpacingDensity,
   WebsiteAppearanceSettings,
   WebsiteColorSettings
 } from '../types/websiteDesign';
+import { DEFAULT_HEADER_BACKGROUND } from '../types/websiteDesign';
+import { isValidPersistentImageSrc } from './thumbnailUtils';
 
 export interface AppearanceThemePreset {
   id: string;
@@ -20,7 +25,8 @@ export const DEFAULT_APPEARANCE_SETTINGS: WebsiteAppearanceSettings = {
   mode: 'light',
   presetId: 'official-teal-light',
   borderRadius: 'medium',
-  spacing: 'comfortable'
+  spacing: 'comfortable',
+  headerBackground: { ...DEFAULT_HEADER_BACKGROUND }
 };
 
 export const BORDER_RADIUS_MAP: Record<
@@ -438,6 +444,68 @@ export const normalizeColorSettings = (
   };
 };
 
+const VALID_HEADER_BG_POSITIONS: ReadonlySet<HeaderBackgroundPosition> = new Set([
+  'center',
+  'top',
+  'bottom',
+  'left',
+  'right'
+]);
+
+export const isSafeHeaderBackgroundUrl = (rawUrl: unknown): rawUrl is string => {
+  if (typeof rawUrl !== 'string') return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return false;
+  if (/["'()\\\r\n]/.test(trimmed)) return false;
+  return isValidPersistentImageSrc(trimmed);
+};
+
+export const normalizeHeaderBackgroundSettings = (
+  raw?: Partial<HeaderBackgroundSettings> | null
+): HeaderBackgroundSettings => {
+  const imageUrl = isSafeHeaderBackgroundUrl(raw?.imageUrl) ? raw!.imageUrl.trim() : '';
+  const mode = raw?.mode === 'image' && imageUrl ? 'image' : raw?.mode === 'image' ? 'image' : 'color';
+  const size: HeaderBackgroundSize =
+    raw?.size === 'contain' || raw?.size === 'cover'
+      ? raw.size
+      : DEFAULT_HEADER_BACKGROUND.size;
+  const position: HeaderBackgroundPosition =
+    typeof raw?.position === 'string' && VALID_HEADER_BG_POSITIONS.has(raw.position as HeaderBackgroundPosition)
+      ? (raw.position as HeaderBackgroundPosition)
+      : DEFAULT_HEADER_BACKGROUND.position;
+  const overlayEnabled =
+    typeof raw?.overlayEnabled === 'boolean'
+      ? raw.overlayEnabled
+      : DEFAULT_HEADER_BACKGROUND.overlayEnabled;
+  const parsedOpacity = Number(raw?.overlayOpacity);
+  const overlayOpacity = Number.isFinite(parsedOpacity)
+    ? Math.max(0, Math.min(0.9, Math.round(parsedOpacity * 100) / 100))
+    : DEFAULT_HEADER_BACKGROUND.overlayOpacity;
+
+  return {
+    mode,
+    imageUrl,
+    size,
+    position,
+    repeat: 'no-repeat',
+    overlayEnabled,
+    overlayOpacity
+  };
+};
+
+export const resolveHeaderBackgroundOverlayRgba = (
+  headerBackground: HeaderBackgroundSettings,
+  _headerTextHex: string,
+  headerBgHex: string
+): string => {
+  const opacity = Math.max(0, Math.min(0.9, Number(headerBackground.overlayOpacity ?? 0.35)));
+  if (!headerBackground.overlayEnabled || opacity <= 0) {
+    return 'transparent';
+  }
+  const normalizedHeaderBg = normalizeHexColor(headerBgHex, '#ffffff');
+  return hexToRgba(normalizedHeaderBg, opacity);
+};
+
 export const normalizeAppearanceSettings = (
   raw?: Partial<WebsiteAppearanceSettings>
 ): WebsiteAppearanceSettings => {
@@ -465,7 +533,9 @@ export const normalizeAppearanceSettings = (
       ? raw.presetId.trim()
       : DEFAULT_APPEARANCE_SETTINGS.presetId;
 
-  return { mode, presetId, borderRadius, spacing };
+  const headerBackground = normalizeHeaderBackgroundSettings(raw?.headerBackground);
+
+  return { mode, presetId, borderRadius, spacing, headerBackground };
 };
 
 export const resolveEffectiveAppearanceMode = (

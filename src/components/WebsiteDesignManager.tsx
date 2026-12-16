@@ -47,7 +47,12 @@ import {
   resolveAllNewsLabel,
   resolveCategoryNavItemStyle
 } from '../utils/websiteDesignUtils';
-import { normalizeHexColor } from '../utils/appearanceUtils';
+import {
+  isSafeHeaderBackgroundUrl,
+  normalizeHeaderBackgroundSettings,
+  normalizeHexColor,
+  resolveHeaderBackgroundOverlayRgba
+} from '../utils/appearanceUtils';
 
 // Curated professional font families for digital publishing and news
 const FONT_PRESETS = [
@@ -1080,11 +1085,36 @@ export const WebsiteDesignManager: React.FC = () => {
                   <span>Live Website Name Preview (Before Saving)</span>
                 </span>
                 <div
-                  className="bg-white border border-slate-200 rounded-xl px-4 py-2.5 overflow-hidden"
+                  className="relative bg-white border border-slate-200 rounded-xl px-4 py-2.5 overflow-hidden"
                   style={{ backgroundColor: draftSettings.colors.headerBg }}
                 >
+                  {(() => {
+                    const hdrBg = normalizeHeaderBackgroundSettings(draftSettings.appearance?.headerBackground);
+                    if (hdrBg.mode !== 'image' || !isSafeHeaderBackgroundUrl(hdrBg.imageUrl)) return null;
+                    const overlay = resolveHeaderBackgroundOverlayRgba(
+                      hdrBg,
+                      draftSettings.colors.headerText,
+                      draftSettings.colors.headerBg
+                    );
+                    return (
+                      <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-0">
+                        <div
+                          className="absolute inset-0"
+                          style={{
+                            backgroundImage: `url("${hdrBg.imageUrl}")`,
+                            backgroundSize: hdrBg.size,
+                            backgroundPosition: hdrBg.position,
+                            backgroundRepeat: 'no-repeat'
+                          }}
+                        />
+                        {hdrBg.overlayEnabled && overlay !== 'transparent' && (
+                          <div className="absolute inset-0" style={{ backgroundColor: overlay }} />
+                        )}
+                      </div>
+                    );
+                  })()}
                   <div
-                    className="font-extrabold tracking-tight leading-tight truncate"
+                    className="relative z-10 font-extrabold tracking-tight leading-tight truncate"
                     style={{
                       fontFamily: draftNameFont,
                       fontSize: `clamp(${Math.min(18, draftNameSize)}px, 4.5vw, ${draftNameSize}px)`,
@@ -2469,13 +2499,39 @@ export const WebsiteDesignManager: React.FC = () => {
               
               {/* Preview Header */}
               <div 
-                className="px-4 py-3 border-b flex items-center justify-between"
+                className="relative px-4 py-3 border-b"
                 style={{
                   backgroundColor: draftSettings.colors.headerBg,
                   borderColor: draftSettings.colors.headerBorder,
                   color: draftSettings.colors.headerText
                 }}
               >
+                {(() => {
+                  const hdrBg = normalizeHeaderBackgroundSettings(draftSettings.appearance?.headerBackground);
+                  if (hdrBg.mode !== 'image' || !isSafeHeaderBackgroundUrl(hdrBg.imageUrl)) return null;
+                  const overlay = resolveHeaderBackgroundOverlayRgba(
+                    hdrBg,
+                    draftSettings.colors.headerText,
+                    draftSettings.colors.headerBg
+                  );
+                  return (
+                    <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-0 overflow-hidden">
+                      <div
+                        className="absolute inset-0"
+                        style={{
+                          backgroundImage: `url("${hdrBg.imageUrl}")`,
+                          backgroundSize: hdrBg.size,
+                          backgroundPosition: hdrBg.position,
+                          backgroundRepeat: 'no-repeat'
+                        }}
+                      />
+                      {hdrBg.overlayEnabled && overlay !== 'transparent' && (
+                        <div className="absolute inset-0" style={{ backgroundColor: overlay }} />
+                      )}
+                    </div>
+                  );
+                })()}
+                <div className="relative z-10 flex items-center justify-between">
                 <div className="flex items-center space-x-2.5 min-w-0">
                   {draftSettings.logo.showInHeader && draftSettings.logo.logoUrl && (
                     <div 
@@ -2536,6 +2592,7 @@ export const WebsiteDesignManager: React.FC = () => {
                   </span>
                   <span className="text-slate-500">About Us</span>
                   <span className="text-slate-500">Contact Us</span>
+                </div>
                 </div>
               </div>
 

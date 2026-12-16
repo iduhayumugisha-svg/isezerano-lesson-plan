@@ -26,6 +26,11 @@ import {
   scrollMainContentToTop
 } from '../utils/websiteDesignUtils';
 import { hasValidHeaderVideoSource, resolveHeaderCanvasContainerStyle } from '../utils/headerDesignerUtils';
+import {
+  isSafeHeaderBackgroundUrl,
+  normalizeHeaderBackgroundSettings,
+  resolveHeaderBackgroundOverlayRgba
+} from '../utils/appearanceUtils';
 import { HeaderDeviceViewport } from '../types/websiteDesign';
 import { HeaderElementRenderer } from './HeaderElementRenderer';
 
@@ -61,7 +66,16 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
 }) => {
   const { language, setLanguage, t } = useLanguage();
   const { user, isAdmin, signOutUser } = useAuth();
-  const { logoUrl, logoSettings, colors, typography, branding, categoryNav, headerDesigner } = useWebsiteDesign();
+  const {
+    logoUrl,
+    logoSettings,
+    colors,
+    typography,
+    branding,
+    categoryNav,
+    headerDesigner,
+    appearance
+  } = useWebsiteDesign();
   const [logoLoadError, setLogoLoadError] = useState(false);
   const [activeViewport, setActiveViewport] = useState<HeaderDeviceViewport>(() => {
     if (typeof window === 'undefined') return 'desktop';
@@ -200,6 +214,40 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
   const activeLanguageOption =
     languageOptions.find((opt) => opt.code === language) || languageOptions[0];
 
+  const headerBackground = normalizeHeaderBackgroundSettings(appearance?.headerBackground);
+  const hasHeaderBackgroundImage =
+    headerBackground.mode === 'image' && isSafeHeaderBackgroundUrl(headerBackground.imageUrl);
+  const headerBackgroundOverlayRgba = hasHeaderBackgroundImage
+    ? resolveHeaderBackgroundOverlayRgba(headerBackground, colors.headerText, colors.headerBg)
+    : 'transparent';
+
+  const renderHeaderBackgroundLayer = () =>
+    hasHeaderBackgroundImage ? (
+      <div
+        aria-hidden="true"
+        data-testid="public-header-background-layer"
+        className="pointer-events-none absolute inset-0 z-0 overflow-hidden"
+      >
+        <div
+          data-testid="public-header-background-image"
+          className="absolute inset-0"
+          style={{
+            backgroundImage: `url("${headerBackground.imageUrl}")`,
+            backgroundSize: headerBackground.size,
+            backgroundPosition: headerBackground.position,
+            backgroundRepeat: 'no-repeat'
+          }}
+        />
+        {headerBackground.overlayEnabled && headerBackgroundOverlayRgba !== 'transparent' && (
+          <div
+            data-testid="public-header-background-overlay"
+            className="absolute inset-0"
+            style={{ backgroundColor: headerBackgroundOverlayRgba }}
+          />
+        )}
+      </div>
+    ) : null;
+
   if (headerDesigner?.enabled && Array.isArray(headerDesigner.rows) && headerDesigner.rows.length > 0) {
     const validElementIds = new Set(headerDesigner.elements.map((e) => e.id));
     return (
@@ -214,8 +262,9 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
           color: 'var(--app-header-text)'
         }}
       >
+        {renderHeaderBackgroundLayer()}
         <div
-          className="isezerano-container-header w-full"
+          className="isezerano-container-header w-full relative z-10"
           style={resolveHeaderCanvasContainerStyle(headerDesigner, activeViewport)}
         >
           {headerDesigner.rows.map((row) => {
@@ -321,6 +370,7 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
 
   return (
     <header
+      data-testid="website-standard-header"
       className="no-print sticky top-0 z-40 border-b shadow-2xs transition-colors backdrop-blur-md"
       style={{
         backgroundColor: 'var(--app-header-bg)',
@@ -328,7 +378,8 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
         color: 'var(--app-header-text)'
       }}
     >
-      <div className="isezerano-container-header max-w-7xl mx-auto px-2.5 sm:px-6 lg:px-8">
+      {renderHeaderBackgroundLayer()}
+      <div className="isezerano-container-header max-w-7xl mx-auto px-2.5 sm:px-6 lg:px-8 relative z-10">
         {/* TIER 1: FAR-LEFT HAMBURGER MENU & BRANDING AREA (LOGO LEFT -> WEBSITE NAME & DESCRIPTION) + UPPER-RIGHT UTILITIES */}
         <div
           className="flex items-center justify-between gap-1.5 sm:gap-3 min-h-[68px] py-1.5 sm:py-0 sm:min-h-[78px] border-b"

@@ -56,11 +56,36 @@ export type AppearanceMode = 'light' | 'dark' | 'system';
 export type BorderRadiusPreset = 'none' | 'small' | 'medium' | 'large' | 'rounded';
 export type LayoutSpacingDensity = 'compact' | 'comfortable';
 
+export type HeaderBackgroundMode = 'color' | 'image';
+export type HeaderBackgroundSize = 'cover' | 'contain';
+export type HeaderBackgroundPosition = 'center' | 'top' | 'bottom' | 'left' | 'right';
+
+export interface HeaderBackgroundSettings {
+  mode: HeaderBackgroundMode;
+  imageUrl: string;
+  size: HeaderBackgroundSize;
+  position: HeaderBackgroundPosition;
+  repeat: 'no-repeat';
+  overlayEnabled: boolean;
+  overlayOpacity: number;
+}
+
+export const DEFAULT_HEADER_BACKGROUND: HeaderBackgroundSettings = {
+  mode: 'color',
+  imageUrl: '',
+  size: 'cover',
+  position: 'center',
+  repeat: 'no-repeat',
+  overlayEnabled: true,
+  overlayOpacity: 0.35
+};
+
 export interface WebsiteAppearanceSettings {
   mode: AppearanceMode;
   presetId: string;
   borderRadius: BorderRadiusPreset;
   spacing: LayoutSpacingDensity;
+  headerBackground?: HeaderBackgroundSettings;
 }
 
 export interface WebsiteColorSettings {
@@ -590,7 +615,8 @@ export const DEFAULT_APPEARANCE_STATE: WebsiteAppearanceSettings = {
   mode: 'light',
   presetId: 'official-teal-light',
   borderRadius: 'medium',
-  spacing: 'comfortable'
+  spacing: 'comfortable',
+  headerBackground: { ...DEFAULT_HEADER_BACKGROUND }
 };
 
 export const DEFAULT_WEBSITE_COLORS: WebsiteColorSettings = {

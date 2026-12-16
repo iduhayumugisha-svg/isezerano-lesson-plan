@@ -520,11 +520,26 @@ export const saveWebsiteDesignSettings = async (
                 )
               }
             : ver.snapshot.headerDesigner;
+        const hdrBgUrl = ver?.snapshot?.appearance?.headerBackground?.imageUrl;
+        const trimmedHdrBg =
+          ver?.snapshot?.appearance?.headerBackground &&
+          typeof hdrBgUrl === 'string' &&
+          hdrBgUrl.startsWith('data:') &&
+          hdrBgUrl.length > 4096
+            ? {
+                ...ver.snapshot.appearance,
+                headerBackground: {
+                  ...ver.snapshot.appearance.headerBackground,
+                  imageUrl: ''
+                }
+              }
+            : ver?.snapshot?.appearance;
         return {
           ...ver,
           snapshot: {
             ...ver.snapshot,
             logo: { ...ver.snapshot.logo, logoUrl: trimmedLogo },
+            ...(trimmedHdrBg ? { appearance: trimmedHdrBg } : {}),
             ...(trimmedHd ? { headerDesigner: trimmedHd } : {})
           }
         };
@@ -2181,4 +2196,709 @@ export const uploadAuthorProfilePhoto = async (
     };
   }
 };
+
+export interface HeaderBackgroundUploadResult {
+  success: boolean;
+  url?: string;
+  key?: string;
+  byteSize?: number;
+  originalBytes?: number;
+  contentType?: string;
+  width?: number;
+  height?: number;
+  code?: string;
+  isFallbackDataUri?: boolean;
+  error?: string;
+}
+
+export interface HeaderBackgroundOptimizedResult {
+  blob: Blob;
+  contentType: string;
+  ext: string;
+  width: number;
+  height: number;
+  originalBytes: number;
+  optimizedBytes: number;
+}
+
+const DEFAULT_HEADER_MEDIA_WORKER_BASE = 'https://isezerano.online/header-bg';
+const HEADER_BG_KEY_REGEX = /^hdr_bg_[a-zA-Z0-9_-]{6,80}\.(webp|jpg|jpeg|png|gif)$/;
+
+/**
+ * Resolves the Cloudflare Header Media Worker base URL (`/header-bg`).
+ * Uses same-origin on `isezerano.online` and supports explicit override via env or test runtime hook.
+ */
+export const resolveHeaderMediaWorkerBaseUrl = (): string => {
+  if (typeof window !== 'undefined') {
+    const runtimeOverride = (window as unknown as { __ISEZERANO_HEADER_MEDIA_BASE_URL?: string })
+      .__ISEZERANO_HEADER_MEDIA_BASE_URL;
+    if (typeof runtimeOverride === 'string' && runtimeOverride.trim()) {
+      return runtimeOverride.trim().replace(/\/+$/, '');
+    }
+  }
+
+  const envUrl = String((import.meta as any).env?.VITE_HEADER_MEDIA_WORKER_URL || '').trim();
+  if (envUrl) {
+    return envUrl.replace(/\/+$/, '');
+  }
+
+  if (typeof window !== 'undefined' && window.location) {
+    const host = window.location.hostname.toLowerCase();
+    if (host === 'isezerano.online' || host === 'www.isezerano.online') {
+      return `${window.location.origin}/header-bg`;
+    }
+  }
+
+  return DEFAULT_HEADER_MEDIA_WORKER_BASE;
+};
+
+/**
+ * Extracts a safe Cloudflare KV header background key (`hdr_bg_...webp`) if URL/input belongs to `/header-bg/`.
+ */
+export const extractManagedHeaderBackgroundKey = (urlOrKey: unknown): string | null => {
+  if (typeof urlOrKey !== 'string') return null;
+  const raw = urlOrKey.trim();
+  if (!raw) return null;
+
+  let candidate = raw;
+  if (raw.includes('/header-bg/')) {
+    try {
+      const parsed = raw.startsWith('http')
+        ? new URL(raw)
+        : new URL(raw, 'https://isezerano.online');
+      const idx = parsed.pathname.indexOf('/header-bg/');
+      candidate = idx >= 0 ? parsed.pathname.slice(idx + '/header-bg/'.length) : '';
+    } catch {
+      candidate = raw.split('/header-bg/').pop()?.split('?')[0] || '';
+    }
+  }
+
+  candidate = candidate.replace(/^\/+|\/+$/g, '');
+  return HEADER_BG_KEY_REGEX.test(candidate) ? candidate : null;
+};
+
+export const isManagedCloudflareHeaderBgUrl = (url: unknown): boolean => {
+  return Boolean(extractManagedHeaderBackgroundKey(url));
+};
+
+/**
+ * Validates a Header Background image file (JPEG, PNG, or WebP up to 15 MB before WebP optimization).
+ */
+export const validateHeaderBackgroundFile = (file: File): { valid: boolean; error?: string } => {
+  if (!file) {
+    return { valid: false, error: 'No image file selected.' };
+  }
+
+  const validTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+  const ext = file.name.split('.').pop()?.toLowerCase() || '';
+  const validExts = ['jpg', 'jpeg', 'png', 'webp'];
+  const normalizedType = (file.type || '').toLowerCase().split(';')[0].trim();
+
+  if (!validTypes.includes(normalizedType) && !validExts.includes(ext)) {
+    return {
+      valid: false,
+      error: `Unsupported image format (${file.type || ext || 'unknown'}). Please choose a JPEG, PNG, or WebP image.`
+    };
+  }
+
+  const maxBytes = 15 * 1024 * 1024;
+  if (file.size <= 0) {
+    return { valid: false, error: 'The selected image file is empty.' };
+  }
+  if (file.size > maxBytes) {
+    const sizeMb = (file.size / (1024 * 1024)).toFixed(2);
+    return {
+      valid: false,
+      error: `Image is too large (${sizeMb} MB). Maximum allowed source size is 15.0 MB.`
+    };
+  }
+
+  return { valid: true };
+};
+
+const loadImageElementForOptimization = (file: File): Promise<HTMLImageElement> => {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    let objectUrl = '';
+
+    const cleanup = () => {
+      if (objectUrl && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+        try {
+          URL.revokeObjectURL(objectUrl);
+        } catch {
+          // ignore
+        }
+      }
+    };
+
+    img.onload = () => {
+      cleanup();
+      resolve(img);
+    };
+    img.onerror = () => {
+      cleanup();
+      reject(new Error('Failed to decode selected image for WebP optimization.'));
+    };
+
+    if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+      objectUrl = URL.createObjectURL(file);
+      img.src = objectUrl;
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      img.src = String(reader.result || '');
+    };
+    reader.onerror = () => reject(new Error('Failed to read selected image file.'));
+    reader.readAsDataURL(file);
+  });
+};
+
+const canvasToBlobAsync = (
+  canvas: HTMLCanvasElement,
+  mimeType: string,
+  quality?: number
+): Promise<Blob | null> => {
+  return new Promise((resolve) => {
+    canvas.toBlob((blob) => resolve(blob), mimeType, quality);
+  });
+};
+
+/**
+ * Optimizes a Header Background image in-browser:
+ * - Resizes down to max width 1600px (never upscaling smaller images)
+ * - Converts to WebP with adaptive quality preserving visual clarity
+ * - Targets ~60–180 KB where practical for fast edge CDN delivery via Cloudflare KV
+ */
+export const optimizeHeaderBackgroundToWebP = async (
+  file: File
+): Promise<HeaderBackgroundOptimizedResult> => {
+  if (typeof document === 'undefined' || typeof Image === 'undefined') {
+    const fallbackExt = file.name.split('.').pop()?.toLowerCase() || 'webp';
+    return {
+      blob: file,
+      contentType: file.type || 'image/webp',
+      ext: fallbackExt === 'jpeg' ? 'jpg' : fallbackExt,
+      width: 0,
+      height: 0,
+      originalBytes: file.size,
+      optimizedBytes: file.size
+    };
+  }
+
+  const img = await loadImageElementForOptimization(file);
+  const naturalWidth = Math.max(1, img.naturalWidth || img.width || 1);
+  const naturalHeight = Math.max(1, img.naturalHeight || img.height || 1);
+
+  const TARGET_MAX_BYTES = 180 * 1024; // ~180 KB sweet spot for instant Header paint
+  const MAX_WIDTH_PX = 1600;
+  const MAX_HEIGHT_PX = 1200;
+
+  const computeDims = (maxWidthLimit: number): { width: number; height: number } => {
+    const scaleW = Math.min(1, maxWidthLimit / naturalWidth);
+    const scaleH = Math.min(1, MAX_HEIGHT_PX / naturalHeight);
+    const scale = Math.min(scaleW, scaleH);
+    return {
+      width: Math.max(1, Math.round(naturalWidth * scale)),
+      height: Math.max(1, Math.round(naturalHeight * scale))
+    };
+  };
+
+  const widthSteps = [MAX_WIDTH_PX, 1440, 1280, 1120];
+  const qualitySteps = [0.86, 0.80, 0.74, 0.68];
+
+  let bestCandidate: {
+    blob: Blob;
+    width: number;
+    height: number;
+  } | null = null;
+
+  for (let wIdx = 0; wIdx < widthSteps.length; wIdx += 1) {
+    const { width, height } = computeDims(widthSteps[wIdx]);
+    // Skip duplicate dimension pass if source image is already smaller than step width
+    if (wIdx > 0 && naturalWidth <= widthSteps[wIdx - 1]) {
+      break;
+    }
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Browser canvas context is unavailable for WebP conversion.');
+    }
+
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.clearRect(0, 0, width, height);
+    ctx.drawImage(img, 0, 0, width, height);
+
+    const qualitiesForStep = wIdx === 0 ? qualitySteps : [0.78, 0.72, 0.66];
+    for (const q of qualitiesForStep) {
+      const candidateBlob = await canvasToBlobAsync(canvas, 'image/webp', q);
+      if (!candidateBlob || candidateBlob.size === 0) continue;
+
+      if (!bestCandidate || candidateBlob.size < bestCandidate.blob.size) {
+        bestCandidate = { blob: candidateBlob, width, height };
+      }
+
+      if (candidateBlob.size <= TARGET_MAX_BYTES) {
+        const finalType = candidateBlob.type || 'image/webp';
+        const finalExt = finalType === 'image/jpeg' ? 'jpg' : finalType === 'image/png' ? 'png' : 'webp';
+        return {
+          blob: candidateBlob,
+          contentType: finalType,
+          ext: finalExt,
+          width,
+          height,
+          originalBytes: file.size,
+          optimizedBytes: candidateBlob.size
+        };
+      }
+    }
+  }
+
+  if (bestCandidate && bestCandidate.blob.size <= 2 * 1024 * 1024) {
+    const finalType = bestCandidate.blob.type || 'image/webp';
+    const finalExt = finalType === 'image/jpeg' ? 'jpg' : finalType === 'image/png' ? 'png' : 'webp';
+    return {
+      blob: bestCandidate.blob,
+      contentType: finalType,
+      ext: finalExt,
+      width: bestCandidate.width,
+      height: bestCandidate.height,
+      originalBytes: file.size,
+      optimizedBytes: bestCandidate.blob.size
+    };
+  }
+
+  throw new Error('Unable to compress this image under the 2.0 MB upload limit. Please try another image.');
+};
+
+const postFormWithProgress = (
+  endpointUrl: string,
+  formData: FormData,
+  idToken: string,
+  onUploadProgress?: (percent: number) => void
+): Promise<{ status: number; contentType: string; text: string; transportError?: 'network-or-cors' | 'timeout' }> => {
+  if (typeof XMLHttpRequest === 'undefined') {
+    return fetch(endpointUrl, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${idToken}`
+      },
+      body: formData
+    }).then(async (res) => ({
+      status: res.status,
+      contentType: res.headers.get('content-type') || '',
+      text: await res.text()
+    }));
+  }
+
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', endpointUrl, true);
+    xhr.timeout = 25000;
+    xhr.setRequestHeader('Authorization', `Bearer ${idToken}`);
+
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable && ev.total > 0) {
+        const pct = 40 + Math.round((ev.loaded / ev.total) * 50);
+        onUploadProgress?.(Math.min(90, pct));
+      }
+    };
+
+    xhr.onload = () => {
+      resolve({
+        status: xhr.status,
+        contentType: xhr.getResponseHeader('content-type') || '',
+        text: xhr.responseText || ''
+      });
+    };
+
+    xhr.onerror = () => {
+      resolve({
+        status: 0,
+        contentType: '',
+        text: '',
+        transportError: 'network-or-cors'
+      });
+    };
+
+    xhr.ontimeout = () => {
+      reject(new Error(`Upload to Cloudflare Worker timed out after 25s (${endpointUrl}). Please retry.`));
+    };
+
+    xhr.send(formData);
+  });
+};
+
+const diagnoseHeaderWorkerTransportFailure = async (
+  workerBase: string,
+  uploadEndpoint: string
+): Promise<{ code: string; message: string }> => {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return {
+      code: 'network/offline',
+      message: 'Your browser appears to be offline. Reconnect to the internet and try uploading again.'
+    };
+  }
+
+  const origin = typeof window !== 'undefined' && window.location ? window.location.origin : 'unknown';
+  const healthUrl = `${workerBase}/health`;
+
+  if (typeof fetch === 'function') {
+    try {
+      const healthRes = await fetch(healthUrl, { method: 'GET', mode: 'cors', cache: 'no-store' });
+      const ct = (healthRes.headers.get('content-type') || '').toLowerCase();
+      if (healthRes.ok && ct.includes('application/json')) {
+        const data = await healthRes.json().catch(() => null);
+        if (data?.ok && data.kvConfigured === false) {
+          return {
+            code: 'kv/not-bound',
+            message: `Worker reached at ${healthUrl}, but KV namespace binding HEADER_MEDIA_KV is missing. Bind ISEZERANO_HEADER_MEDIA as HEADER_MEDIA_KV in Cloudflare Dashboard.`
+          };
+        }
+        return {
+          code: 'cors/preflight-post-blocked',
+          message: `CORS or POST preflight blocked on ${uploadEndpoint} from origin ${origin} (health check succeeded). Verify Worker handles OPTIONS and POST with Access-Control-Allow-Origin.`
+        };
+      }
+      if (ct.includes('text/html') || healthRes.status === 404) {
+        return {
+          code: 'worker/route-not-configured',
+          message: `Cloudflare Worker route is not active yet (${healthUrl} returned HTTP ${healthRes.status} ${ct || 'non-JSON'}). Add route "isezerano.online/header-bg/*" to Worker "isezerano-header-media" in Cloudflare Dashboard.`
+        };
+      }
+    } catch {
+      // CORS blocked health check too — check whether the site host itself is reachable
+      try {
+        const siteUrl = new URL(uploadEndpoint).origin;
+        await fetch(siteUrl, { method: 'HEAD', mode: 'no-cors', cache: 'no-store' });
+        return {
+          code: 'cors/preflight-failed',
+          message:
+            `CORS / OPTIONS preflight failed connecting to ${uploadEndpoint} from ${origin}. ` +
+            'The Cloudflare Worker route "isezerano.online/header-bg/*" is either missing (requests fall back to Firebase Hosting without CORS headers) or Worker CORS headers do not allow this origin.'
+        };
+      } catch {
+        // host unreachable
+      }
+    }
+  }
+
+  return {
+    code: 'worker/network-error',
+    message: `Unable to reach ${uploadEndpoint} from ${origin}. Check your internet connection and verify Worker "isezerano-header-media" is deployed on Cloudflare Dashboard.`
+  };
+};
+
+export const formatHeaderUploadHttpError = (
+  status: number,
+  contentType: string,
+  parsed: any,
+  uploadEndpoint: string
+): { code: string; error: string } => {
+  const lowerCt = (contentType || '').toLowerCase();
+  const serverMsg = typeof parsed?.error === 'string' && parsed.error.trim() ? parsed.error.trim() : '';
+  const serverCode = typeof parsed?.code === 'string' && parsed.code.trim() ? parsed.code.trim() : '';
+
+  if (lowerCt.includes('text/html') || (!lowerCt.includes('application/json') && status >= 200 && status < 300)) {
+    return {
+      code: 'worker/route-not-configured',
+      error: `HTTP ${status} (HTML fallback instead of Worker JSON): ${uploadEndpoint} reached Firebase Hosting instead of Cloudflare Worker. Configure route "isezerano.online/header-bg/*" -> "isezerano-header-media" in Cloudflare Dashboard.`
+    };
+  }
+
+  if (status === 404) {
+    return {
+      code: serverCode || 'http/404',
+      error: `HTTP 404 — Route or endpoint not found (${uploadEndpoint}). ${serverMsg || 'Verify route "isezerano.online/header-bg/*" in Cloudflare Dashboard.'}`
+    };
+  }
+
+  if (status === 401 || status === 403) {
+    return {
+      code: serverCode || `http/${status}`,
+      error: `HTTP ${status} — Authentication or authorization failure: ${serverMsg || 'Ensure you are signed in with twizerefelix90@gmail.com and Worker ADMIN_EMAIL / FIREBASE_PROJECT_ID match.'}`
+    };
+  }
+
+  if (status === 413) {
+    return {
+      code: serverCode || 'upload/too-large',
+      error: `HTTP 413 — Image too large: ${serverMsg || 'Optimized image exceeds the 2.0 MB Cloudflare Worker limit.'}`
+    };
+  }
+
+  if (status === 415) {
+    return {
+      code: serverCode || 'upload/unsupported-mime',
+      error: `HTTP 415 — Unsupported or invalid image format: ${serverMsg || 'Please choose a valid JPG, PNG, WebP, or GIF image.'}`
+    };
+  }
+
+  if (status === 429) {
+    return {
+      code: 'http/429',
+      error: 'HTTP 429 — Cloudflare Workers/KV rate limit reached. Wait a few moments and try again.'
+    };
+  }
+
+  if (status === 503 || serverCode === 'kv/not-bound') {
+    return {
+      code: serverCode || 'kv/not-bound',
+      error: `HTTP ${status || 503} — KV binding or storage failure: ${serverMsg || 'Bind KV namespace ISEZERANO_HEADER_MEDIA as HEADER_MEDIA_KV in Cloudflare Dashboard.'}`
+    };
+  }
+
+  if (status >= 500) {
+    return {
+      code: serverCode || `http/${status}`,
+      error: `HTTP ${status} — Cloudflare Worker internal error: ${serverMsg || 'Inspect Worker logs and KV binding in Cloudflare Dashboard.'}`
+    };
+  }
+
+  return {
+    code: serverCode || `http/${status}`,
+    error: `HTTP ${status} — ${serverMsg || 'Cloudflare Worker rejected the upload.'}`
+  };
+};
+
+/**
+ * Optimizes a Header Background image to WebP (max 1600px, targeting ~60–180 KB)
+ * and uploads it securely to Cloudflare KV via the authenticated `isezerano-header-media` Worker.
+ * Never stores large Base64 images directly in Cloud Firestore.
+ */
+export const uploadHeaderBackgroundImage = async (
+  file: File,
+  onProgress?: (percent: number, stageText?: string) => void,
+  options?: { previousUrl?: string }
+): Promise<HeaderBackgroundUploadResult> => {
+  onProgress?.(5, 'Validating selected image...');
+  const validation = validateHeaderBackgroundFile(file);
+  if (!validation.valid) {
+    return {
+      success: false,
+      code: 'validation/invalid-file',
+      error: validation.error || 'Invalid header background image.'
+    };
+  }
+
+  const auth = await getFirebaseAuthAsync();
+  const currentUser = auth?.currentUser;
+  if (!currentUser || !isAuthorizedAdminEmail(currentUser.email)) {
+    return {
+      success: false,
+      code: 'auth/required',
+      error:
+        'Administrator Google sign-in (twizerefelix90@gmail.com) is required to upload a header background image.'
+    };
+  }
+
+  let idToken = '';
+  try {
+    onProgress?.(12, 'Verifying administrator session...');
+    idToken = await currentUser.getIdToken();
+  } catch (err: any) {
+    console.warn('[HeaderBgUpload] Failed to obtain Firebase ID token:', err?.code || err?.message);
+    return {
+      success: false,
+      code: 'auth/token-failed',
+      error: err?.message || 'Could not obtain a valid Firebase Authentication ID token.'
+    };
+  }
+
+  let optimized: HeaderBackgroundOptimizedResult;
+  try {
+    onProgress?.(22, 'Optimizing image to WebP (max 1600px)...');
+    optimized = await optimizeHeaderBackgroundToWebP(file);
+  } catch (err: any) {
+    console.warn('[HeaderBgUpload] Browser WebP optimization failed:', err?.message);
+    return {
+      success: false,
+      code: 'image/optimization-failed',
+      error: err?.message || 'Failed to optimize image to WebP format.'
+    };
+  }
+
+  const workerBase = resolveHeaderMediaWorkerBaseUrl();
+  const uploadEndpoint = `${workerBase}/upload`;
+
+  console.info('[HeaderBgUpload] Starting Cloudflare KV upload', {
+    endpoint: uploadEndpoint,
+    contentType: optimized.contentType,
+    originalBytes: optimized.originalBytes,
+    optimizedBytes: optimized.optimizedBytes,
+    dimensions: `${optimized.width}x${optimized.height}`
+  });
+
+  try {
+    onProgress?.(40, `Uploading optimized WebP (${Math.round(optimized.optimizedBytes / 1024)} KB)...`);
+
+    const uploadFile = new File([optimized.blob], `header_bg.${optimized.ext}`, {
+      type: optimized.contentType
+    });
+    const formData = new FormData();
+    formData.append('file', uploadFile);
+    if (options?.previousUrl && isManagedCloudflareHeaderBgUrl(options.previousUrl)) {
+      formData.append('previousUrl', options.previousUrl);
+    }
+
+    const res = await postFormWithProgress(uploadEndpoint, formData, idToken, (pct) =>
+      onProgress?.(pct, 'Uploading to Cloudflare KV...')
+    );
+
+    if (res.transportError === 'network-or-cors' || res.status === 0) {
+      const diag = await diagnoseHeaderWorkerTransportFailure(workerBase, uploadEndpoint);
+      console.warn('[HeaderBgUpload] Transport/CORS diagnostic:', {
+        endpoint: uploadEndpoint,
+        code: diag.code,
+        detail: diag.message
+      });
+      return {
+        success: false,
+        code: diag.code,
+        error: diag.message
+      };
+    }
+
+    onProgress?.(94, 'Confirming persistent image URL...');
+
+    const isJson = res.contentType.toLowerCase().includes('application/json');
+    let parsed: any = null;
+    if (isJson && res.text) {
+      try {
+        parsed = JSON.parse(res.text);
+      } catch {
+        parsed = null;
+      }
+    }
+
+    if (!isJson || !parsed || res.status < 200 || res.status >= 300 || !parsed.success || !parsed.url) {
+      const formatted = formatHeaderUploadHttpError(res.status, res.contentType, parsed, uploadEndpoint);
+      console.warn('[HeaderBgUpload] Upload failed:', {
+        endpoint: uploadEndpoint,
+        status: res.status,
+        contentType: res.contentType,
+        code: formatted.code
+      });
+      return {
+        success: false,
+        code: formatted.code,
+        error: formatted.error
+      };
+    }
+
+    onProgress?.(100, 'Upload complete!');
+    console.info('[HeaderBgUpload] Upload succeeded', {
+      key: parsed.key,
+      byteSize: parsed.byteSize || optimized.optimizedBytes
+    });
+
+    return {
+      success: true,
+      url: String(parsed.url),
+      key: typeof parsed.key === 'string' ? parsed.key : undefined,
+      byteSize: Number(parsed.byteSize || optimized.optimizedBytes),
+      originalBytes: optimized.originalBytes,
+      contentType: String(parsed.contentType || optimized.contentType),
+      width: optimized.width,
+      height: optimized.height,
+      isFallbackDataUri: false
+    };
+  } catch (err: any) {
+    console.warn('[HeaderBgUpload] Unexpected upload error:', {
+      endpoint: uploadEndpoint,
+      message: err?.message
+    });
+    return {
+      success: false,
+      code: 'worker/network-error',
+      error:
+        err?.message ||
+        `Unable to reach Cloudflare Worker (${uploadEndpoint}). Verify the Worker route is active on Cloudflare Dashboard.`
+    };
+  }
+};
+
+/**
+ * Deletes a managed Header Background image from Cloudflare KV via the authenticated Worker.
+ */
+export const deleteHeaderBackgroundImage = async (
+  imageUrlOrKey: string
+): Promise<{ success: boolean; deletedKey?: string; error?: string }> => {
+  const key = extractManagedHeaderBackgroundKey(imageUrlOrKey);
+  if (!key) {
+    return { success: true };
+  }
+
+  const auth = await getFirebaseAuthAsync();
+  const currentUser = auth?.currentUser;
+  if (!currentUser || !isAuthorizedAdminEmail(currentUser.email)) {
+    return {
+      success: false,
+      error: 'Administrator Google sign-in (twizerefelix90@gmail.com) is required to delete header background images.'
+    };
+  }
+
+  let idToken = '';
+  try {
+    idToken = await currentUser.getIdToken();
+  } catch (err: any) {
+    return {
+      success: false,
+      error: err?.message || 'Failed to verify administrator authentication token.'
+    };
+  }
+
+  const workerBase = resolveHeaderMediaWorkerBaseUrl();
+  try {
+    let res = await fetch(`${workerBase}/${encodeURIComponent(key)}`, {
+      method: 'DELETE',
+      headers: {
+        Authorization: `Bearer ${idToken}`
+      }
+    });
+
+    if (res.status === 405) {
+      res = await fetch(`${workerBase}/delete`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${idToken}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ key })
+      });
+    }
+
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    if (!contentType.includes('application/json')) {
+      return {
+        success: false,
+        error: `HTTP ${res.status} (${contentType || 'non-JSON'}): Cloudflare Header Media Worker did not handle DELETE for ${key}.`
+      };
+    }
+
+    const data = await res.json();
+    if (!res.ok || !data?.success) {
+      return {
+        success: false,
+        error: data?.error || `HTTP ${res.status} — Failed to delete image from Cloudflare KV.`
+      };
+    }
+
+    return { success: true, deletedKey: data.deletedKey || key };
+  } catch (err: any) {
+    console.warn('[HeaderBgDelete] Delete failed:', { key, message: err?.message });
+    return {
+      success: false,
+      error: err?.message || 'CORS or network error deleting Header background image from Cloudflare KV.'
+    };
+  }
+};
+
+
+
 

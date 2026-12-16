@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
 import { JSDOM } from 'jsdom';
+import sharp from 'sharp';
 import {
   DEFAULT_ADS_SETTINGS,
   DEFAULT_HOMEPAGE_IN_FEED_ADS_SETTINGS,
@@ -43,6 +46,22 @@ import { AdSlot } from '../src/components/AdSlot';
 import { InArticleAdSlot } from '../src/components/InArticleAdSlot';
 import { HomepageInFeedAdSlot } from '../src/components/HomepageInFeedAdSlot';
 import { HomepageInFeedAdManagerSection } from '../src/components/HomepageInFeedAdManagerSection';
+import {
+  handleHeaderMediaRequest,
+  __resetJwksCacheForTests
+} from '../cloudflare/isezerano-header-media/worker.js';
+import { parseWorkerBlogPath } from '../cloudflare/isezerano-og-preview-rw-2026/worker.js';
+import {
+  extractManagedHeaderBackgroundKey,
+  formatHeaderUploadHttpError,
+  isManagedCloudflareHeaderBgUrl,
+  validateHeaderBackgroundFile
+} from '../src/services/websiteDesignService';
+import {
+  isSafeHeaderBackgroundUrl,
+  normalizeHeaderBackgroundSettings,
+  resolveHeaderBackgroundOverlayRgba
+} from '../src/utils/appearanceUtils';
 import { HomeView } from '../src/views/HomeView';
 import { AuthProvider } from '../src/context/AuthContext';
 import { WebsiteDesignProvider } from '../src/context/WebsiteDesignContext';
@@ -801,6 +820,507 @@ function testAdsManagerSaveReloadNormalizationWithMonetag(): void {
   console.log('✓ 6. In-Page Push stripped from generic slots, native banners preserved & AdsManager normalization verified');
 }
 
+async function testCloudflareHeaderMediaWorkerAndKvLifecycle(): Promise<void> {
+  __resetJwksCacheForTests();
+
+  // Generate an ephemeral RSA-2048 keypair + matching JWK to test real RS256 Firebase ID Token verification
+  const subtle = crypto.webcrypto.subtle;
+  const keyPair = await subtle.generateKey(
+    {
+      name: 'RSASSA-PKCS1-v1_5',
+      modulusLength: 2048,
+      publicExponent: new Uint8Array([1, 0, 1]),
+      hash: 'SHA-256'
+    },
+    true,
+    ['sign', 'verify']
+  );
+  const publicJwk = {
+    ...(await subtle.exportKey('jwk', keyPair.publicKey)),
+    kid: 'test-firebase-key-1',
+    alg: 'RS256',
+    use: 'sig'
+  };
+
+  const toB64Url = (bufOrStr: Uint8Array | string) =>
+    Buffer.from(bufOrStr)
+      .toString('base64')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/g, '');
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const signIdToken = async (claimsOverride: Record<string, any> = {}, kid = 'test-firebase-key-1') => {
+    const header = toB64Url(JSON.stringify({ alg: 'RS256', kid, typ: 'JWT' }));
+    const payload = toB64Url(
+      JSON.stringify({
+        iss: 'https://securetoken.google.com/isezerano-news',
+        aud: 'isezerano-news',
+        sub: 'admin-uid-123',
+        auth_time: nowSec - 60,
+        iat: nowSec - 10,
+        exp: nowSec + 3600,
+        email: 'twizerefelix90@gmail.com',
+        email_verified: true,
+        firebase: {
+          sign_in_provider: 'google.com'
+        },
+        ...claimsOverride
+      })
+    );
+    const sigBuf = await subtle.sign(
+      'RSASSA-PKCS1-v1_5',
+      keyPair.privateKey,
+      new TextEncoder().encode(`${header}.${payload}`)
+    );
+    return `${header}.${payload}.${toB64Url(new Uint8Array(sigBuf))}`;
+  };
+
+  // Simulated Cloudflare KV namespace store
+  const kvStore = new Map<string, { value: ArrayBuffer; metadata: any }>();
+  const mockKv = {
+    async put(key: string, value: ArrayBuffer | Uint8Array, options?: { metadata?: any }) {
+      const copy = value instanceof ArrayBuffer ? new Uint8Array(value.slice(0)) : new Uint8Array(value);
+      kvStore.set(key, { value: copy.buffer as ArrayBuffer, metadata: options?.metadata || {} });
+    },
+    async getWithMetadata(key: string) {
+      return kvStore.get(key) || { value: null, metadata: null };
+    },
+    async delete(key: string) {
+      kvStore.delete(key);
+    }
+  };
+
+  const env = {
+    HEADER_MEDIA_KV: mockKv,
+    FIREBASE_PROJECT_ID: 'isezerano-news',
+    ADMIN_EMAIL: 'twizerefelix90@gmail.com',
+    PUBLIC_BASE_URL: 'https://isezerano.online'
+  };
+  const deps = {
+    nowSec,
+    getJwks: async () => [publicJwk]
+  };
+
+  // Create real WebP test images via sharp
+  const webpBytesA = await sharp({
+    create: { width: 1600, height: 400, channels: 4, background: { r: 15, g: 118, b: 110, alpha: 1 } }
+  })
+    .webp({ quality: 82 })
+    .toBuffer();
+  const webpBytesB = await sharp({
+    create: { width: 1400, height: 360, channels: 4, background: { r: 30, g: 58, b: 138, alpha: 1 } }
+  })
+    .webp({ quality: 82 })
+    .toBuffer();
+
+  // 1. Health & CORS check
+  const healthRes = await handleHeaderMediaRequest(
+    new Request('https://isezerano.online/header-bg/health', {
+      method: 'GET',
+      headers: { Origin: 'https://isezerano.online' }
+    }),
+    env,
+    null,
+    deps
+  );
+  assert.equal(healthRes.status, 200);
+  const healthJson: any = await healthRes.json();
+  assert.equal(healthJson.ok, true);
+  assert.equal(healthJson.kvConfigured, true);
+
+  // 2. Reject missing/invalid/non-admin/expired/tampered auth tokens
+  const buildUploadReq = (bytes: Uint8Array | Buffer, mime: string, token?: string, previousUrl?: string) => {
+    const fd = new FormData();
+    const copied = new Uint8Array(bytes.byteLength);
+    copied.set(bytes);
+    fd.append('file', new File([copied], 'banner.webp', { type: mime }));
+    if (previousUrl) fd.append('previousUrl', previousUrl);
+    return new Request('https://isezerano.online/header-bg/upload', {
+      method: 'POST',
+      headers: {
+        Origin: 'https://isezerano.online',
+        ...(token ? { Authorization: `Bearer ${token}` } : {})
+      },
+      body: fd
+    });
+  };
+
+  assert.equal((await handleHeaderMediaRequest(buildUploadReq(webpBytesA, 'image/webp'), env, null, deps)).status, 401);
+
+  const expiredTok = await signIdToken({ exp: nowSec - 10 });
+  assert.equal((await handleHeaderMediaRequest(buildUploadReq(webpBytesA, 'image/webp', expiredTok), env, null, deps)).status, 401);
+
+  const wrongAudTok = await signIdToken({ aud: 'other-project', iss: 'https://securetoken.google.com/other-project' });
+  assert.equal((await handleHeaderMediaRequest(buildUploadReq(webpBytesA, 'image/webp', wrongAudTok), env, null, deps)).status, 401);
+
+  const nonAdminTok = await signIdToken({ email: 'attacker@gmail.com' });
+  assert.equal((await handleHeaderMediaRequest(buildUploadReq(webpBytesA, 'image/webp', nonAdminTok), env, null, deps)).status, 403);
+
+  const unverifiedTok = await signIdToken({ email_verified: false });
+  assert.equal((await handleHeaderMediaRequest(buildUploadReq(webpBytesA, 'image/webp', unverifiedTok), env, null, deps)).status, 403);
+
+  const validAdminTok = await signIdToken();
+  const [tH, tP, tS] = validAdminTok.split('.');
+  const tamperedPayload = toB64Url(
+    JSON.stringify({
+      iss: 'https://securetoken.google.com/isezerano-news',
+      aud: 'isezerano-news',
+      sub: 'tampered',
+      auth_time: nowSec - 60,
+      iat: nowSec - 10,
+      exp: nowSec + 3600,
+      email: 'twizerefelix90@gmail.com',
+      email_verified: true,
+      firebase: { sign_in_provider: 'google.com' }
+    })
+  );
+  assert.equal(
+    (await handleHeaderMediaRequest(buildUploadReq(webpBytesA, 'image/webp', `${tH}.${tamperedPayload}.${tS}`), env, null, deps)).status,
+    401
+  );
+
+  // 3. Reject spoofed MIME / SVG disguised as image/webp
+  const fakeWebpPayload = new TextEncoder().encode('<svg onload="alert(1)"></svg>');
+  const spoofRes = await handleHeaderMediaRequest(
+    buildUploadReq(fakeWebpPayload, 'image/webp', validAdminTok),
+    env,
+    null,
+    deps
+  );
+  assert.equal(spoofRes.status, 415);
+
+  // 4. Verified Admin upload succeeds -> stores in KV -> public GET/HEAD returns immutable WebP
+  const uploadResA = await handleHeaderMediaRequest(
+    buildUploadReq(webpBytesA, 'image/webp', validAdminTok),
+    env,
+    null,
+    deps
+  );
+  assert.equal(uploadResA.status, 201);
+  const uploadJsonA: any = await uploadResA.json();
+  assert.equal(uploadJsonA.success, true);
+  assert.match(uploadJsonA.url, /^https:\/\/isezerano\.online\/header-bg\/hdr_bg_[a-z0-9_]+\.webp$/);
+  assert.equal(kvStore.size, 1);
+  assert.equal(isManagedCloudflareHeaderBgUrl(uploadJsonA.url), true);
+  assert.equal(extractManagedHeaderBackgroundKey(uploadJsonA.url), uploadJsonA.key);
+
+  const getResA = await handleHeaderMediaRequest(
+    new Request(uploadJsonA.url, {
+      method: 'GET',
+      headers: { Origin: 'https://isezerano.online' }
+    }),
+    env,
+    null,
+    deps
+  );
+  assert.equal(getResA.status, 200);
+  assert.equal(getResA.headers.get('Content-Type'), 'image/webp');
+  assert.equal(getResA.headers.get('Cache-Control'), 'public, max-age=31536000, immutable');
+  assert.equal(getResA.headers.get('Access-Control-Allow-Origin'), 'https://isezerano.online');
+  assert.equal(getResA.headers.get('Vary'), 'Origin');
+  const fetchedBytesA = new Uint8Array(await getResA.arrayBuffer());
+  assert.equal(Buffer.compare(Buffer.from(fetchedBytesA), webpBytesA), 0);
+
+  const directGetNoOrigin = await handleHeaderMediaRequest(new Request(uploadJsonA.url, { method: 'GET' }), env, null, deps);
+  assert.equal(directGetNoOrigin.status, 200);
+  assert.equal(directGetNoOrigin.headers.get('Access-Control-Allow-Origin'), null);
+
+  const headResA = await handleHeaderMediaRequest(new Request(uploadJsonA.url, { method: 'HEAD' }), env, null, deps);
+  assert.equal(headResA.status, 200);
+  assert.equal((await headResA.arrayBuffer()).byteLength, 0);
+
+  // 5. Image replacement -> stores image B in KV & deletes image A
+  const uploadResB = await handleHeaderMediaRequest(
+    buildUploadReq(webpBytesB, 'image/webp', validAdminTok, uploadJsonA.url),
+    env,
+    null,
+    deps
+  );
+  assert.equal(uploadResB.status, 201);
+  const uploadJsonB: any = await uploadResB.json();
+  assert.equal(uploadJsonB.replacedKey, uploadJsonA.key);
+  assert.equal(kvStore.size, 1);
+  assert.equal(
+    (await handleHeaderMediaRequest(new Request(uploadJsonA.url, { method: 'GET' }), env, null, deps)).status,
+    404
+  );
+  assert.equal(
+    (await handleHeaderMediaRequest(new Request(uploadJsonB.url, { method: 'GET' }), env, null, deps)).status,
+    200
+  );
+
+  // 6. Unauthorized delete blocked; authorized Admin delete succeeds
+  assert.equal(
+    (await handleHeaderMediaRequest(new Request(uploadJsonB.url, { method: 'DELETE' }), env, null, deps)).status,
+    401
+  );
+  assert.equal(
+    (
+      await handleHeaderMediaRequest(
+        new Request(uploadJsonB.url, {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${nonAdminTok}` }
+        }),
+        env,
+        null,
+        deps
+      )
+    ).status,
+    403
+  );
+  const delResB = await handleHeaderMediaRequest(
+    new Request(uploadJsonB.url, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${validAdminTok}` }
+    }),
+    env,
+    null,
+    deps
+  );
+  assert.equal(delResB.status, 200);
+  assert.equal(kvStore.size, 0);
+  assert.equal(
+    (await handleHeaderMediaRequest(new Request(uploadJsonB.url, { method: 'GET' }), env, null, deps)).status,
+    404
+  );
+
+  // 7. Existing OG Worker isolation & client validation sanity checks
+  assert.equal(parseWorkerBlogPath('/blog/breaking-news', new URLSearchParams()).kind, 'article_page');
+  assert.equal(
+    (await handleHeaderMediaRequest(new Request('https://isezerano.online/blog/test'), env, null, deps)).status,
+    404
+  );
+  assert.equal(
+    validateHeaderBackgroundFile({ name: 'bad.svg', type: 'image/svg+xml', size: 512 } as File).valid,
+    false
+  );
+  assert.equal(
+    validateHeaderBackgroundFile({ name: 'banner.webp', type: 'image/webp', size: 80_000 } as File).valid,
+    true
+  );
+
+  const designSvcSrc = fs.readFileSync(path.resolve('src/services/websiteDesignService.ts'), 'utf8');
+  assert.doesNotMatch(designSvcSrc, /image exceeds compact fallback limit/);
+
+  // 8. Real TCP HTTP server roundtrip (POST upload -> GET -> Replace -> DELETE -> 404) & Header styling checks
+  const server = http.createServer(async (req, res) => {
+    try {
+      const host = req.headers.host || '127.0.0.1';
+      const chunks: Buffer[] = [];
+      for await (const ch of req) {
+        chunks.push(Buffer.isBuffer(ch) ? ch : Buffer.from(ch));
+      }
+      const rawBody = Buffer.concat(chunks);
+      const headers = new Headers();
+      for (const [k, v] of Object.entries(req.headers)) {
+        if (typeof v === 'string') headers.set(k, v);
+        else if (Array.isArray(v)) headers.set(k, v.join(', '));
+      }
+      const method = req.method || 'GET';
+      const webReq = new Request(`http://${host}${req.url || '/'}`, {
+        method,
+        headers,
+        body: method === 'GET' || method === 'HEAD' || method === 'DELETE' ? undefined : rawBody
+      });
+      const webRes = await handleHeaderMediaRequest(webReq, env, null, deps);
+      res.statusCode = webRes.status;
+      webRes.headers.forEach((val, key) => res.setHeader(key, val));
+      const ab = await webRes.arrayBuffer();
+      res.end(Buffer.from(ab));
+    } catch (err: any) {
+      res.statusCode = 500;
+      res.end(err?.message || 'Internal error');
+    }
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  try {
+    const addr = server.address() as { port: number };
+    const httpBase = `http://127.0.0.1:${addr.port}/header-bg`;
+
+    const formA = new FormData();
+    formA.append('file', new File([new Uint8Array(webpBytesA)], 'hero.webp', { type: 'image/webp' }));
+    const upHttpA = await fetch(`${httpBase}/upload`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${validAdminTok}` },
+      body: formA
+    });
+    assert.equal(upHttpA.status, 201);
+    const upJsonA: any = await upHttpA.json();
+    assert.equal(isManagedCloudflareHeaderBgUrl(upJsonA.url), true);
+    assert.equal(isSafeHeaderBackgroundUrl(upJsonA.url), true);
+
+    const normalizedHeaderBg = normalizeHeaderBackgroundSettings({
+      mode: 'image',
+      imageUrl: upJsonA.url,
+      size: 'cover',
+      position: 'center',
+      overlayEnabled: true,
+      overlayOpacity: 0.4
+    });
+    assert.equal(normalizedHeaderBg.mode, 'image');
+    assert.equal(normalizedHeaderBg.imageUrl, upJsonA.url);
+    assert.equal(
+      resolveHeaderBackgroundOverlayRgba(normalizedHeaderBg, '#0f172a', '#ffffff'),
+      'rgba(255, 255, 255, 0.4)'
+    );
+
+    const fetchedHttpA = await fetch(`${httpBase}/${upJsonA.key}`);
+    assert.equal(fetchedHttpA.status, 200);
+    assert.equal(fetchedHttpA.headers.get('content-type'), 'image/webp');
+    assert.equal(Buffer.compare(Buffer.from(await fetchedHttpA.arrayBuffer()), webpBytesA), 0);
+
+    // Replace via HTTP
+    const formB = new FormData();
+    formB.append('file', new File([new Uint8Array(webpBytesB)], 'hero2.webp', { type: 'image/webp' }));
+    formB.append('previousUrl', upJsonA.url);
+    const upHttpB = await fetch(`${httpBase}/upload`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${validAdminTok}` },
+      body: formB
+    });
+    assert.equal(upHttpB.status, 201);
+    const upJsonB: any = await upHttpB.json();
+    assert.equal(upJsonB.replacedKey, upJsonA.key);
+    assert.equal((await fetch(`${httpBase}/${upJsonA.key}`)).status, 404);
+    assert.equal((await fetch(`${httpBase}/${upJsonB.key}`)).status, 200);
+
+    // Delete via HTTP
+    const delHttpB = await fetch(`${httpBase}/${upJsonB.key}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${validAdminTok}` }
+    });
+    assert.equal(delHttpB.status, 200);
+    assert.equal((await fetch(`${httpBase}/${upJsonB.key}`)).status, 404);
+    // 9. Verify OPTIONS preflight CORS (204 without auth or KV) for all trusted origins, untrusted origin 403 rejection, missing KV 503, internal 500 CORS, and error diagnostics
+    const trustedOrigins = [
+      'https://isezerano.online',
+      'https://www.isezerano.online',
+      'https://ais-dev-a7az4u6j4emzxaw3vwjczy-591146875574.europe-west2.run.app'
+    ];
+    for (const trustedOrigin of trustedOrigins) {
+      const preflightRes = await fetch(`${httpBase}/upload`, {
+        method: 'OPTIONS',
+        headers: {
+          Origin: trustedOrigin,
+          'Access-Control-Request-Method': 'POST',
+          'Access-Control-Request-Headers': 'Authorization, Content-Type'
+        }
+      });
+      assert.equal(preflightRes.status, 204);
+      assert.equal(preflightRes.headers.get('access-control-allow-origin'), trustedOrigin);
+      assert.match(preflightRes.headers.get('access-control-allow-methods') || '', /POST.*OPTIONS.*DELETE/);
+      assert.equal(preflightRes.headers.get('access-control-allow-headers'), 'Authorization, Content-Type');
+      assert.equal(preflightRes.headers.get('access-control-max-age'), '86400');
+      assert.equal(preflightRes.headers.get('vary'), 'Origin');
+    }
+
+    // Confirm OPTIONS succeeds 204 even without KV binding or auth header
+    const noKvOptions = await handleHeaderMediaRequest(
+      new Request('https://isezerano.online/header-bg/upload', {
+        method: 'OPTIONS',
+        headers: {
+          Origin: 'https://ais-dev-a7az4u6j4emzxaw3vwjczy-591146875574.europe-west2.run.app',
+          'Access-Control-Request-Method': 'POST',
+          'Access-Control-Request-Headers': 'Authorization, Content-Type'
+        }
+      }),
+      { FIREBASE_PROJECT_ID: 'isezerano-news' },
+      null,
+      deps
+    );
+    assert.equal(noKvOptions.status, 204);
+    assert.equal(
+      noKvOptions.headers.get('access-control-allow-origin'),
+      'https://ais-dev-a7az4u6j4emzxaw3vwjczy-591146875574.europe-west2.run.app'
+    );
+
+    // Reject untrusted origins safely on both OPTIONS and POST (never wildcard, never echoed)
+    const untrustedOptions = await fetch(`${httpBase}/upload`, {
+      method: 'OPTIONS',
+      headers: {
+        Origin: 'https://untrusted-site.example',
+        'Access-Control-Request-Method': 'POST',
+        'Access-Control-Request-Headers': 'Authorization, Content-Type'
+      }
+    });
+    assert.equal(untrustedOptions.status, 403);
+    assert.equal(untrustedOptions.headers.get('access-control-allow-origin'), null);
+    assert.equal(untrustedOptions.headers.get('vary'), 'Origin');
+
+    const untrustedPost = await handleHeaderMediaRequest(
+      new Request('https://isezerano.online/header-bg/upload', {
+        method: 'POST',
+        headers: {
+          Origin: 'https://untrusted-site.example',
+          Authorization: `Bearer ${validAdminTok}`
+        }
+      }),
+      env,
+      null,
+      deps
+    );
+    assert.equal(untrustedPost.status, 403);
+    assert.equal(untrustedPost.headers.get('access-control-allow-origin'), null);
+
+    const noKvRes = await handleHeaderMediaRequest(
+      buildUploadReq(webpBytesA, 'image/webp', validAdminTok),
+      { FIREBASE_PROJECT_ID: 'isezerano-news', ADMIN_EMAIL: 'twizerefelix90@gmail.com' },
+      null,
+      deps
+    );
+    assert.equal(noKvRes.status, 503);
+    assert.equal(((await noKvRes.json()) as any).code, 'kv/not-bound');
+
+    const brokenKvRes = await handleHeaderMediaRequest(
+      buildUploadReq(webpBytesA, 'image/webp', validAdminTok),
+      {
+        ...env,
+        HEADER_MEDIA_KV: {
+          async put() {
+            throw new Error('Simulated KV write outage');
+          }
+        }
+      },
+      null,
+      deps
+    );
+    assert.equal(brokenKvRes.status, 500);
+    assert.equal(brokenKvRes.headers.get('access-control-allow-origin'), 'https://isezerano.online');
+    assert.equal(((await brokenKvRes.json()) as any).code, 'worker/internal-error');
+
+    assert.match(
+      formatHeaderUploadHttpError(404, 'application/json', null, `${httpBase}/upload`).error,
+      /HTTP 404/
+    );
+    assert.match(
+      formatHeaderUploadHttpError(401, 'application/json', { error: 'Expired' }, `${httpBase}/upload`).error,
+      /HTTP 401/
+    );
+    assert.match(
+      formatHeaderUploadHttpError(413, 'application/json', null, `${httpBase}/upload`).error,
+      /HTTP 413/
+    );
+    assert.match(
+      formatHeaderUploadHttpError(429, 'application/json', null, `${httpBase}/upload`).error,
+      /HTTP 429/
+    );
+    assert.match(
+      formatHeaderUploadHttpError(500, 'application/json', null, `${httpBase}/upload`).error,
+      /HTTP 500/
+    );
+    assert.match(
+      formatHeaderUploadHttpError(200, 'text/html; charset=utf-8', null, `${httpBase}/upload`).code,
+      /worker\/route-not-configured/
+    );
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+
+  console.log('✓ 7. Cloudflare Header Media Worker, RS256 Firebase ID Token & HTTP KV replace/delete lifecycle verified');
+}
+
 async function run(): Promise<void> {
   testPopunderIsolationAndMonetagPreservation();
   await testRuntimeMonetagExecutionAndContainerPopunderBlocking();
@@ -808,7 +1328,8 @@ async function run(): Promise<void> {
   testAdminUiMonetagAndCommentRulesAudit();
   await testOptInGlobalOnclickVsDomGuardAndLinkSafety();
   testAdsManagerSaveReloadNormalizationWithMonetag();
-  console.log('\nALL HOMEPAGE IN-FEED ADS, MONETAG & SECURITY TESTS PASSED!');
+  await testCloudflareHeaderMediaWorkerAndKvLifecycle();
+  console.log('\nALL HOMEPAGE IN-FEED ADS, MONETAG, CLOUDFLARE KV & SECURITY TESTS PASSED!');
 }
 
 run()

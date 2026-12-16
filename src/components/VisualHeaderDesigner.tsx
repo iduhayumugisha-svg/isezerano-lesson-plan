@@ -99,6 +99,11 @@ import { HeaderDesignerLayersPane } from './HeaderDesignerLayersPane';
 import { HeaderDesignerInspector } from './HeaderDesignerInspector';
 import { BlogCategory, DEFAULT_AI_BLOG_CATEGORIES } from '../types/blog';
 import { subscribeToBlogCategories } from '../services/blogService';
+import {
+  isSafeHeaderBackgroundUrl,
+  normalizeHeaderBackgroundSettings,
+  resolveHeaderBackgroundOverlayRgba
+} from '../utils/appearanceUtils';
 
 const MOBILE_TEST_WIDTHS = [320, 360, 375, 390, 412] as const;
 
@@ -118,6 +123,8 @@ export const VisualHeaderDesigner: React.FC = () => {
   const {
     headerDesigner,
     publishedSettings,
+    appearance,
+    colors,
     logoUrl,
     versionHistory,
     isPublishing,
@@ -128,6 +135,13 @@ export const VisualHeaderDesigner: React.FC = () => {
     saveHeaderDesignerSettings,
     restoreVersion
   } = useWebsiteDesign();
+
+  const outerHeaderBackground = normalizeHeaderBackgroundSettings(appearance?.headerBackground);
+  const showOuterHeaderBgImage =
+    outerHeaderBackground.mode === 'image' && isSafeHeaderBackgroundUrl(outerHeaderBackground.imageUrl);
+  const outerHeaderBgOverlayRgba = showOuterHeaderBgImage
+    ? resolveHeaderBackgroundOverlayRgba(outerHeaderBackground, colors.headerText, colors.headerBg)
+    : 'transparent';
 
   const [config, setConfig] = useState<VisualHeaderDesignConfig>(() => {
     const published = normalizeVisualHeaderDesignConfig(headerDesigner, publishedSettings);
@@ -2652,7 +2666,26 @@ export const VisualHeaderDesigner: React.FC = () => {
               }}
               className="w-full relative rounded-t-xl"
             >
-              <div style={resolveHeaderCanvasContainerStyle(config, viewport)}>
+              {showOuterHeaderBgImage && (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 z-0 overflow-hidden rounded-t-xl"
+                >
+                  <div
+                    className="absolute inset-0"
+                    style={{
+                      backgroundImage: `url("${outerHeaderBackground.imageUrl}")`,
+                      backgroundSize: outerHeaderBackground.size,
+                      backgroundPosition: outerHeaderBackground.position,
+                      backgroundRepeat: 'no-repeat'
+                    }}
+                  />
+                  {outerHeaderBackground.overlayEnabled && outerHeaderBgOverlayRgba !== 'transparent' && (
+                    <div className="absolute inset-0" style={{ backgroundColor: outerHeaderBgOverlayRgba }} />
+                  )}
+                </div>
+              )}
+              <div className="relative z-10" style={resolveHeaderCanvasContainerStyle(config, viewport)}>
                 {config.rows.map((row) => {
                   const rowVisible = row.visible[viewport] !== false;
                   if (!row.enabled || (!rowVisible && isCleanPreview)) return null;
