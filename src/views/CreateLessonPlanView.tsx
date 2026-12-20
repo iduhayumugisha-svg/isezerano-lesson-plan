@@ -1,11 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { 
-  LessonPlan, 
-  LessonStage,
-  AppSettings
-} from '../types/lessonPlan';
-import { RWANDA_TERMS } from '../data/rwandaEducationData';
-import { getAppSettings } from '../services/siteSettingsService';
+import { LessonPlan, LessonStage, AppSettings, RWANDA_TERMS, getAppSettings, generateCbcLessonPlanOutline } from '../services/lessonPlanStorageService';
 import { 
   Save, 
   Plus, 
@@ -21,7 +15,6 @@ import {
   Sparkles
 } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
-import { generateCbcLessonPlanOutline } from '../services/cbcGeneratorService';
 
 interface CreateLessonPlanViewProps {
   initialPlan?: LessonPlan | null;
@@ -352,7 +345,7 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
         {/* Title Header */}
         <div className="text-center pb-2 border-b border-slate-200">
           <h2 className="text-xl font-extrabold uppercase tracking-widest text-slate-900">
-            {t.appTitle.toUpperCase()} / IMBATA Y'ISOMO
+            {t.lessonPlanAppTitle.toUpperCase()} / IMBATA Y'ISOMO
           </h2>
           <p className="text-xs text-slate-500 font-medium">
             {t.curriculumSubtitle}

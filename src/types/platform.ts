@@ -498,3 +498,4 @@ export interface WebsitePageContent {
   lastUpdated: string;
   updatedBy: string;
 }
+

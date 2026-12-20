@@ -37,6 +37,8 @@ import { HeaderElementRenderer } from './HeaderElementRenderer';
 export type WebsitePage =
   | 'home'
   | 'blog'
+  | 'create'
+  | 'saved'
   | 'about'
   | 'contact'
   | 'privacy'
@@ -547,6 +549,9 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
     const hasDesignerNotificationBell = visibleDesignerElements.some(
       (el) => el.type === 'notification_bell'
     );
+    const hasDesignerLessonPrep = visibleDesignerElements.some(
+      (el) => el.type === 'lesson_prep'
+    );
     const needsRestoredTopBar =
       headerDesigner.mastheadElementsInitialized !== true &&
       (!configuredElements.some((el) => el.type === 'hamburger_menu') ||
@@ -582,7 +587,7 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
                 {!hasDesignerHamburger && renderHamburgerControl()}
               </div>
 
-              <div className="flex-1 min-w-0 flex items-center justify-center px-1 sm:px-2">
+              <div className="flex-1 min-w-0 flex items-center justify-center flex-wrap sm:flex-nowrap gap-x-2.5 sm:gap-x-4 md:gap-x-5 gap-y-0.5 px-1 sm:px-2">
                 {!hasDesignerSiteTitle && (
                   <button
                     type="button"
@@ -635,6 +640,27 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
                     </span>
                   </button>
                 )}
+
+                {!hasDesignerLessonPrep && headerDesigner.lessonPrepElementInitialized !== true && (
+                  <button
+                    type="button"
+                    data-testid="header-lesson-prep-link"
+                    onClick={() => handleNavClick('create')}
+                    style={{
+                      color:
+                        currentPage === 'create' || currentPage === 'saved'
+                          ? 'var(--app-primary)'
+                          : 'var(--app-header-text)'
+                    }}
+                    className={`bg-transparent border-0 p-0 shadow-none text-[11px] sm:text-sm font-semibold leading-tight whitespace-nowrap shrink-0 cursor-pointer hover:underline underline-offset-4 focus-visible:outline-none ${
+                      currentPage === 'create' || currentPage === 'saved'
+                        ? 'underline underline-offset-4'
+                        : ''
+                    }`}
+                  >
+                    Lesson Preparation
+                  </button>
+                )}
               </div>
 
               <div
@@ -650,14 +676,16 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
 
           {headerDesigner.rows.map((row) => {
             if (!row.enabled || row.visible[activeViewport] === false) return null;
-            const rowVisibleElementCount = headerDesigner.elements.filter(
+            const rowElementsAll = headerDesigner.elements.filter(
+              (el) => el.rowId === row.id && (!el.parentId || !validElementIds.has(el.parentId))
+            );
+            const rowVisibleElementCount = rowElementsAll.filter(
               (el) =>
-                el.rowId === row.id &&
-                (!el.parentId || !validElementIds.has(el.parentId)) &&
                 el.layout[activeViewport]?.visible !== false &&
                 !(el.type === 'video' && !hasValidHeaderVideoSource(el))
             ).length;
             if (needsRestoredTopBar && rowVisibleElementCount === 0) return null;
+            const rowHasHamburger = rowElementsAll.some((el) => el.type === 'hamburger_menu');
             const rowHeight = row.heightPx[activeViewport] ?? 78;
             return (
               <div
@@ -671,7 +699,7 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
                   paddingBottom: `${row.paddingY[activeViewport]}px`,
                   minHeight: `${rowHeight}px`
                 }}
-                className="w-full relative"
+                className={`w-full relative ${rowHasHamburger ? 'z-30' : 'z-10'}`}
               >
                 <div
                   className={`w-full flex ${
@@ -782,8 +810,8 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
             {renderHamburgerControl()}
           </div>
 
-          {/* Center: Website Logo & Name */}
-          <div className="flex-1 min-w-0 flex items-center justify-center px-1 sm:px-2">
+          {/* Center: Website Logo & Name + Lesson Preparation plain text link */}
+          <div className="flex-1 min-w-0 flex items-center justify-center flex-wrap sm:flex-nowrap gap-x-2.5 sm:gap-x-4 md:gap-x-6 gap-y-0.5 px-1 sm:px-2">
             <button
               type="button"
               onClick={() => handleNavClick('home')}
@@ -846,6 +874,25 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
                   </span>
                 )}
               </span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="header-lesson-prep-link"
+              onClick={() => handleNavClick('create')}
+              style={{
+                color:
+                  currentPage === 'create' || currentPage === 'saved'
+                    ? 'var(--app-primary)'
+                    : 'var(--app-header-text)'
+              }}
+              className={`bg-transparent border-0 p-0 shadow-none text-[11px] sm:text-sm font-semibold leading-tight whitespace-nowrap shrink-0 cursor-pointer hover:underline underline-offset-4 focus-visible:outline-none ${
+                currentPage === 'create' || currentPage === 'saved'
+                  ? 'underline underline-offset-4'
+                  : ''
+              }`}
+            >
+              Lesson Preparation
             </button>
           </div>
 

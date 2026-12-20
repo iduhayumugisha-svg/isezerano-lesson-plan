@@ -88,14 +88,14 @@ import {
   sanitizePastedHtmlDetailed,
   validateClipboardImageFile,
   validateClipboardVideoFile
-} from '../utils/clipboardSanitizer';
+} from '../utils/headerDesignerUtils';
 import {
   captureVideoPosterThumbnail,
   uploadHeaderDesignerAsset,
   uploadHeaderVideoAsset
 } from '../services/websiteDesignService';
 import { HeaderElementRenderer } from './HeaderElementRenderer';
-import { HeaderDesignerLayersPane } from './HeaderDesignerLayersPane';
+import { HeaderDesignerLayersPane } from './HeaderDesignerInspector';
 import { HeaderDesignerInspector } from './HeaderDesignerInspector';
 import { BlogCategory, DEFAULT_AI_BLOG_CATEGORIES } from '../types/blog';
 import { subscribeToBlogCategories } from '../services/blogService';
@@ -1776,7 +1776,12 @@ export const VisualHeaderDesigner: React.FC = () => {
     }
 
     const isSelected = selectedElementIds.includes(el.id) && !isCleanPreview;
-    const isInlineEditable = el.type === 'text' || el.type === 'heading' || el.type === 'button' || el.type === 'nav_link';
+    const isInlineEditable =
+      el.type === 'text' ||
+      el.type === 'heading' ||
+      el.type === 'button' ||
+      el.type === 'nav_link' ||
+      el.type === 'lesson_prep';
     const isEditingInline = editingTextElementId === el.id && !isCleanPreview;
     const childElements =
       el.type === 'container'

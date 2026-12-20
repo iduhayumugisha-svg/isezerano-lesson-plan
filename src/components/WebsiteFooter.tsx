@@ -13,7 +13,7 @@ import {
   resolveFooterDisplayCopy,
   scrollMainContentToTop
 } from '../utils/websiteDesignUtils';
-import { trackWhatsAppClick } from '../services/analyticsService';
+import { trackWhatsAppClick } from '../services/seoService';
 import { WhatsAppContactSettings } from '../types/websiteDesign';
 import { buildWhatsAppChatUrl, formatWhatsAppDisplayNumber } from '../utils/whatsappUtils';
 

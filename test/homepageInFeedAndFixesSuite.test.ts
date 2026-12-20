@@ -65,6 +65,7 @@ import {
 import { HomeView } from '../src/views/HomeView';
 import { WebsiteHeader } from '../src/components/WebsiteHeader';
 import {
+  HEADER_ELEMENT_LIBRARY,
   cloneElementsForClipboard,
   deleteHeaderElements,
   duplicateSelectedHeaderElements,
@@ -1701,7 +1702,7 @@ async function run(): Promise<void> {
   testAdsManagerSaveReloadNormalizationWithMonetag();
   await testCloudflareHeaderMediaWorkerAndKvLifecycle();
   testHeaderNavigationScrollbarRemoval();
-  console.log('\nALL HOMEPAGE IN-FEED ADS, MONETAG, CLOUDFLARE KV & SECURITY TESTS PASSED!');
+  console.log('\nALL HOMEPAGE IN-FEED ADS, MONETAG & CLOUDFLARE KV TESTS PASSED!');
 }
 
 run()

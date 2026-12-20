@@ -1,6 +1,6 @@
 import React, { useState, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { LessonPlan } from '../types/lessonPlan';
+import { LessonPlan } from '../services/lessonPlanStorageService';
 import { 
   Printer, 
   X, 
@@ -16,10 +16,14 @@ import {
   FileDown
 } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
-import { 
-  exportLessonPlanToWord, 
-  exportLessonPlanToPdf, 
-  ExportLangMode 
+import {
+  exportLessonPlanToWord,
+  exportLessonPlanToPdf,
+  ExportLangMode,
+  getLessonPlanExtraMetadata,
+  getLessonPlanExtraContextRows,
+  getLessonPlanStageDetailsText,
+  getLessonPlanEvaluationRows
 } from '../services/lessonPlanExportService';
 
 interface PrintLessonPlanModalProps {
@@ -51,6 +55,10 @@ export const LessonPlanDocument: React.FC<LessonPlanDocumentProps> = ({
   teacherName,
   id = 'printable-lesson-plan'
 }) => {
+  const extraMetaPairs = getLessonPlanExtraMetadata(plan, langMode);
+  const extraContextRows = getLessonPlanExtraContextRows(plan, langMode);
+  const evaluationRows = getLessonPlanEvaluationRows(plan, langMode);
+
   return (
     <div
       id={id}
@@ -60,7 +68,7 @@ export const LessonPlanDocument: React.FC<LessonPlanDocumentProps> = ({
       }}
     >
       {/* 1. Top Identification Line: School on Left & Teacher's Name on Top-Right */}
-      <div className="flex flex-wrap items-center justify-between text-[8.5pt] font-bold border-b border-black pb-1 mb-2 gap-2 avoid-break">
+      <div className="flex flex-wrap items-center justify-between text-[8.5pt] font-bold border-b border-black pb-1 mb-1.5 gap-2 avoid-break">
         <div className="flex items-center space-x-1.5">
           <span className="text-black">
             {langMode === 'en'
@@ -90,6 +98,16 @@ export const LessonPlanDocument: React.FC<LessonPlanDocumentProps> = ({
           </span>
         </div>
       </div>
+
+      {extraMetaPairs.length > 0 && (
+        <div className="text-[6.8pt] text-slate-700 mb-1.5 flex flex-wrap gap-x-3 gap-y-0.5 avoid-break">
+          {extraMetaPairs.map((item) => (
+            <span key={item.label}>
+              <strong className="text-black">{item.label}:</strong> {item.value}
+            </span>
+          ))}
+        </div>
+      )}
 
       {/* 2. Table 1: Official 8-Column Rwanda CBC Metadata Bar */}
       <table className="w-full border-collapse border border-black text-center text-[7.5pt] mb-1.5 table-fixed">
@@ -260,7 +278,7 @@ export const LessonPlanDocument: React.FC<LessonPlanDocumentProps> = ({
           </tr>
 
           {/* Row 8: References / Sources */}
-          <tr>
+          <tr className={extraContextRows.length > 0 ? 'border-b border-black' : undefined}>
             <td className="border border-black p-1 font-bold w-[28%] bg-slate-100 align-top break-words">
               {langMode === 'en'
                 ? 'References / Sources'
@@ -274,6 +292,20 @@ export const LessonPlanDocument: React.FC<LessonPlanDocumentProps> = ({
               {plan.references || '—'}
             </td>
           </tr>
+
+          {extraContextRows.map((extra, idx) => (
+            <tr
+              key={extra.label}
+              className={idx < extraContextRows.length - 1 ? 'border-b border-black' : undefined}
+            >
+              <td className="border border-black p-1 font-bold w-[28%] bg-slate-100 align-top break-words">
+                {extra.label}
+              </td>
+              <td className="border border-black p-1 w-[72%] align-top whitespace-pre-wrap break-words leading-tight">
+                {extra.value}
+              </td>
+            </tr>
+          ))}
         </tbody>
       </table>
 
@@ -358,17 +390,9 @@ export const LessonPlanDocument: React.FC<LessonPlanDocumentProps> = ({
                   {stage.learnerActivities || '—'}
                 </td>
 
-                {/* Column 4: Generic competences & cross-cutting issues */}
+                {/* Column 4: Generic competences, cross-cutting issues, materials & assessment */}
                 <td className="border border-black p-1 w-[27%] whitespace-pre-wrap break-words text-slate-900 leading-tight">
-                  {stage.competencesAndCrossCutting ||
-                    (stage.assessment || stage.materials
-                      ? [
-                          stage.materials ? `Materials: ${stage.materials}` : null,
-                          stage.assessment ? `Assessment: ${stage.assessment}` : null
-                        ]
-                          .filter(Boolean)
-                          .join('\n')
-                      : '—')}
+                  {getLessonPlanStageDetailsText(stage, langMode)}
                 </td>
               </tr>
             ))
@@ -382,26 +406,22 @@ export const LessonPlanDocument: React.FC<LessonPlanDocumentProps> = ({
         </tbody>
       </table>
 
-      {/* 5. Table 4: Isuzuma mwarimu yikora (Teacher's Self-Assessment / Evaluation) */}
+      {/* 5. Table 4: Isuzuma mwarimu yikora (Teacher's Self-Assessment / Evaluation & Reflections) */}
       <table className="w-full border-collapse border border-black text-left text-[7.5pt] mb-2 table-fixed">
         <tbody>
-          <tr>
-            <td className="border border-black p-1 font-bold w-[24%] bg-slate-100 align-top break-words">
-              {langMode === 'en'
-                ? "Teacher's Self-Assessment / Evaluation"
-                : langMode === 'fr'
-                ? "Auto-évaluation de l'Enseignant"
-                : langMode === 'bi'
-                ? 'Isuzuma mwarimu yikora / Self-Evaluation'
-                : 'Isuzuma mwarimu yikora'}
-            </td>
-            <td className="border border-black p-1 w-[76%] align-top whitespace-pre-wrap break-words leading-tight">
-              {plan.teacherSelfEvaluation ||
-                plan.teacherReflection ||
-                plan.assessmentSummary ||
-                '—'}
-            </td>
-          </tr>
+          {evaluationRows.map((row, idx) => (
+            <tr
+              key={row.label}
+              className={idx < evaluationRows.length - 1 ? 'border-b border-black' : undefined}
+            >
+              <td className="border border-black p-1 font-bold w-[24%] bg-slate-100 align-top break-words">
+                {row.label}
+              </td>
+              <td className="border border-black p-1 w-[76%] align-top whitespace-pre-wrap break-words leading-tight">
+                {row.value}
+              </td>
+            </tr>
+          ))}
         </tbody>
       </table>
     </div>
@@ -559,17 +579,37 @@ export const PrintLessonPlanModal: React.FC<PrintLessonPlanModalProps> = ({ plan
   const handleDownloadPdf = async () => {
     setIsExportingPdf(true);
     setStatusFeedback(null);
+    let captureHost: HTMLDivElement | null = null;
     try {
       const docTitle = getCleanDocumentTitle();
       const portal = document.getElementById('rwanda-cbc-print-portal');
-      const targetElement = (portal?.querySelector('.rwanda-cbc-document') || previewContainerRef.current?.querySelector('.rwanda-cbc-document') || previewContainerRef.current) as HTMLElement;
+      const sourceDoc = portal?.querySelector('.rwanda-cbc-document') as HTMLElement | null;
 
-      if (!targetElement) {
+      if (!sourceDoc) {
         throw new Error('Lesson plan document could not be located for PDF generation.');
       }
 
-      await exportLessonPlanToPdf(targetElement, docTitle, orientation);
-      setStatusFeedback({ type: 'success', message: '🎉 PDF downloaded successfully!' });
+      // Clone the complete document into a visible off-screen container so html2canvas captures
+      // the full lesson even though #rwanda-cbc-print-portal is display:none on screen.
+      captureHost = document.createElement('div');
+      captureHost.setAttribute('aria-hidden', 'true');
+      captureHost.style.position = 'fixed';
+      captureHost.style.left = '-10000px';
+      captureHost.style.top = '0';
+      captureHost.style.width = orientation === 'landscape' ? '1122px' : '794px';
+      captureHost.style.backgroundColor = '#ffffff';
+      captureHost.style.color = '#000000';
+      captureHost.style.zIndex = '-1';
+      captureHost.style.pointerEvents = 'none';
+      const clone = sourceDoc.cloneNode(true) as HTMLElement;
+      clone.id = 'pdf-capture-lesson-plan';
+      clone.style.display = 'block';
+      clone.style.visibility = 'visible';
+      captureHost.appendChild(clone);
+      document.body.appendChild(captureHost);
+
+      await exportLessonPlanToPdf(clone, docTitle, orientation);
+      setStatusFeedback({ type: 'success', message: 'Full lesson PDF downloaded successfully!' });
       setTimeout(() => setStatusFeedback(null), 3500);
     } catch (err: any) {
       console.error('PDF export error:', err);
@@ -578,6 +618,9 @@ export const PrintLessonPlanModal: React.FC<PrintLessonPlanModalProps> = ({ plan
         message: err?.message || 'Could not export PDF. You can also click "Print" and select "Save as PDF".' 
       });
     } finally {
+      if (captureHost && captureHost.parentNode) {
+        captureHost.parentNode.removeChild(captureHost);
+      }
       setIsExportingPdf(false);
     }
   };
@@ -955,21 +998,82 @@ export const PrintLessonPlanModal: React.FC<PrintLessonPlanModalProps> = ({ plan
             </div>
           </div>
 
-          {/* 3. On-screen Interactive Document Preview */}
-          <div className="p-2 sm:p-5 bg-slate-100 overflow-y-auto overflow-x-auto flex-1 flex justify-center">
+          {/* 3. Compact On-Screen Summary Preview (full document is generated on Download / Print) */}
+          <div className="p-3 sm:p-5 bg-slate-100 overflow-y-auto flex-1">
             <div
               ref={previewContainerRef}
-              className={`bg-white shadow-md border border-slate-300 my-auto transition-all ${
-                orientation === 'landscape' ? 'w-full max-w-[1040px]' : 'w-full max-w-[820px]'
-              }`}
+              data-testid="lesson-export-compact-preview"
+              className="mx-auto max-w-3xl bg-white rounded-xl border border-slate-200 shadow-sm p-4 sm:p-5 space-y-4"
             >
-              <LessonPlanDocument
-                plan={plan}
-                langMode={langMode}
-                schoolName={customSchoolName}
-                teacherName={customTeacherName}
-                id="preview-lesson-plan"
-              />
+              <div className="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-slate-200">
+                <div>
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-teal-700">
+                    Compact Preview — Ready to Export
+                  </p>
+                  <h3 className="text-base sm:text-lg font-bold text-slate-900 mt-0.5">
+                    {plan.lessonTitle || plan.unitTopic || 'Untitled Lesson Plan'}
+                  </h3>
+                  <p className="text-xs text-slate-600 mt-0.5">
+                    {(customSchoolName || plan.schoolName || 'GS GITUMBA').toUpperCase()} • {customTeacherName || plan.teacherName || 'Teacher'}
+                  </p>
+                </div>
+                <span className="px-2.5 py-1 rounded-md bg-slate-100 border border-slate-200 text-[11px] font-semibold text-slate-700">
+                  A4 {orientation === 'landscape' ? 'Landscape' : 'Portrait'} • {langMode.toUpperCase()}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+                <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+                  <span className="text-[10px] font-semibold uppercase text-slate-500 block">Subject</span>
+                  <span className="font-bold text-slate-900">{plan.subject || '—'}</span>
+                </div>
+                <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+                  <span className="text-[10px] font-semibold uppercase text-slate-500 block">Class</span>
+                  <span className="font-bold text-slate-900">{plan.classGrade || '—'}</span>
+                </div>
+                <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+                  <span className="text-[10px] font-semibold uppercase text-slate-500 block">Term / Date</span>
+                  <span className="font-semibold text-slate-900">{plan.term || '—'} • {plan.date || '—'}</span>
+                </div>
+                <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+                  <span className="text-[10px] font-semibold uppercase text-slate-500 block">Duration / Size</span>
+                  <span className="font-semibold text-slate-900">{plan.duration || '—'} • {plan.numberOfLearners || '—'}</span>
+                </div>
+              </div>
+
+              {plan.learningObjectives && (
+                <div className="text-xs text-slate-700 bg-slate-50/70 border border-slate-200 rounded-lg p-3">
+                  <span className="font-bold text-slate-900 block mb-1">Instructional Objectives (excerpt)</span>
+                  <p className="line-clamp-2 whitespace-pre-wrap">{plan.learningObjectives}</p>
+                </div>
+              )}
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-bold text-slate-900">
+                    Teaching Stages ({plan.stages ? plan.stages.length : 0})
+                  </span>
+                  <span className="text-[11px] text-slate-500">Full tables exported on download/print</span>
+                </div>
+                {plan.stages && plan.stages.length > 0 ? (
+                  <div className="divide-y divide-slate-200 border border-slate-200 rounded-lg overflow-hidden">
+                    {plan.stages.map((stage, idx) => (
+                      <div key={stage.id || idx} className="px-3 py-2 flex items-center justify-between gap-2 text-xs bg-white">
+                        <span className="font-semibold text-slate-800 truncate">
+                          {idx + 1}. {stage.stageName || `Stage ${idx + 1}`}
+                        </span>
+                        <span className="text-slate-500 shrink-0">{stage.duration || '—'}</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-500 italic">No stages added yet.</p>
+                )}
+              </div>
+
+              <div className="rounded-lg bg-teal-50 border border-teal-200 px-3.5 py-2.5 text-xs text-teal-900">
+                <strong>Complete final document on Download / Print:</strong> includes School &amp; Teacher identification, all metadata fields, special needs, unit topic &amp; key competence, objectives, location, materials, references, every teaching stage (teacher activities, learner activities, competences, stage materials &amp; assessment), self-evaluation, and any additional lesson notes.
+              </div>
             </div>
           </div>
 

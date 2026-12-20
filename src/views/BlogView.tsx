@@ -30,7 +30,7 @@ import {
   resetDefaultSeo,
   setRegisteredWebsiteLogoUrl
 } from '../services/seoService';
-import { formatPublicationDate } from '../utils/dateUtils';
+import { formatPublicationDate } from '../utils/authorAndViewUtils';
 import { ArticleThumbnailImage, ArticleShareButton } from '../components/ArticleShareButton';
 import { ArticleCommentsSection } from '../components/ArticleCommentsSection';
 import { InArticleAdSlot } from '../components/InArticleAdSlot';
@@ -41,7 +41,7 @@ import {
   getSingleArticleThumbnailUrl,
   setDisallowedArticleBrandingUrls,
   setDisallowedArticleSiteDescriptions
-} from '../utils/thumbnailUtils';
+} from '../utils/authorAndViewUtils';
 import {
   resolveAllNewsLabel,
   resolveCategoryNavItemStyle,
@@ -49,7 +49,7 @@ import {
 } from '../utils/websiteDesignUtils';
 import { DynamicPageColumns } from '../components/DynamicPageColumns';
 import { AuthorAvatarBadge } from '../components/AuthorAvatarBadge';
-import { ArticleViewCount } from '../components/ArticleViewCount';
+import { ArticleViewCount } from '../components/AuthorAvatarBadge';
 import { tryClaimArticleView } from '../utils/authorAndViewUtils';
 
 interface BlogViewProps {

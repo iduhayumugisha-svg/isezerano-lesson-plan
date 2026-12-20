@@ -394,7 +394,6 @@ class FirestoreRulesEngine {
       sizeBytes < 25 * 1024 * 1024
     );
   }
-
 }
 
 export function runSecurityAuditTests() {

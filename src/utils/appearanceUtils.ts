@@ -9,7 +9,7 @@ import type {
   WebsiteColorSettings
 } from '../types/websiteDesign';
 import { DEFAULT_HEADER_BACKGROUND } from '../types/websiteDesign';
-import { isValidPersistentImageSrc } from './thumbnailUtils';
+import { isValidPersistentImageSrc } from './authorAndViewUtils';
 
 export interface AppearanceThemePreset {
   id: string;

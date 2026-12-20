@@ -26,7 +26,7 @@ import {
   extractFirestoreVideoDocId,
   validateClipboardImageFile,
   validateClipboardVideoFile
-} from '../utils/clipboardSanitizer';
+} from '../utils/headerDesignerUtils';
 import {
   BORDER_RADIUS_MAP,
   SPACING_DENSITY_MAP,

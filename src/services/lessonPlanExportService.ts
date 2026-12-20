@@ -15,7 +15,7 @@ import {
 } from 'docx';
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas-pro';
-import { LessonPlan } from '../types/lessonPlan';
+import { LessonPlan } from './lessonPlanStorageService';
 
 export type ExportLangMode = 'en' | 'rw' | 'fr' | 'bi';
 
@@ -51,7 +51,28 @@ export const getLessonPlanLabels = (langMode: ExportLangMode) => {
         teacherActivities: "Ibikorwa by'umwarimu",
         learnerActivities: "Ibikorwa by'umunyeshuri",
         competences: "Ubushobozi Rusange n'Insanganyamatsiko Zambukiranya Amasomo + Ibisobanuro Bigufi",
-        selfEvaluation: 'Isuzuma mwarimu yikora'
+        selfEvaluation: 'Isuzuma mwarimu yikora',
+        country: 'Igihugu',
+        province: 'Intara',
+        district: 'Akarere',
+        academicYear: 'Umwaka w’Amashuri',
+        educationLevel: 'Icyiciro',
+        teacherQualification: 'Impamyabumenyi',
+        knowledgeAndSkills: 'Ubumenyi n’Ubushobozi',
+        attitudesAndValues: 'Indangagaciro n’Imyifatire',
+        genericCompetences: 'Ubushobozi Rusange',
+        crossCuttingIssues: 'Insanganyamatsiko Zambukiranya Amasomo',
+        prerequisiteKnowledge: 'Ubumenyi Bubanziriza Isomo',
+        lessonIntroduction: 'Intangiriro y’Isomo',
+        materials: 'Ibikoresho',
+        assessment: 'Isuzuma',
+        lessonConclusion: 'Umusuzo w’Isomo',
+        assessmentSummary: 'Incamake y’Isuzuma',
+        teacherReflection: 'Imitekerereze ya Mwarimu',
+        challengesEncountered: 'Imbogamizi Zahuye na zo',
+        remedialActivities: 'Ibikorwa by’Ubufasha',
+        extensionActivities: 'Ibikorwa by’Inyongera',
+        nextLessonPreparation: 'Imyiteguro y’Isomo Rikurikira'
       };
     case 'fr':
       return {
@@ -80,7 +101,28 @@ export const getLessonPlanLabels = (langMode: ExportLangMode) => {
         teacherActivities: "Activités de l'Enseignant",
         learnerActivities: "Activités de l'Apprenant",
         competences: 'Compétences Génériques et Thèmes Transversaux + Brèves Explications',
-        selfEvaluation: "Auto-évaluation de l'Enseignant"
+        selfEvaluation: "Auto-évaluation de l'Enseignant",
+        country: 'Pays',
+        province: 'Province',
+        district: 'District',
+        academicYear: 'Année scolaire',
+        educationLevel: 'Niveau',
+        teacherQualification: 'Qualification',
+        knowledgeAndSkills: 'Savoirs et Savoir-faire',
+        attitudesAndValues: 'Attitudes et Valeurs',
+        genericCompetences: 'Compétences Génériques',
+        crossCuttingIssues: 'Thèmes Transversaux',
+        prerequisiteKnowledge: 'Prérequis',
+        lessonIntroduction: 'Introduction de la leçon',
+        materials: 'Matériel',
+        assessment: 'Évaluation',
+        lessonConclusion: 'Conclusion de la leçon',
+        assessmentSummary: "Synthèse de l'évaluation",
+        teacherReflection: "Réflexion de l'enseignant",
+        challengesEncountered: 'Difficultés rencontrées',
+        remedialActivities: 'Activités de remédiation',
+        extensionActivities: "Activités d'approfondissement",
+        nextLessonPreparation: 'Préparation de la prochaine leçon'
       };
     case 'bi':
       return {
@@ -109,7 +151,28 @@ export const getLessonPlanLabels = (langMode: ExportLangMode) => {
         teacherActivities: "Ibikorwa by'umwarimu / Teacher's Activities",
         learnerActivities: "Ibikorwa by'umunyeshuri / Learner's Activities",
         competences: "Ubushobozi Rusange n'Insanganyamatsiko / Competences & Cross-Cutting Issues",
-        selfEvaluation: 'Isuzuma mwarimu yikora / Self-Evaluation'
+        selfEvaluation: 'Isuzuma mwarimu yikora / Self-Evaluation',
+        country: 'Country / Igihugu',
+        province: 'Province / Intara',
+        district: 'District / Akarere',
+        academicYear: 'Academic Year / Umwaka',
+        educationLevel: 'Level / Icyiciro',
+        teacherQualification: 'Qualification / Impamyabumenyi',
+        knowledgeAndSkills: 'Knowledge & Skills / Ubumenyi',
+        attitudesAndValues: 'Attitudes & Values / Indangagaciro',
+        genericCompetences: 'Generic Competences / Ubushobozi Rusange',
+        crossCuttingIssues: 'Cross-Cutting Issues / Insanganyamatsiko',
+        prerequisiteKnowledge: 'Prerequisite Knowledge / Ubumenyi Bubanziriza',
+        lessonIntroduction: 'Lesson Introduction / Intangiriro',
+        materials: 'Materials / Ibikoresho',
+        assessment: 'Assessment / Isuzuma',
+        lessonConclusion: 'Lesson Conclusion / Umusuzo',
+        assessmentSummary: 'Assessment Summary / Incamake',
+        teacherReflection: 'Teacher Reflection / Imitekerereze',
+        challengesEncountered: 'Challenges / Imbogamizi',
+        remedialActivities: 'Remedial Activities / Ubufasha',
+        extensionActivities: 'Extension Activities / Inyongera',
+        nextLessonPreparation: 'Next Lesson / Isomo Rikurikira'
       };
     case 'en':
     default:
@@ -139,9 +202,116 @@ export const getLessonPlanLabels = (langMode: ExportLangMode) => {
         teacherActivities: "Teacher's Activities",
         learnerActivities: "Learner's Activities",
         competences: 'Generic Competences and Cross-Cutting Issues + Short Explanations',
-        selfEvaluation: "Teacher's Self-Assessment / Evaluation"
+        selfEvaluation: "Teacher's Self-Assessment / Evaluation",
+        country: 'Country',
+        province: 'Province',
+        district: 'District',
+        academicYear: 'Academic Year',
+        educationLevel: 'Education Level',
+        teacherQualification: 'Qualification',
+        knowledgeAndSkills: 'Knowledge and Skills',
+        attitudesAndValues: 'Attitudes and Values',
+        genericCompetences: 'Generic Competences',
+        crossCuttingIssues: 'Cross-Cutting Issues',
+        prerequisiteKnowledge: 'Prerequisite Knowledge',
+        lessonIntroduction: 'Lesson Introduction',
+        materials: 'Materials',
+        assessment: 'Assessment',
+        lessonConclusion: 'Lesson Conclusion',
+        assessmentSummary: 'Assessment Summary',
+        teacherReflection: 'Teacher Reflection',
+        challengesEncountered: 'Challenges Encountered',
+        remedialActivities: 'Remedial Activities',
+        extensionActivities: 'Extension Activities',
+        nextLessonPreparation: 'Next Lesson Preparation'
       };
   }
+};
+
+export const getLessonPlanExtraMetadata = (
+  plan: LessonPlan,
+  langMode: ExportLangMode
+): Array<{ label: string; value: string }> => {
+  const labels = getLessonPlanLabels(langMode);
+  const candidates: Array<{ label: string; value?: string }> = [
+    { label: labels.country, value: plan.country },
+    { label: labels.province, value: plan.province },
+    { label: labels.district, value: plan.district },
+    { label: labels.academicYear, value: plan.academicYear },
+    { label: labels.educationLevel, value: plan.educationLevel },
+    { label: labels.teacherQualification, value: plan.teacherQualification }
+  ];
+  return candidates
+    .map((c) => ({ label: c.label, value: (c.value || '').trim() }))
+    .filter((c) => c.value.length > 0);
+};
+
+export const getLessonPlanExtraContextRows = (
+  plan: LessonPlan,
+  langMode: ExportLangMode
+): Array<{ label: string; value: string }> => {
+  const labels = getLessonPlanLabels(langMode);
+  const candidates: Array<{ label: string; value?: string }> = [
+    { label: labels.knowledgeAndSkills, value: plan.knowledgeAndSkills },
+    { label: labels.attitudesAndValues, value: plan.attitudesAndValues },
+    { label: labels.genericCompetences, value: plan.genericCompetences },
+    { label: labels.crossCuttingIssues, value: plan.crossCuttingIssues },
+    { label: labels.prerequisiteKnowledge, value: plan.prerequisiteKnowledge },
+    { label: labels.lessonIntroduction, value: plan.lessonIntroduction }
+  ];
+  return candidates
+    .map((c) => ({ label: c.label, value: (c.value || '').trim() }))
+    .filter((c) => c.value.length > 0);
+};
+
+export const getLessonPlanStageDetailsText = (
+  stage: LessonPlan['stages'][number],
+  langMode: ExportLangMode
+): string => {
+  const labels = getLessonPlanLabels(langMode);
+  const parts: string[] = [];
+  if (stage.competencesAndCrossCutting?.trim()) {
+    parts.push(stage.competencesAndCrossCutting.trim());
+  }
+  if (stage.materials?.trim()) {
+    parts.push(`${labels.materials}: ${stage.materials.trim()}`);
+  }
+  if (stage.assessment?.trim()) {
+    parts.push(`${labels.assessment}: ${stage.assessment.trim()}`);
+  }
+  return parts.length > 0 ? parts.join('\n') : '—';
+};
+
+export const getLessonPlanEvaluationRows = (
+  plan: LessonPlan,
+  langMode: ExportLangMode
+): Array<{ label: string; value: string }> => {
+  const labels = getLessonPlanLabels(langMode);
+  const primaryEval = (
+    plan.teacherSelfEvaluation ||
+    plan.teacherReflection ||
+    plan.assessmentSummary ||
+    ''
+  ).trim();
+  const rows: Array<{ label: string; value: string }> = [
+    { label: labels.selfEvaluation, value: primaryEval || '—' }
+  ];
+  const extras: Array<{ label: string; value?: string }> = [
+    { label: labels.lessonConclusion, value: plan.lessonConclusion },
+    { label: labels.assessmentSummary, value: plan.assessmentSummary },
+    { label: labels.teacherReflection, value: plan.teacherReflection },
+    { label: labels.challengesEncountered, value: plan.challengesEncountered },
+    { label: labels.remedialActivities, value: plan.remedialActivities },
+    { label: labels.extensionActivities, value: plan.extensionActivities },
+    { label: labels.nextLessonPreparation, value: plan.nextLessonPreparation }
+  ];
+  for (const extra of extras) {
+    const val = (extra.value || '').trim();
+    if (val && val !== primaryEval) {
+      rows.push({ label: extra.label, value: val });
+    }
+  }
+  return rows;
 };
 
 /**
@@ -360,11 +530,13 @@ export const exportLessonPlanToWord = async (
     ]
   });
 
-  // 3. Table 2: 8 Rows Objectives & Context
+  // 3. Table 2: Official 8 Rows + any additional populated Objectives & Context fields
   const t2LabelWidth = 2930;
   const t2ValueWidth = 7536;
+  const extraMetaPairs = getLessonPlanExtraMetadata(plan, langMode);
+  const extraContextRows = getLessonPlanExtraContextRows(plan, langMode);
 
-  const contextRows = [
+  const contextRows: Array<{ label: string; value: string; bold?: boolean }> = [
     { label: labels.specialNeeds, value: plan.specialNeedsLearners || '—' },
     { label: labels.unitTopic, value: plan.unitTopic || plan.unitTitle || '—' },
     { label: labels.keyUnitCompetence, value: plan.keyUnitCompetence || '—' },
@@ -372,7 +544,8 @@ export const exportLessonPlanToWord = async (
     { label: labels.learningObjectives, value: plan.learningObjectives || '—' },
     { label: labels.lessonLocation, value: plan.lessonLocation || '—' },
     { label: labels.teachingMaterials, value: plan.teachingMaterials || '—' },
-    { label: labels.references, value: plan.references || '—' }
+    { label: labels.references, value: plan.references || '—' },
+    ...extraContextRows
   ];
 
   const table2 = new Table({
@@ -387,7 +560,7 @@ export const exportLessonPlanToWord = async (
     )
   });
 
-  // 4. Table 3: Main Steps Table (Timing, Teacher Act, Learner Act, Competences)
+  // 4. Table 3: Main Steps Table (Timing, Teacher Act, Learner Act, Competences + Materials + Assessment)
   // Col widths: Timing 1650, Teacher 3033, Learner 3033, Competences 2750 = 10466
   const t3ColWidths = [1650, 3033, 3033, 2750];
 
@@ -398,13 +571,7 @@ export const exportLessonPlanToWord = async (
           stage.duration ? `(${stage.duration})` : ''
         ].filter(Boolean);
 
-        const compText = stage.competencesAndCrossCutting ||
-          (stage.assessment || stage.materials
-            ? [
-                stage.materials ? `Materials: ${stage.materials}` : null,
-                stage.assessment ? `Assessment: ${stage.assessment}` : null
-              ].filter(Boolean).join('\n')
-            : '—');
+        const compText = getLessonPlanStageDetailsText(stage, langMode);
 
         return new TableRow({
           children: [
@@ -450,23 +617,36 @@ export const exportLessonPlanToWord = async (
     ]
   });
 
-  // 5. Table 4: Teacher's Self-Assessment / Evaluation (Isuzuma mwarimu yikora)
-  const evalValue = plan.teacherSelfEvaluation ||
-    plan.teacherReflection ||
-    plan.assessmentSummary ||
-    '—';
+  // 5. Table 4: Teacher's Self-Assessment / Evaluation & any additional reflection fields
+  const evaluationRows = getLessonPlanEvaluationRows(plan, langMode);
 
   const table4 = new Table({
     width: { size: TOTAL_WIDTH, type: WidthType.DXA },
-    rows: [
+    rows: evaluationRows.map((row) =>
       new TableRow({
         children: [
-          makeCell({ text: labels.selfEvaluation, widthDxa: 2500, isHeader: true }),
-          makeCell({ text: evalValue, widthDxa: 7966 })
+          makeCell({ text: row.label, widthDxa: 2500, isHeader: true }),
+          makeCell({ text: row.value, widthDxa: 7966 })
         ]
       })
-    ]
+    )
   });
+
+  // Optional supplemental identification context line (Country / Province / District / Academic Year / Level / Qualification)
+  const extraMetaParagraph =
+    extraMetaPairs.length > 0
+      ? new Paragraph({
+          spacing: { before: 40, after: 40 },
+          children: [
+            new TextRun({
+              text: extraMetaPairs.map((m) => `${m.label}: ${m.value}`).join('   |   '),
+              font: 'Times New Roman',
+              size: 14,
+              color: '334155'
+            })
+          ]
+        })
+      : null;
 
   // Spacing paragraphs between tables
   const spacer = () => new Paragraph({ spacing: { before: 80, after: 80 } });
@@ -492,6 +672,7 @@ export const exportLessonPlanToWord = async (
         },
         children: [
           topIdentificationTable,
+          ...(extraMetaParagraph ? [extraMetaParagraph] : []),
           spacer(),
           table1,
           spacer(),

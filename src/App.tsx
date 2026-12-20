@@ -14,6 +14,9 @@ const AboutView = lazy(() => import('./views/InfoPagesView').then((m) => ({ defa
 const PrivacyPolicyView = lazy(() => import('./views/InfoPagesView').then((m) => ({ default: m.PrivacyPolicyView })));
 const TermsConditionsView = lazy(() => import('./views/InfoPagesView').then((m) => ({ default: m.TermsConditionsView })));
 const ContactView = lazy(() => import('./views/InfoPagesView').then((m) => ({ default: m.ContactView })));
+const LessonPreparationWorkspace = lazy(() =>
+  import('./views/LessonPreparationWorkspace').then((m) => ({ default: m.LessonPreparationWorkspace }))
+);
 
 import { AnnouncementDetailModal } from './components/NotificationBell';
 
@@ -25,12 +28,12 @@ import { PushAnnouncement } from './types/platform';
 import { LanguageProvider } from './i18n/LanguageContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { WebsiteDesignProvider, useWebsiteDesign } from './context/WebsiteDesignContext';
-import { initGoogleAnalytics, trackPageView } from './services/analyticsService';
+import { initGoogleAnalytics, trackPageView } from './services/seoService';
 import { setRegisteredWebsiteLogoUrl, updateWebsiteBrandingSeo } from './services/seoService';
 import {
   setDisallowedArticleBrandingUrls,
   setDisallowedArticleSiteDescriptions
-} from './utils/thumbnailUtils';
+} from './utils/authorAndViewUtils';
 import { BlogCategory, BlogPost, DEFAULT_AI_BLOG_CATEGORIES } from './types/blog';
 import {
   subscribeToBlogPosts,
@@ -69,6 +72,26 @@ const getPageFromUrl = (): AppPage => {
     Boolean(search.get('post'))
   ) {
     return 'blog';
+  }
+  if (
+    pathname === '/create' ||
+    pathname.startsWith('/create/') ||
+    pathname === '/lesson-plan' ||
+    pathname.startsWith('/lesson-plan/') ||
+    hash === '#create' ||
+    hash === '#lesson-plan' ||
+    search.get('page') === 'create' ||
+    search.get('page') === 'lesson-plan'
+  ) {
+    return 'create';
+  }
+  if (
+    pathname === '/saved' ||
+    pathname.startsWith('/saved/') ||
+    hash === '#saved' ||
+    search.get('page') === 'saved'
+  ) {
+    return 'saved';
   }
   if (pathname === '/about' || hash === '#about' || search.get('page') === 'about') return 'about';
   if (pathname === '/contact' || hash === '#contact' || search.get('page') === 'contact') return 'contact';
@@ -397,6 +420,14 @@ function AppContent() {
           {/* PUBLIC PAGE 5: Terms and Conditions View */}
           {currentPage === 'terms' && (
             <TermsConditionsView onNavigate={handleNavigate} />
+          )}
+
+          {/* LESSON PREPARATION WORKSPACE: Restored from latest complete commit 5dae706 */}
+          {(currentPage === 'create' || currentPage === 'saved') && (
+            <LessonPreparationWorkspace
+              mode={currentPage}
+              onNavigate={handleNavigate}
+            />
           )}
 
           {/* ADMIN MANAGEMENT & DASHBOARD PORTAL: Accessible via /admin or menu */}

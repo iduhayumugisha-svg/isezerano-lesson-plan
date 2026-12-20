@@ -387,6 +387,7 @@ export type HeaderElementType =
   | 'language_selector'
   | 'search'
   | 'nav_link'
+  | 'lesson_prep'
   | 'menu'
   | 'text'
   | 'heading'
@@ -554,6 +555,7 @@ export interface VisualHeaderDesignConfig {
   rows: HeaderDesignerRow[];
   elements: HeaderDesignerElement[];
   mastheadElementsInitialized?: boolean;
+  lessonPrepElementInitialized?: boolean;
   updatedAt?: string;
   updatedBy?: string;
 }

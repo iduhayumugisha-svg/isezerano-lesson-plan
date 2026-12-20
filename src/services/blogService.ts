@@ -13,13 +13,13 @@ import {
   BlogPost,
   DEFAULT_AI_BLOG_CATEGORIES
 } from '../types/blog';
-import { isValidDateString } from '../utils/dateUtils';
+import { isValidDateString } from '../utils/authorAndViewUtils';
 import {
   estimateUtf8Bytes,
   extractPlainTextExcerpt,
   getArticleCardExcerpt,
   sanitizePostThumbnail
-} from '../utils/thumbnailUtils';
+} from '../utils/authorAndViewUtils';
 import { sanitizeAuthorPhotoUrl } from '../utils/authorAndViewUtils';
 
 const VALID_STORAGE_MODES: readonly BlogImageStorageMode[] = [

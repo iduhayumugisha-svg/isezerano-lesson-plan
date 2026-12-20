@@ -15,7 +15,7 @@ import {
 import { buildWhatsAppChatUrl, formatWhatsAppDisplayNumber } from '../utils/whatsappUtils';
 import { WhatsAppIconSvg } from './WebsiteFooter';
 import { AuthorAvatarBadge } from './AuthorAvatarBadge';
-import { ArticleViewCount } from './ArticleViewCount';
+import { ArticleViewCount } from './AuthorAvatarBadge';
 
 interface DynamicPageColumnsProps {
   pageId: LayoutBuilderPageId;

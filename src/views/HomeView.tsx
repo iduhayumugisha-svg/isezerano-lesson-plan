@@ -18,13 +18,13 @@ import {
 } from '../services/blogService';
 import { subscribeToApprovedCommentCounts } from '../services/commentService';
 import { ArticleThumbnailImage, ArticleShareButton } from '../components/ArticleShareButton';
-import { formatPublicationDate } from '../utils/dateUtils';
+import { formatPublicationDate } from '../utils/authorAndViewUtils';
 import {
   getSingleArticleThumbnailUrl,
   getArticleCardExcerpt,
   setDisallowedArticleBrandingUrls,
   setDisallowedArticleSiteDescriptions
-} from '../utils/thumbnailUtils';
+} from '../utils/authorAndViewUtils';
 import { resolveAllNewsLabel, scrollMainContentToTop } from '../utils/websiteDesignUtils';
 import { AdsSettings, DEFAULT_ADS_SETTINGS } from '../types/platform';
 import {
@@ -36,7 +36,7 @@ import { buildHomepageAdPlan } from '../utils/articleAdInjector';
 import { HomepageInFeedAdSlot } from '../components/HomepageInFeedAdSlot';
 import { DynamicPageColumns } from '../components/DynamicPageColumns';
 import { AuthorAvatarBadge } from '../components/AuthorAvatarBadge';
-import { ArticleViewCount } from '../components/ArticleViewCount';
+import { ArticleViewCount } from '../components/AuthorAvatarBadge';
 
 interface HomeViewProps {
   onNavigate: (page: any) => void;

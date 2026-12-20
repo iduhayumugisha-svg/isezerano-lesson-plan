@@ -29,7 +29,7 @@ import {
   submitArticleComment,
   subscribeToPublishedCommentsForPost
 } from '../services/commentService';
-import { formatPublicationDate } from '../utils/dateUtils';
+import { formatPublicationDate } from '../utils/authorAndViewUtils';
 import { useAuth } from '../context/AuthContext';
 
 interface ArticleCommentsSectionProps {

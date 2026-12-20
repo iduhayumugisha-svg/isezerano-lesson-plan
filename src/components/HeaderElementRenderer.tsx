@@ -46,7 +46,7 @@ import {
   isFirestoreVideoUri,
   resolveSafeVideoInputUrl,
   sanitizeClipboardUrl
-} from '../utils/clipboardSanitizer';
+} from '../utils/headerDesignerUtils';
 import {
   getCachedFirestoreVideoUrl,
   resolveFirestoreVideoPlaybackUrl
@@ -384,6 +384,8 @@ const HeaderVideoPlayer: React.FC<HeaderVideoPlayerProps> = ({
 const INTERNAL_PAGES = new Set<string>([
   'home',
   'blog',
+  'create',
+  'saved',
   'about',
   'contact',
   'privacy',
@@ -1150,6 +1152,48 @@ export const HeaderElementRenderer: React.FC<HeaderElementRendererProps> = ({
           <span className="truncate">{props.text || 'Navigation Link'}</span>
         </button>
       );
+
+    case 'lesson_prep': {
+      const isLessonPrepActive = currentPage === 'create' || currentPage === 'saved';
+      return (
+        <button
+          type="button"
+          data-testid="header-lesson-prep-link"
+          disabled={isEditorMode}
+          onClick={() => handleLinkAction(props.href || 'create', props.openInNewTab)}
+          style={{
+            backgroundColor: 'transparent',
+            border: 'none',
+            boxShadow: 'none',
+            color: isLessonPrepActive ? 'var(--app-primary)' : style.textColor || 'var(--app-header-text)',
+            fontSize: `${effectiveFontSize}px`,
+            fontWeight: style.fontWeight || '600',
+            fontFamily: style.fontFamily || undefined,
+            lineHeight: style.lineHeight ?? 1.2,
+            textAlign: effectiveTextAlign,
+            padding: `${effectivePadding}px`,
+            margin: `${style.marginPx ?? 0}px`,
+            opacity: style.opacity ?? 1,
+            ...(baseBoxStyle.transform ? { transform: baseBoxStyle.transform } : {})
+          }}
+          className={`w-full h-full flex items-center bg-transparent border-0 shadow-none focus-visible:outline-none ${
+            effectiveTextAlign === 'center'
+              ? 'justify-center'
+              : effectiveTextAlign === 'right'
+              ? 'justify-end'
+              : 'justify-start'
+          } ${
+            props.allowWrap !== false ? 'whitespace-normal break-words leading-tight' : 'truncate whitespace-nowrap'
+          } ${
+            isLessonPrepActive ? 'underline underline-offset-4' : ''
+          } ${
+            isEditorMode ? 'pointer-events-none' : 'cursor-pointer hover:underline underline-offset-4'
+          }`}
+        >
+          {props.text || 'Lesson Preparation'}
+        </button>
+      );
+    }
 
     case 'menu':
       return (

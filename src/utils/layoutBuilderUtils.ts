@@ -323,6 +323,8 @@ export const resolveContainerInlineStyleForViewport = (
 const ALLOWED_INTERNAL_VIEWS = new Set([
   'home',
   'blog',
+  'create',
+  'saved',
   'about',
   'contact',
   'privacy',
