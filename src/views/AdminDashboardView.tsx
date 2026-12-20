@@ -42,6 +42,7 @@ import { AdminBlogManager } from '../components/AdminBlogManager';
 import { AdminWhatsAppSettings } from '../components/AdminWhatsAppSettings';
 import { AdminLayoutBuilder } from '../components/AdminLayoutBuilder';
 import { VisualHeaderDesigner } from '../components/VisualHeaderDesigner';
+import { AdminCurriculumManager } from '../components/AdminCurriculumManager';
 import { useWebsiteDesign
 } from '../context/WebsiteDesignContext';
 import { formatWhatsAppDisplayNumber } from '../utils/whatsappUtils';
@@ -60,6 +61,7 @@ interface AdminDashboardViewProps {
 type AdminTab =
   | 'pages'
   | 'blog'
+  | 'curriculum'
   | 'design'
   | 'appearance'
   | 'headerDesigner'
@@ -231,6 +233,27 @@ promoteToAdmin('twizerefelix90@gmail.com');`;
             }`}
           >
             Articles, Authors, Categories &amp; Comments
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('curriculum')}
+          data-testid="admin-tab-curriculum"
+          className={`flex items-center space-x-2 px-4 py-2.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+            activeTab === 'curriculum'
+              ? 'bg-emerald-700 text-white shadow-sm ring-2 ring-emerald-400/30'
+              : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+          }`}
+        >
+          <BookOpen className="w-4 h-4 text-emerald-300" />
+          <span>Curriculum</span>
+          <span
+            className={`text-[10px] px-2 py-0.5 rounded-full font-extrabold ${
+              activeTab === 'curriculum' ? 'bg-emerald-800 text-emerald-100' : 'bg-emerald-100 text-emerald-800'
+            }`}
+          >
+            Levels, Units &amp; Lessons
           </span>
         </button>
 
@@ -456,6 +479,9 @@ promoteToAdmin('twizerefelix90@gmail.com');`;
 
       {/* ================= TAB: NEWS ARTICLES, CATEGORIES & COMMENTS ================= */}
       {activeTab === 'blog' && <AdminBlogManager />}
+
+      {/* ================= TAB: ADMIN CURRICULUM MANAGEMENT ================= */}
+      {activeTab === 'curriculum' && <AdminCurriculumManager />}
 
       {/* ================= TAB: WEBSITE PAGES MANAGEMENT (About, Contact, Privacy, Terms) ================= */}
       {activeTab === 'pages' && <WebsitePagesManager />}

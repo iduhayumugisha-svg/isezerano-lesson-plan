@@ -1015,3 +1015,577 @@ export const importLessonPlansBackup = (
     return { success: false, count: 0, error: message };
   }
 };
+
+// ==================== ADMIN CURRICULUM MANAGEMENT ====================
+export interface CurriculumLesson {
+  id: string;
+  lessonNumber: string;
+  lessonTitle: string;
+  order: number;
+}
+
+export interface CurriculumUnit {
+  id: string;
+  educationLevel: string;
+  classGrade: string;
+  subject: string;
+  academicYear: string;
+  term: string;
+  unitNumber: string;
+  unitTitle: string;
+  keyUnitCompetence: string;
+  order: number;
+  lessons: CurriculumLesson[];
+  createdAt: string;
+  updatedAt: string;
+  updatedBy: string;
+}
+
+export interface CurriculumTaxonomy {
+  levels: string[];
+  classes: string[];
+  subjects: string[];
+  academicYears: string[];
+  terms: string[];
+  updatedAt: string;
+  updatedBy: string;
+}
+
+export const CURRICULUM_META_COLLECTION = 'curriculum_meta';
+export const CURRICULUM_TAXONOMY_DOC_ID = 'taxonomy';
+export const CURRICULUM_UNITS_COLLECTION = 'curriculum_units';
+
+export const CURRICULUM_LIMITS = {
+  maxLevels: 40,
+  maxClasses: 80,
+  maxSubjects: 120,
+  maxAcademicYears: 40,
+  maxTerms: 15,
+  maxLessonsPerUnit: 200,
+  maxIdLen: 128,
+  maxLevelLen: 80,
+  maxClassLen: 80,
+  maxSubjectLen: 120,
+  maxYearLen: 40,
+  maxTermLen: 40,
+  maxUnitNumberLen: 40,
+  maxUnitTitleLen: 240,
+  maxCompetenceLen: 1200,
+  maxLessonTitleLen: 300,
+  maxUpdatedByLen: 160
+} as const;
+
+export const createEmptyCurriculumTaxonomy = (updatedBy = 'admin'): CurriculumTaxonomy => ({
+  levels: [],
+  classes: [],
+  subjects: [],
+  academicYears: [],
+  terms: [],
+  updatedAt: new Date().toISOString(),
+  updatedBy: updatedBy.slice(0, CURRICULUM_LIMITS.maxUpdatedByLen) || 'admin'
+});
+
+export const sanitizeCurriculumId = (raw: string, prefix = 'cur'): string => {
+  const cleaned = String(raw || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 96);
+  if (cleaned) return cleaned;
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+};
+
+export const makeCurriculumUnitId = (seed = ''): string => {
+  const base = seed
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+  const rand = Math.random().toString(36).slice(2, 8);
+  return sanitizeCurriculumId(`u-${base ? `${base}-` : ''}${Date.now()}-${rand}`, 'u');
+};
+
+export const makeCurriculumLessonId = (): string =>
+  sanitizeCurriculumId(`l-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, 'l');
+
+const dedupeCleanStrings = (items: unknown, maxItems: number, maxLen: number): string[] => {
+  if (!Array.isArray(items)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of items) {
+    if (typeof raw !== 'string') continue;
+    const trimmed = raw.trim().slice(0, maxLen);
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(trimmed);
+    if (out.length >= maxItems) break;
+  }
+  return out;
+};
+
+export const normalizeCurriculumTaxonomy = (
+  raw: Partial<CurriculumTaxonomy> | null | undefined,
+  actorEmail = 'admin'
+): CurriculumTaxonomy => {
+  const now = new Date().toISOString();
+  return {
+    levels: dedupeCleanStrings(raw?.levels, CURRICULUM_LIMITS.maxLevels, CURRICULUM_LIMITS.maxLevelLen),
+    classes: dedupeCleanStrings(raw?.classes, CURRICULUM_LIMITS.maxClasses, CURRICULUM_LIMITS.maxClassLen),
+    subjects: dedupeCleanStrings(raw?.subjects, CURRICULUM_LIMITS.maxSubjects, CURRICULUM_LIMITS.maxSubjectLen),
+    academicYears: dedupeCleanStrings(raw?.academicYears, CURRICULUM_LIMITS.maxAcademicYears, CURRICULUM_LIMITS.maxYearLen),
+    terms: dedupeCleanStrings(raw?.terms, CURRICULUM_LIMITS.maxTerms, CURRICULUM_LIMITS.maxTermLen),
+    updatedAt: typeof raw?.updatedAt === 'string' && raw.updatedAt.length >= 10 ? raw.updatedAt.slice(0, 60) : now,
+    updatedBy: (actorEmail || (typeof raw?.updatedBy === 'string' ? raw.updatedBy : 'admin'))
+      .trim()
+      .slice(0, CURRICULUM_LIMITS.maxUpdatedByLen) || 'admin'
+  };
+};
+
+export const normalizeCurriculumLesson = (
+  raw: Partial<CurriculumLesson> | null | undefined,
+  fallbackOrder: number
+): CurriculumLesson | null => {
+  if (!raw || typeof raw !== 'object') return null;
+  const lessonTitle = String(raw.lessonTitle ?? '').trim().slice(0, CURRICULUM_LIMITS.maxLessonTitleLen);
+  if (!lessonTitle) return null;
+  return {
+    id: sanitizeCurriculumId(String(raw.id || makeCurriculumLessonId()), 'l'),
+    lessonNumber: String(raw.lessonNumber ?? '').trim().slice(0, 40),
+    lessonTitle,
+    order: typeof raw.order === 'number' && Number.isFinite(raw.order) && raw.order >= 0
+      ? Math.min(Math.round(raw.order), 100000)
+      : fallbackOrder
+  };
+};
+
+export const normalizeCurriculumUnit = (
+  raw: Partial<CurriculumUnit>,
+  actorEmail = 'admin',
+  preserveCreatedAt?: string
+): CurriculumUnit => {
+  const now = new Date().toISOString();
+  const unitTitle = String(raw.unitTitle ?? '').trim().slice(0, CURRICULUM_LIMITS.maxUnitTitleLen);
+  const educationLevel = String(raw.educationLevel ?? '').trim().slice(0, CURRICULUM_LIMITS.maxLevelLen);
+  const classGrade = String(raw.classGrade ?? '').trim().slice(0, CURRICULUM_LIMITS.maxClassLen);
+  const subject = String(raw.subject ?? '').trim().slice(0, CURRICULUM_LIMITS.maxSubjectLen);
+  const id = sanitizeCurriculumId(
+    raw.id || makeCurriculumUnitId(`${classGrade}-${subject}-${unitTitle}`),
+    'u'
+  );
+
+  const normalizedLessons: CurriculumLesson[] = [];
+  if (Array.isArray(raw.lessons)) {
+    raw.lessons.forEach((l, idx) => {
+      const n = normalizeCurriculumLesson(l, idx);
+      if (n && normalizedLessons.length < CURRICULUM_LIMITS.maxLessonsPerUnit) {
+        normalizedLessons.push({ ...n, order: normalizedLessons.length });
+      }
+    });
+  }
+
+  return {
+    id,
+    educationLevel,
+    classGrade,
+    subject,
+    academicYear: String(raw.academicYear ?? '').trim().slice(0, CURRICULUM_LIMITS.maxYearLen),
+    term: String(raw.term ?? '').trim().slice(0, CURRICULUM_LIMITS.maxTermLen),
+    unitNumber: String(raw.unitNumber ?? '').trim().slice(0, CURRICULUM_LIMITS.maxUnitNumberLen),
+    unitTitle,
+    keyUnitCompetence: String(raw.keyUnitCompetence ?? '').trim().slice(0, CURRICULUM_LIMITS.maxCompetenceLen),
+    order: typeof raw.order === 'number' && Number.isFinite(raw.order) && raw.order >= 0
+      ? Math.min(Math.round(raw.order), 100000)
+      : 0,
+    lessons: normalizedLessons,
+    createdAt:
+      (preserveCreatedAt && preserveCreatedAt.length >= 10 && preserveCreatedAt.slice(0, 60)) ||
+      (typeof raw.createdAt === 'string' && raw.createdAt.length >= 10 ? raw.createdAt.slice(0, 60) : now),
+    updatedAt: now,
+    updatedBy: (actorEmail || 'admin').trim().slice(0, CURRICULUM_LIMITS.maxUpdatedByLen) || 'admin'
+  };
+};
+
+export const sortCurriculumUnits = (units: CurriculumUnit[]): CurriculumUnit[] =>
+  [...units].sort((a, b) => {
+    const levelCmp = a.educationLevel.localeCompare(b.educationLevel);
+    if (levelCmp !== 0) return levelCmp;
+    const classCmp = a.classGrade.localeCompare(b.classGrade);
+    if (classCmp !== 0) return classCmp;
+    const subjCmp = a.subject.localeCompare(b.subject);
+    if (subjCmp !== 0) return subjCmp;
+    const yearCmp = (a.academicYear || '').localeCompare(b.academicYear || '');
+    if (yearCmp !== 0) return yearCmp;
+    const termCmp = (a.term || '').localeCompare(b.term || '');
+    if (termCmp !== 0) return termCmp;
+    if (a.order !== b.order) return a.order - b.order;
+    return a.unitTitle.localeCompare(b.unitTitle);
+  });
+
+export const sortCurriculumLessons = (lessons: CurriculumLesson[]): CurriculumLesson[] =>
+  [...lessons].sort((a, b) => a.order - b.order);
+
+const parseCsvLine = (line: string): string[] => {
+  const result: string[] = [];
+  let current = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        current += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === ',' && !inQuotes) {
+      result.push(current.trim());
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  result.push(current.trim());
+  return result;
+};
+
+export interface ParsedBulkCurriculumResult {
+  units: CurriculumUnit[];
+  errors: string[];
+  format: 'json' | 'csv';
+}
+
+/**
+ * Parses bulk curriculum content pasted or uploaded by an Administrator (JSON or CSV).
+ * Never invents curriculum rows; strictly validates required hierarchy columns.
+ */
+export const parseBulkCurriculumInput = (
+  rawText: string,
+  actorEmail = 'admin'
+): ParsedBulkCurriculumResult => {
+  const text = String(rawText || '').trim();
+  if (!text) {
+    return { units: [], errors: ['Input is empty. Provide valid JSON or CSV curriculum data.'], format: 'json' };
+  }
+
+  // JSON format
+  if (text.startsWith('[') || text.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(text);
+      const rawUnits: any[] = Array.isArray(parsed)
+        ? parsed
+        : Array.isArray(parsed?.units)
+          ? parsed.units
+          : [];
+      if (rawUnits.length === 0) {
+        return { units: [], errors: ['JSON must be an array of units or an object with a "units" array.'], format: 'json' };
+      }
+
+      const units: CurriculumUnit[] = [];
+      const errors: string[] = [];
+      rawUnits.forEach((item, idx) => {
+        if (!item || typeof item !== 'object') {
+          errors.push(`Row ${idx + 1}: Invalid entry.`);
+          return;
+        }
+        const unitTitle = String(item.unitTitle || '').trim();
+        const educationLevel = String(item.educationLevel || '').trim();
+        const classGrade = String(item.classGrade || '').trim();
+        const subject = String(item.subject || '').trim();
+        if (!educationLevel || !classGrade || !subject || !unitTitle) {
+          errors.push(`Unit ${idx + 1}: Missing required field (educationLevel, classGrade, subject, or unitTitle).`);
+          return;
+        }
+        const rawLessons = Array.isArray(item.lessons)
+          ? item.lessons.map((l: any, lIdx: number) =>
+              typeof l === 'string'
+                ? { id: makeCurriculumLessonId(), lessonNumber: String(lIdx + 1), lessonTitle: l, order: lIdx }
+                : { ...l, id: l?.id || makeCurriculumLessonId(), order: typeof l?.order === 'number' ? l.order : lIdx }
+            )
+          : [];
+        units.push(
+          normalizeCurriculumUnit(
+            {
+              ...item,
+              educationLevel,
+              classGrade,
+              subject,
+              unitTitle,
+              order: typeof item.order === 'number' ? item.order : idx,
+              lessons: rawLessons
+            },
+            actorEmail
+          )
+        );
+      });
+      return { units, errors, format: 'json' };
+    } catch (err: any) {
+      return { units: [], errors: [`Invalid JSON: ${err?.message || 'Parse error'}`], format: 'json' };
+    }
+  }
+
+  // CSV format: educationLevel,classGrade,subject,academicYear,term,unitNumber,unitTitle,keyUnitCompetence,lessonNumber,lessonTitle
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
+  if (lines.length < 2) {
+    return {
+      units: [],
+      errors: ['CSV must include a header row and at least one data row.'],
+      format: 'csv'
+    };
+  }
+
+  const headers = parseCsvLine(lines[0]).map((h) => h.toLowerCase().replace(/[^a-z0-9]/g, ''));
+  const colIdx = (names: string[]): number => {
+    for (const n of names) {
+      const idx = headers.indexOf(n);
+      if (idx !== -1) return idx;
+    }
+    return -1;
+  };
+
+  const iLevel = colIdx(['educationlevel', 'level']);
+  const iClass = colIdx(['classgrade', 'class', 'grade']);
+  const iSubject = colIdx(['subject']);
+  const iYear = colIdx(['academicyear', 'year']);
+  const iTerm = colIdx(['term']);
+  const iUnitNo = colIdx(['unitnumber', 'unitno']);
+  const iUnitTitle = colIdx(['unittitle', 'unit', 'unittopic']);
+  const iComp = colIdx(['keyunitcompetence', 'competence']);
+  const iLessonNo = colIdx(['lessonnumber', 'lessonno']);
+  const iLessonTitle = colIdx(['lessontitle', 'lesson']);
+
+  if (iLevel === -1 || iClass === -1 || iSubject === -1 || iUnitTitle === -1) {
+    return {
+      units: [],
+      errors: ['CSV header must include educationLevel, classGrade, subject, and unitTitle.'],
+      format: 'csv'
+    };
+  }
+
+  const unitMap = new Map<string, CurriculumUnit>();
+  const errors: string[] = [];
+
+  for (let r = 1; r < lines.length; r++) {
+    const cols = parseCsvLine(lines[r]);
+    const educationLevel = (cols[iLevel] || '').trim();
+    const classGrade = (cols[iClass] || '').trim();
+    const subject = (cols[iSubject] || '').trim();
+    const unitTitle = (cols[iUnitTitle] || '').trim();
+    const academicYear = iYear !== -1 ? (cols[iYear] || '').trim() : '';
+    const term = iTerm !== -1 ? (cols[iTerm] || '').trim() : '';
+    const unitNumber = iUnitNo !== -1 ? (cols[iUnitNo] || '').trim() : '';
+    const keyUnitCompetence = iComp !== -1 ? (cols[iComp] || '').trim() : '';
+    const lessonNumber = iLessonNo !== -1 ? (cols[iLessonNo] || '').trim() : '';
+    const lessonTitle = iLessonTitle !== -1 ? (cols[iLessonTitle] || '').trim() : '';
+
+    if (!educationLevel || !classGrade || !subject || !unitTitle) {
+      errors.push(`Row ${r + 1}: Missing required educationLevel, classGrade, subject, or unitTitle.`);
+      continue;
+    }
+
+    const groupKey = [educationLevel, classGrade, subject, academicYear, term, unitNumber, unitTitle]
+      .map((s) => s.toLowerCase())
+      .join('||');
+    let existing = unitMap.get(groupKey);
+    if (!existing) {
+      existing = normalizeCurriculumUnit(
+        {
+          educationLevel,
+          classGrade,
+          subject,
+          academicYear,
+          term,
+          unitNumber,
+          unitTitle,
+          keyUnitCompetence,
+          order: unitMap.size,
+          lessons: []
+        },
+        actorEmail
+      );
+      unitMap.set(groupKey, existing);
+    } else if (keyUnitCompetence && !existing.keyUnitCompetence) {
+      existing.keyUnitCompetence = keyUnitCompetence.slice(0, CURRICULUM_LIMITS.maxCompetenceLen);
+    }
+
+    if (lessonTitle) {
+      const dup = existing.lessons.some(
+        (l) => l.lessonTitle.toLowerCase() === lessonTitle.toLowerCase()
+      );
+      if (!dup && existing.lessons.length < CURRICULUM_LIMITS.maxLessonsPerUnit) {
+        existing.lessons.push({
+          id: makeCurriculumLessonId(),
+          lessonNumber: lessonNumber.slice(0, 40),
+          lessonTitle: lessonTitle.slice(0, CURRICULUM_LIMITS.maxLessonTitleLen),
+          order: existing.lessons.length
+        });
+      }
+    }
+  }
+
+  return { units: Array.from(unitMap.values()), errors, format: 'csv' };
+};
+
+export const mergeUnitsIntoTaxonomy = (
+  current: CurriculumTaxonomy,
+  units: CurriculumUnit[],
+  actorEmail = 'admin'
+): CurriculumTaxonomy => {
+  return normalizeCurriculumTaxonomy(
+    {
+      levels: [...current.levels, ...units.map((u) => u.educationLevel)],
+      classes: [...current.classes, ...units.map((u) => u.classGrade)],
+      subjects: [...current.subjects, ...units.map((u) => u.subject)],
+      academicYears: [...current.academicYears, ...units.map((u) => u.academicYear).filter(Boolean)],
+      terms: [...current.terms, ...units.map((u) => u.term).filter(Boolean)],
+      updatedAt: new Date().toISOString(),
+      updatedBy: actorEmail
+    },
+    actorEmail
+  );
+};
+
+export const fetchCurriculumTaxonomy = async (): Promise<CurriculumTaxonomy> => {
+  try {
+    const { initFirestoreAsync } = await import('../config/firebase');
+    const db = await initFirestoreAsync();
+    if (!db) return createEmptyCurriculumTaxonomy();
+    const { doc, getDoc } = await import('firebase/firestore');
+    const snap = await getDoc(doc(db, CURRICULUM_META_COLLECTION, CURRICULUM_TAXONOMY_DOC_ID));
+    if (!snap.exists()) return createEmptyCurriculumTaxonomy();
+    return normalizeCurriculumTaxonomy(snap.data() as Partial<CurriculumTaxonomy>);
+  } catch (err) {
+    console.warn('Could not load curriculum taxonomy:', err);
+    return createEmptyCurriculumTaxonomy();
+  }
+};
+
+export const saveCurriculumTaxonomy = async (
+  taxonomy: CurriculumTaxonomy,
+  actorEmail: string
+): Promise<CurriculumTaxonomy> => {
+  const { initFirestoreAsync } = await import('../config/firebase');
+  const db = await initFirestoreAsync();
+  if (!db) {
+    throw new Error('Firebase Firestore is not initialized. Please check your connection.');
+  }
+  const { doc, setDoc } = await import('firebase/firestore');
+  const normalized = normalizeCurriculumTaxonomy(
+    { ...taxonomy, updatedAt: new Date().toISOString(), updatedBy: actorEmail },
+    actorEmail
+  );
+  await setDoc(doc(db, CURRICULUM_META_COLLECTION, CURRICULUM_TAXONOMY_DOC_ID), normalized);
+  return normalized;
+};
+
+export const fetchCurriculumUnits = async (): Promise<CurriculumUnit[]> => {
+  try {
+    const { initFirestoreAsync } = await import('../config/firebase');
+    const db = await initFirestoreAsync();
+    if (!db) return [];
+    const { collection, getDocs, limit, query } = await import('firebase/firestore');
+    const q = query(collection(db, CURRICULUM_UNITS_COLLECTION), limit(500));
+    const snap = await getDocs(q);
+    const items: CurriculumUnit[] = [];
+    snap.forEach((docSnap) => {
+      const data = docSnap.data() as Partial<CurriculumUnit>;
+      if (data && data.unitTitle) {
+        items.push({
+          ...normalizeCurriculumUnit({ ...data, id: docSnap.id }, data.updatedBy || 'admin', data.createdAt),
+          updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : new Date().toISOString()
+        });
+      }
+    });
+    return sortCurriculumUnits(items);
+  } catch (err) {
+    console.warn('Could not load curriculum units:', err);
+    return [];
+  }
+};
+
+export const saveCurriculumUnit = async (
+  unit: Partial<CurriculumUnit>,
+  actorEmail: string,
+  existingCreatedAt?: string
+): Promise<CurriculumUnit> => {
+  const { initFirestoreAsync } = await import('../config/firebase');
+  const db = await initFirestoreAsync();
+  if (!db) {
+    throw new Error('Firebase Firestore is not initialized. Please check your connection.');
+  }
+  const normalized = normalizeCurriculumUnit(unit, actorEmail, existingCreatedAt);
+  if (!normalized.educationLevel || !normalized.classGrade || !normalized.subject || !normalized.unitTitle) {
+    throw new Error('Education Level, Class, Subject, and Unit Title are required.');
+  }
+  const { doc, setDoc } = await import('firebase/firestore');
+  await setDoc(doc(db, CURRICULUM_UNITS_COLLECTION, normalized.id), normalized);
+  return normalized;
+};
+
+export const deleteCurriculumUnit = async (unitId: string): Promise<void> => {
+  const { initFirestoreAsync } = await import('../config/firebase');
+  const db = await initFirestoreAsync();
+  if (!db) {
+    throw new Error('Firebase Firestore is not initialized. Please check your connection.');
+  }
+  const safeId = sanitizeCurriculumId(unitId, 'u');
+  const { doc, deleteDoc } = await import('firebase/firestore');
+  await deleteDoc(doc(db, CURRICULUM_UNITS_COLLECTION, safeId));
+};
+
+export const reorderCurriculumUnits = async (
+  orderedUnits: CurriculumUnit[],
+  actorEmail: string
+): Promise<CurriculumUnit[]> => {
+  const { initFirestoreAsync } = await import('../config/firebase');
+  const db = await initFirestoreAsync();
+  if (!db) {
+    throw new Error('Firebase Firestore is not initialized. Please check your connection.');
+  }
+  const { doc, writeBatch } = await import('firebase/firestore');
+  const batch = writeBatch(db);
+  const updated: CurriculumUnit[] = [];
+  const now = new Date().toISOString();
+  orderedUnits.forEach((u, idx) => {
+    const next = normalizeCurriculumUnit({ ...u, order: idx }, actorEmail, u.createdAt);
+    next.updatedAt = now;
+    batch.set(doc(db, CURRICULUM_UNITS_COLLECTION, next.id), next);
+    updated.push(next);
+  });
+  await batch.commit();
+  return updated;
+};
+
+export const bulkImportCurriculumUnits = async (
+  units: CurriculumUnit[],
+  currentTaxonomy: CurriculumTaxonomy,
+  actorEmail: string
+): Promise<{ importedCount: number; taxonomy: CurriculumTaxonomy }> => {
+  if (units.length === 0) {
+    return { importedCount: 0, taxonomy: currentTaxonomy };
+  }
+  const { initFirestoreAsync } = await import('../config/firebase');
+  const db = await initFirestoreAsync();
+  if (!db) {
+    throw new Error('Firebase Firestore is not initialized. Please check your connection.');
+  }
+  const { doc, writeBatch } = await import('firebase/firestore');
+  const CHUNK_SIZE = 400;
+  for (let i = 0; i < units.length; i += CHUNK_SIZE) {
+    const chunk = units.slice(i, i + CHUNK_SIZE);
+    const batch = writeBatch(db);
+    for (const u of chunk) {
+      const normalized = normalizeCurriculumUnit(u, actorEmail, u.createdAt);
+      batch.set(doc(db, CURRICULUM_UNITS_COLLECTION, normalized.id), normalized);
+    }
+    await batch.commit();
+  }
+  const nextTaxonomy = mergeUnitsIntoTaxonomy(currentTaxonomy, units, actorEmail);
+  await saveCurriculumTaxonomy(nextTaxonomy, actorEmail);
+  return { importedCount: units.length, taxonomy: nextTaxonomy };
+};
+

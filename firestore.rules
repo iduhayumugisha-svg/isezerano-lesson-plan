@@ -532,7 +532,144 @@ service cloud.firestore {
     }
 
     // ==============================================================
-    // 9. Default deny for all other paths and removed legacy collections
+    // 9. Curriculum Management (Public Read, Strict Admin Write)
+    // ==============================================================
+    function isValidCurriculumId(id) {
+      return id is string &&
+             id.size() > 0 &&
+             id.size() <= 128 &&
+             id.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function isValidStringList(val, maxItems) {
+      return val is list &&
+             val.size() <= maxItems &&
+             (val.size() == 0 || val[0] is string);
+    }
+
+    function isValidCurriculumTaxonomy(data) {
+      return data.keys().hasAll(['levels', 'classes', 'subjects', 'academicYears', 'terms', 'updatedAt', 'updatedBy']) &&
+             data.keys().hasOnly(['levels', 'classes', 'subjects', 'academicYears', 'terms', 'updatedAt', 'updatedBy']) &&
+             isValidStringList(data.levels, 40) &&
+             isValidStringList(data.classes, 80) &&
+             isValidStringList(data.subjects, 120) &&
+             isValidStringList(data.academicYears, 40) &&
+             isValidStringList(data.terms, 15) &&
+             data.updatedAt is string &&
+             data.updatedAt.size() >= 10 &&
+             data.updatedAt.size() <= 60 &&
+             data.updatedBy is string &&
+             data.updatedBy.size() >= 1 &&
+             data.updatedBy.size() <= 160;
+    }
+
+    function isValidCurriculumUnit(data, unitId) {
+      return data.keys().hasAll([
+               'id',
+               'educationLevel',
+               'classGrade',
+               'subject',
+               'academicYear',
+               'term',
+               'unitNumber',
+               'unitTitle',
+               'keyUnitCompetence',
+               'order',
+               'lessons',
+               'createdAt',
+               'updatedAt',
+               'updatedBy'
+             ]) &&
+             data.keys().hasOnly([
+               'id',
+               'educationLevel',
+               'classGrade',
+               'subject',
+               'academicYear',
+               'term',
+               'unitNumber',
+               'unitTitle',
+               'keyUnitCompetence',
+               'order',
+               'lessons',
+               'createdAt',
+               'updatedAt',
+               'updatedBy'
+             ]) &&
+             data.id is string &&
+             unitId == data.id &&
+             isValidCurriculumId(data.id) &&
+             data.educationLevel is string &&
+             data.educationLevel.size() >= 1 &&
+             data.educationLevel.size() <= 80 &&
+             data.classGrade is string &&
+             data.classGrade.size() >= 1 &&
+             data.classGrade.size() <= 80 &&
+             data.subject is string &&
+             data.subject.size() >= 1 &&
+             data.subject.size() <= 120 &&
+             data.academicYear is string &&
+             data.academicYear.size() <= 40 &&
+             data.term is string &&
+             data.term.size() <= 40 &&
+             data.unitNumber is string &&
+             data.unitNumber.size() <= 40 &&
+             data.unitTitle is string &&
+             data.unitTitle.size() >= 1 &&
+             data.unitTitle.size() <= 240 &&
+             data.keyUnitCompetence is string &&
+             data.keyUnitCompetence.size() <= 1200 &&
+             data.order is number &&
+             data.order >= 0 &&
+             data.order <= 100000 &&
+             data.lessons is list &&
+             data.lessons.size() <= 200 &&
+             (data.lessons.size() == 0 || (
+               data.lessons[0] is map &&
+               data.lessons[0].keys().hasAll(['id', 'lessonNumber', 'lessonTitle', 'order']) &&
+               data.lessons[0].keys().hasOnly(['id', 'lessonNumber', 'lessonTitle', 'order']) &&
+               data.lessons[0].id is string &&
+               data.lessons[0].lessonTitle is string &&
+               data.lessons[0].lessonTitle.size() >= 1 &&
+               data.lessons[0].lessonTitle.size() <= 300
+             )) &&
+             data.createdAt is string &&
+             data.createdAt.size() >= 10 &&
+             data.createdAt.size() <= 60 &&
+             data.updatedAt is string &&
+             data.updatedAt.size() >= 10 &&
+             data.updatedAt.size() <= 60 &&
+             data.updatedBy is string &&
+             data.updatedBy.size() >= 1 &&
+             data.updatedBy.size() <= 160;
+    }
+
+    match /curriculum_meta/taxonomy {
+      allow get: if true;
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && isValidCurriculumTaxonomy(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /curriculum_meta/{metaId} {
+      allow read, write: if isAdmin();
+    }
+
+    match /curriculum_units/{unitId} {
+      allow get: if isValidCurriculumId(unitId);
+      allow list: if true;
+      allow create: if isAdmin() &&
+        isValidCurriculumId(unitId) &&
+        isValidCurriculumUnit(request.resource.data, unitId);
+      allow update: if isAdmin() &&
+        isValidCurriculumId(unitId) &&
+        isValidCurriculumUnit(request.resource.data, unitId) &&
+        request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isAdmin() && isValidCurriculumId(unitId);
+    }
+
+    // ==============================================================
+    // 10. Default deny for all other paths and removed legacy collections
     // ==============================================================
     match /{document=**} {
       allow read, write: if false;

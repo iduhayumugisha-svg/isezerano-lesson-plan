@@ -394,6 +394,102 @@ class FirestoreRulesEngine {
       sizeBytes < 25 * 1024 * 1024
     );
   }
+
+  public isValidCurriculumId(id: string): boolean {
+    return typeof id === 'string' && id.length > 0 && id.length <= 128 && /^[a-zA-Z0-9_-]+$/.test(id);
+  }
+
+  public canReadCurriculumTaxonomy(): boolean {
+    return true;
+  }
+
+  public canWriteCurriculumTaxonomy(auth: AuthContext | null, data: any): boolean {
+    if (!this.isAdmin(auth) || !data || typeof data !== 'object') return false;
+    const keys = ['levels', 'classes', 'subjects', 'academicYears', 'terms', 'updatedAt', 'updatedBy'];
+    const actualKeys = Object.keys(data);
+    if (!keys.every((k) => k in data) || !actualKeys.every((k) => keys.includes(k))) return false;
+    const checkStrList = (arr: any, max: number) =>
+      Array.isArray(arr) && arr.length <= max && (arr.length === 0 || typeof arr[0] === 'string');
+    return (
+      checkStrList(data.levels, 40) &&
+      checkStrList(data.classes, 80) &&
+      checkStrList(data.subjects, 120) &&
+      checkStrList(data.academicYears, 40) &&
+      checkStrList(data.terms, 15) &&
+      typeof data.updatedAt === 'string' &&
+      data.updatedAt.length >= 10 &&
+      data.updatedAt.length <= 60 &&
+      typeof data.updatedBy === 'string' &&
+      data.updatedBy.length >= 1 &&
+      data.updatedBy.length <= 160
+    );
+  }
+
+  public canReadCurriculumUnit(unitId: string): boolean {
+    return this.isValidCurriculumId(unitId);
+  }
+
+  public canWriteCurriculumUnit(
+    auth: AuthContext | null,
+    unitId: string,
+    data: any,
+    existing?: any
+  ): boolean {
+    if (!this.isAdmin(auth) || !this.isValidCurriculumId(unitId) || !data || typeof data !== 'object') {
+      return false;
+    }
+    const keys = [
+      'id',
+      'educationLevel',
+      'classGrade',
+      'subject',
+      'academicYear',
+      'term',
+      'unitNumber',
+      'unitTitle',
+      'keyUnitCompetence',
+      'order',
+      'lessons',
+      'createdAt',
+      'updatedAt',
+      'updatedBy'
+    ];
+    const actualKeys = Object.keys(data);
+    if (!keys.every((k) => k in data) || !actualKeys.every((k) => keys.includes(k))) return false;
+    if (data.id !== unitId) return false;
+    if (existing && data.createdAt !== existing.createdAt) return false;
+    if (
+      typeof data.educationLevel !== 'string' || data.educationLevel.length < 1 || data.educationLevel.length > 80 ||
+      typeof data.classGrade !== 'string' || data.classGrade.length < 1 || data.classGrade.length > 80 ||
+      typeof data.subject !== 'string' || data.subject.length < 1 || data.subject.length > 120 ||
+      typeof data.academicYear !== 'string' || data.academicYear.length > 40 ||
+      typeof data.term !== 'string' || data.term.length > 40 ||
+      typeof data.unitNumber !== 'string' || data.unitNumber.length > 40 ||
+      typeof data.unitTitle !== 'string' || data.unitTitle.length < 1 || data.unitTitle.length > 240 ||
+      typeof data.keyUnitCompetence !== 'string' || data.keyUnitCompetence.length > 1200 ||
+      typeof data.order !== 'number' || data.order < 0 || data.order > 100000 ||
+      !Array.isArray(data.lessons) || data.lessons.length > 200
+    ) {
+      return false;
+    }
+    if (data.lessons.length > 0) {
+      const l0 = data.lessons[0];
+      const lKeys = ['id', 'lessonNumber', 'lessonTitle', 'order'];
+      if (
+        !l0 || typeof l0 !== 'object' ||
+        !lKeys.every((k) => k in l0) || !Object.keys(l0).every((k) => lKeys.includes(k)) ||
+        typeof l0.id !== 'string' ||
+        typeof l0.lessonTitle !== 'string' || l0.lessonTitle.length < 1 || l0.lessonTitle.length > 300
+      ) {
+        return false;
+      }
+    }
+    return (
+      typeof data.createdAt === 'string' && data.createdAt.length >= 10 && data.createdAt.length <= 60 &&
+      typeof data.updatedAt === 'string' && data.updatedAt.length >= 10 && data.updatedAt.length <= 60 &&
+      typeof data.updatedBy === 'string' && data.updatedBy.length >= 1 && data.updatedBy.length <= 160
+    );
+  }
 }
 
 export function runSecurityAuditTests() {
@@ -900,6 +996,65 @@ export function runSecurityAuditTests() {
       !firestoreRulesSrc.includes('hasRequiredMiniShopPublicFields') &&
       !firestoreRulesSrc.includes('isValidMiniShopProductWrite') &&
       firestoreRulesSrc.includes('match /appSettings/fcm_config')
+  );
+
+  // 7. Admin Curriculum Management Rules (Public Read, Strict Admin Write)
+  console.log('\n--- 7. CURRICULUM MANAGEMENT SECURITY TESTS ---');
+  const validTax = {
+    levels: ['Primary'],
+    classes: ['P5'],
+    subjects: ['Mathematics'],
+    academicYears: ['2026-2027'],
+    terms: ['Term 1'],
+    updatedAt: '2026-12-20T10:00:00.000Z',
+    updatedBy: 'twizerefelix90@gmail.com'
+  };
+  const validUnit = {
+    id: 'u-p5-math-1',
+    educationLevel: 'Primary',
+    classGrade: 'P5',
+    subject: 'Mathematics',
+    academicYear: '2026-2027',
+    term: 'Term 1',
+    unitNumber: 'Unit 1',
+    unitTitle: 'Test Unit',
+    keyUnitCompetence: '',
+    order: 0,
+    lessons: [{ id: 'l-1', lessonNumber: '1', lessonTitle: 'Test Lesson', order: 0 }],
+    createdAt: '2026-12-20T10:00:00.000Z',
+    updatedAt: '2026-12-20T10:00:00.000Z',
+    updatedBy: 'twizerefelix90@gmail.com'
+  };
+  assert(
+    'firestore.rules defines curriculum_meta/taxonomy and curriculum_units/{unitId} with strict isAdmin() writes',
+    firestoreRulesSrc.includes('match /curriculum_meta/taxonomy') &&
+      firestoreRulesSrc.includes('match /curriculum_units/{unitId}') &&
+      firestoreRulesSrc.includes('isValidCurriculumTaxonomy') &&
+      firestoreRulesSrc.includes('isValidCurriculumUnit')
+  );
+  assert(
+    'Teachers & visitors CAN read curriculum taxonomy and valid unit IDs',
+    engine.canReadCurriculumTaxonomy() && engine.canReadCurriculumUnit('u-p5-math-1') && !engine.canReadCurriculumUnit('bad/id space!')
+  );
+  assert(
+    'Verified Admin CAN write valid curriculum taxonomy & units',
+    engine.canWriteCurriculumTaxonomy(admin, validTax) && engine.canWriteCurriculumUnit(admin, 'u-p5-math-1', validUnit)
+  );
+  assert(
+    'Unauthenticated visitor, random Google user, and spoofed token.admin claim CANNOT write curriculum records',
+    !engine.canWriteCurriculumTaxonomy(null, validTax) &&
+      !engine.canWriteCurriculumTaxonomy(randomGoogleUser, validTax) &&
+      !engine.canWriteCurriculumTaxonomy(maliciousAdminClaim, validTax) &&
+      !engine.canWriteCurriculumUnit(null, 'u-p5-math-1', validUnit) &&
+      !engine.canWriteCurriculumUnit(randomGoogleUser, 'u-p5-math-1', validUnit) &&
+      !engine.canWriteCurriculumUnit(maliciousAdminClaim, 'u-p5-math-1', validUnit)
+  );
+  assert(
+    'Curriculum rules reject shadow fields, ID mismatch, oversized lessons array, and mutated createdAt',
+    !engine.canWriteCurriculumUnit(admin, 'u-p5-math-1', { ...validUnit, extraHack: true }) &&
+      !engine.canWriteCurriculumUnit(admin, 'different-id', validUnit) &&
+      !engine.canWriteCurriculumUnit(admin, 'u-p5-math-1', { ...validUnit, lessons: new Array(201).fill(validUnit.lessons[0]) }) &&
+      !engine.canWriteCurriculumUnit(admin, 'u-p5-math-1', { ...validUnit, createdAt: '2026-12-21T10:00:00.000Z' }, validUnit)
   );
 
   console.log('===========================================================');
