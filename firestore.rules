@@ -627,7 +627,8 @@ service cloud.firestore {
              (data.lessons.size() == 0 || (
                data.lessons[0] is map &&
                data.lessons[0].keys().hasAll(['id', 'lessonNumber', 'lessonTitle', 'order']) &&
-               data.lessons[0].keys().hasOnly(['id', 'lessonNumber', 'lessonTitle', 'order']) &&
+               data.lessons[0].keys().hasOnly(['id', 'lessonNumber', 'lessonTitle', 'order', 'entryType']) &&
+               (!('entryType' in data.lessons[0]) || data.lessons[0].entryType in ['lesson', 'assessment']) &&
                data.lessons[0].id is string &&
                data.lessons[0].lessonTitle is string &&
                data.lessons[0].lessonTitle.size() >= 1 &&

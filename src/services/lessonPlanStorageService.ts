@@ -1022,7 +1022,12 @@ export interface CurriculumLesson {
   lessonNumber: string;
   lessonTitle: string;
   order: number;
+  entryType?: 'lesson' | 'assessment';
 }
+
+export const isCurriculumAssessment = (lesson: Pick<CurriculumLesson, 'entryType' | 'lessonTitle'>): boolean =>
+  lesson.entryType === 'assessment' ||
+  lesson.lessonTitle.trim().toLowerCase() === 'end of unit assessment';
 
 export interface CurriculumUnit {
   id: string;
@@ -1150,13 +1155,22 @@ export const normalizeCurriculumLesson = (
   if (!raw || typeof raw !== 'object') return null;
   const lessonTitle = String(raw.lessonTitle ?? '').trim().slice(0, CURRICULUM_LIMITS.maxLessonTitleLen);
   if (!lessonTitle) return null;
+  const resolvedType: 'lesson' | 'assessment' =
+    raw.entryType === 'assessment'
+      ? 'assessment'
+      : raw.entryType === 'lesson'
+        ? 'lesson'
+        : lessonTitle.toLowerCase() === 'end of unit assessment'
+          ? 'assessment'
+          : 'lesson';
   return {
     id: sanitizeCurriculumId(String(raw.id || makeCurriculumLessonId()), 'l'),
-    lessonNumber: String(raw.lessonNumber ?? '').trim().slice(0, 40),
+    lessonNumber: resolvedType === 'assessment' ? '' : String(raw.lessonNumber ?? '').trim().slice(0, 40),
     lessonTitle,
     order: typeof raw.order === 'number' && Number.isFinite(raw.order) && raw.order >= 0
       ? Math.min(Math.round(raw.order), 100000)
-      : fallbackOrder
+      : fallbackOrder,
+    entryType: resolvedType
   };
 };
 
@@ -1207,6 +1221,11 @@ export const normalizeCurriculumUnit = (
   };
 };
 
+const parseUnitOrdinal = (unitNumber: string): number => {
+  const m = String(unitNumber || '').match(/(\d+)/);
+  return m ? Number.parseInt(m[1], 10) : Number.POSITIVE_INFINITY;
+};
+
 export const sortCurriculumUnits = (units: CurriculumUnit[]): CurriculumUnit[] =>
   [...units].sort((a, b) => {
     const levelCmp = a.educationLevel.localeCompare(b.educationLevel);
@@ -1220,6 +1239,9 @@ export const sortCurriculumUnits = (units: CurriculumUnit[]): CurriculumUnit[] =
     const termCmp = (a.term || '').localeCompare(b.term || '');
     if (termCmp !== 0) return termCmp;
     if (a.order !== b.order) return a.order - b.order;
+    const numA = parseUnitOrdinal(a.unitNumber);
+    const numB = parseUnitOrdinal(b.unitNumber);
+    if (numA !== numB) return numA - numB;
     return a.unitTitle.localeCompare(b.unitTitle);
   });
 
@@ -1357,6 +1379,7 @@ export const parseBulkCurriculumInput = (
   const iComp = colIdx(['keyunitcompetence', 'competence']);
   const iLessonNo = colIdx(['lessonnumber', 'lessonno']);
   const iLessonTitle = colIdx(['lessontitle', 'lesson']);
+  const iEntryType = colIdx(['entrytype', 'type']);
 
   if (iLevel === -1 || iClass === -1 || iSubject === -1 || iUnitTitle === -1) {
     return {
@@ -1381,6 +1404,11 @@ export const parseBulkCurriculumInput = (
     const keyUnitCompetence = iComp !== -1 ? (cols[iComp] || '').trim() : '';
     const lessonNumber = iLessonNo !== -1 ? (cols[iLessonNo] || '').trim() : '';
     const lessonTitle = iLessonTitle !== -1 ? (cols[iLessonTitle] || '').trim() : '';
+    const rawEntryType = iEntryType !== -1 ? (cols[iEntryType] || '').trim().toLowerCase() : '';
+    const entryType: 'lesson' | 'assessment' =
+      rawEntryType === 'assessment' || lessonTitle.toLowerCase() === 'end of unit assessment'
+        ? 'assessment'
+        : 'lesson';
 
     if (!educationLevel || !classGrade || !subject || !unitTitle) {
       errors.push(`Row ${r + 1}: Missing required educationLevel, classGrade, subject, or unitTitle.`);
@@ -1414,14 +1442,15 @@ export const parseBulkCurriculumInput = (
 
     if (lessonTitle) {
       const dup = existing.lessons.some(
-        (l) => l.lessonTitle.toLowerCase() === lessonTitle.toLowerCase()
+        (l) => l.lessonTitle.toLowerCase() === lessonTitle.toLowerCase() && (l.entryType || 'lesson') === entryType
       );
       if (!dup && existing.lessons.length < CURRICULUM_LIMITS.maxLessonsPerUnit) {
         existing.lessons.push({
           id: makeCurriculumLessonId(),
-          lessonNumber: lessonNumber.slice(0, 40),
+          lessonNumber: entryType === 'assessment' ? '' : lessonNumber.slice(0, 40),
           lessonTitle: lessonTitle.slice(0, CURRICULUM_LIMITS.maxLessonTitleLen),
-          order: existing.lessons.length
+          order: existing.lessons.length,
+          entryType
         });
       }
     }
@@ -1449,19 +1478,257 @@ export const mergeUnitsIntoTaxonomy = (
   );
 };
 
-export const fetchCurriculumTaxonomy = async (): Promise<CurriculumTaxonomy> => {
+/**
+ * Verified user-supplied official curriculum: Primary -> P4 -> English (10 Units, 43 Lessons, 10 Assessments).
+ * Uses deterministic IDs so importing more than once never creates duplicates.
+ * Exact titles, numbering, casing, and punctuation preserved verbatim. Zero generated objectives or activities.
+ */
+const P4_ENGLISH_RAW_UNITS: ReadonlyArray<{
+  unitNo: number;
+  unitTitle: string;
+  lessons: ReadonlyArray<{ num: string; title: string }>;
+  assessmentTitle: string;
+}> = [
+  {
+    unitNo: 1,
+    unitTitle: 'OUR SCHOOL',
+    lessons: [
+      { num: '1.1', title: 'Talking about subjects and timetable' },
+      { num: '1.2', title: 'Describing future hopes' },
+      { num: '1.3', title: 'Describing the size of the school' },
+      { num: '1.4', title: 'Walking to School' },
+      { num: '1.5', title: 'Talking about our school plan' },
+      { num: '1.6', title: 'Sounds and spelling' }
+    ],
+    assessmentTitle: 'End of unit assessment'
+  },
+  {
+    unitNo: 2,
+    unitTitle: 'MY FRIENDS AND I',
+    lessons: [
+      { num: '2.1', title: 'Describing my hobbies' },
+      { num: '2.2', title: 'Telling stories' },
+      { num: '2.3', title: 'Talking about future plans' },
+      { num: '2.4', title: 'Describing people' },
+      { num: '2.5', title: 'Comparing people' },
+      { num: '2.6', title: 'Sounds and spelling' }
+    ],
+    assessmentTitle: 'End of unit assessment'
+  },
+  {
+    unitNo: 3,
+    unitTitle: 'OUR DISTRICT',
+    lessons: [
+      { num: '3.1', title: 'Talking about places where you live' },
+      { num: '3.2', title: 'Talking about facilities' },
+      { num: '3.3', title: 'Sounds and spelling' }
+    ],
+    assessmentTitle: 'End of unit assessment'
+  },
+  {
+    unitNo: 4,
+    unitTitle: 'WEATHER',
+    lessons: [
+      { num: '4.1', title: 'Talking about today’s weather' },
+      { num: '4.2', title: 'Talking about weather in the past' },
+      { num: '4.3', title: 'Talking about the weather in our district' },
+      { num: '4.4', title: 'Describing the advantages and disadvantages of weather' },
+      { num: '4.5', title: 'Sounds and spelling' }
+    ],
+    assessmentTitle: 'End of unit assessment'
+  },
+  {
+    unitNo: 5,
+    unitTitle: 'JOBS AND ROLES IN HOME AND COMMUNITY',
+    lessons: [
+      { num: '5.1', title: 'Talking about how often you do jobs' },
+      { num: '5.2', title: 'Talking about helping in the community' },
+      { num: '5.3', title: 'Talking about future activities' },
+      { num: '5.4', title: 'Sounds and spelling' }
+    ],
+    assessmentTitle: 'End of unit assessment'
+  },
+  {
+    unitNo: 6,
+    unitTitle: 'WILD ANIMALS',
+    lessons: [
+      { num: '6.1', title: 'Naming and classifying animals' },
+      { num: '6.2', title: 'Comparing animals' },
+      { num: '6.3', title: 'Talking about wild animals in Rwanda' },
+      { num: '6.4', title: 'Talking about experiences of seeing wild animals' },
+      { num: '6.5', title: 'Sounds and spelling' }
+    ],
+    assessmentTitle: 'End of unit assessment'
+  },
+  {
+    unitNo: 7,
+    unitTitle: 'RIGHTS, RESPONSIBILITIES, AND NEEDS',
+    lessons: [
+      { num: '7.1', title: 'Talking about our rights and responsibilities.' },
+      { num: '7.2', title: 'Talking about rules and consequences' },
+      { num: '7.3', title: 'Sounds and spelling' }
+    ],
+    assessmentTitle: 'End of unit assessment'
+  },
+  {
+    unitNo: 8,
+    unitTitle: 'TALKING ABOUT THE PAST',
+    lessons: [
+      { num: '8.1', title: 'Recounting past activities' },
+      { num: '8.2', title: 'Describing traditional and modern tools and utensils' },
+      { num: '8.3', title: 'Describing and comparing traditional and modern farming' },
+      { num: '8.4', title: 'Sounds and spelling' }
+    ],
+    assessmentTitle: 'End of unit assessment'
+  },
+  {
+    unitNo: 9,
+    unitTitle: 'COUNTRIES, RIVERS AND FAMOUS ARCHITECTURAL STRUCTURES OF THE WORLD',
+    lessons: [
+      { num: '9.1', title: 'Talking about countries and nationalities' },
+      { num: '9.2', title: 'Talking about personal and family experiences of countries' },
+      { num: '9.3', title: 'Comparing cities, rivers, and buildings' },
+      { num: '9.4', title: 'Sounds and spelling' }
+    ],
+    assessmentTitle: 'End of unit assessment'
+  },
+  {
+    unitNo: 10,
+    unitTitle: 'CLIMATE CHANGE',
+    lessons: [
+      { num: '10.1', title: 'Describing aspects of climate change' },
+      { num: '10.2', title: 'Describing our responsibilities' },
+      { num: '10.3', title: 'Sounds and Spelling' }
+    ],
+    assessmentTitle: 'End of unit assessment'
+  }
+];
+
+export const buildP4EnglishCurriculumUnits = (actorEmail = 'twizerefelix90@gmail.com'): CurriculumUnit[] => {
+  const baselineCreatedAt = '2026-12-21T06:30:00.000Z';
+  return P4_ENGLISH_RAW_UNITS.map((u, idx) => {
+    const unitId = `u-primary-p4-english-unit-${u.unitNo}`;
+    const lessons: CurriculumLesson[] = u.lessons.map((l, lIdx) => ({
+      id: `l-p4-en-${l.num.replace(/\./g, '-')}`,
+      lessonNumber: l.num,
+      lessonTitle: l.title,
+      order: lIdx,
+      entryType: 'lesson'
+    }));
+    lessons.push({
+      id: `a-p4-en-unit-${u.unitNo}`,
+      lessonNumber: '',
+      lessonTitle: u.assessmentTitle,
+      order: lessons.length,
+      entryType: 'assessment'
+    });
+    return normalizeCurriculumUnit(
+      {
+        id: unitId,
+        educationLevel: 'Primary',
+        classGrade: 'P4',
+        subject: 'English',
+        academicYear: '',
+        term: '',
+        unitNumber: `Unit ${u.unitNo}`,
+        unitTitle: u.unitTitle,
+        keyUnitCompetence: '',
+        order: idx,
+        lessons,
+        createdAt: baselineCreatedAt
+      },
+      actorEmail,
+      baselineCreatedAt
+    );
+  });
+};
+
+export interface CurriculumSnapshot {
+  taxonomy: CurriculumTaxonomy;
+  units: CurriculumUnit[];
+  source: 'firestore' | 'baseline';
+  firestoreError?: string;
+}
+
+const getBaselineCurriculumTaxonomy = (): CurriculumTaxonomy =>
+  normalizeCurriculumTaxonomy(
+    {
+      levels: ['Primary'],
+      classes: ['P4'],
+      subjects: ['English'],
+      academicYears: [],
+      terms: [],
+      updatedAt: '2026-12-21T06:30:00.000Z',
+      updatedBy: 'twizerefelix90@gmail.com'
+    },
+    'twizerefelix90@gmail.com'
+  );
+
+export const loadCurriculumSnapshot = async (): Promise<CurriculumSnapshot> => {
   try {
     const { initFirestoreAsync } = await import('../config/firebase');
     const db = await initFirestoreAsync();
-    if (!db) return createEmptyCurriculumTaxonomy();
-    const { doc, getDoc } = await import('firebase/firestore');
-    const snap = await getDoc(doc(db, CURRICULUM_META_COLLECTION, CURRICULUM_TAXONOMY_DOC_ID));
-    if (!snap.exists()) return createEmptyCurriculumTaxonomy();
-    return normalizeCurriculumTaxonomy(snap.data() as Partial<CurriculumTaxonomy>);
-  } catch (err) {
-    console.warn('Could not load curriculum taxonomy:', err);
-    return createEmptyCurriculumTaxonomy();
+    if (!db) {
+      return {
+        taxonomy: getBaselineCurriculumTaxonomy(),
+        units: sortCurriculumUnits(buildP4EnglishCurriculumUnits()),
+        source: 'baseline',
+        firestoreError: 'Firestore is not initialized.'
+      };
+    }
+    const { collection, doc, getDoc, getDocs, limit, query } = await import('firebase/firestore');
+    const [taxSnap, unitsSnap] = await Promise.all([
+      getDoc(doc(db, CURRICULUM_META_COLLECTION, CURRICULUM_TAXONOMY_DOC_ID)),
+      getDocs(query(collection(db, CURRICULUM_UNITS_COLLECTION), limit(500)))
+    ]);
+
+    const items: CurriculumUnit[] = [];
+    unitsSnap.forEach((docSnap) => {
+      const data = docSnap.data() as Partial<CurriculumUnit>;
+      if (data && data.unitTitle) {
+        items.push({
+          ...normalizeCurriculumUnit({ ...data, id: docSnap.id }, data.updatedBy || 'admin', data.createdAt),
+          updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : new Date().toISOString()
+        });
+      }
+    });
+
+    if (items.length === 0) {
+      // Firestore is reachable & empty — display the verified user-supplied P4 English baseline
+      // until the administrator persists/imports units to Firestore.
+      const baseUnits = sortCurriculumUnits(buildP4EnglishCurriculumUnits());
+      const baseTax = taxSnap.exists()
+        ? mergeUnitsIntoTaxonomy(
+            normalizeCurriculumTaxonomy(taxSnap.data() as Partial<CurriculumTaxonomy>),
+            baseUnits
+          )
+        : getBaselineCurriculumTaxonomy();
+      return { taxonomy: baseTax, units: baseUnits, source: 'baseline' };
+    }
+
+    const liveTax = taxSnap.exists()
+      ? normalizeCurriculumTaxonomy(taxSnap.data() as Partial<CurriculumTaxonomy>)
+      : mergeUnitsIntoTaxonomy(createEmptyCurriculumTaxonomy(), items);
+    return {
+      taxonomy: liveTax,
+      units: sortCurriculumUnits(items),
+      source: 'firestore'
+    };
+  } catch (err: any) {
+    const message = err?.message || 'Unable to read curriculum from Firestore.';
+    console.warn('Could not load live curriculum from Firestore (using verified P4 English baseline):', err);
+    return {
+      taxonomy: getBaselineCurriculumTaxonomy(),
+      units: sortCurriculumUnits(buildP4EnglishCurriculumUnits()),
+      source: 'baseline',
+      firestoreError: message
+    };
   }
+};
+
+export const fetchCurriculumTaxonomy = async (): Promise<CurriculumTaxonomy> => {
+  const snap = await loadCurriculumSnapshot();
+  return snap.taxonomy;
 };
 
 export const saveCurriculumTaxonomy = async (
@@ -1483,28 +1750,8 @@ export const saveCurriculumTaxonomy = async (
 };
 
 export const fetchCurriculumUnits = async (): Promise<CurriculumUnit[]> => {
-  try {
-    const { initFirestoreAsync } = await import('../config/firebase');
-    const db = await initFirestoreAsync();
-    if (!db) return [];
-    const { collection, getDocs, limit, query } = await import('firebase/firestore');
-    const q = query(collection(db, CURRICULUM_UNITS_COLLECTION), limit(500));
-    const snap = await getDocs(q);
-    const items: CurriculumUnit[] = [];
-    snap.forEach((docSnap) => {
-      const data = docSnap.data() as Partial<CurriculumUnit>;
-      if (data && data.unitTitle) {
-        items.push({
-          ...normalizeCurriculumUnit({ ...data, id: docSnap.id }, data.updatedBy || 'admin', data.createdAt),
-          updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : new Date().toISOString()
-        });
-      }
-    });
-    return sortCurriculumUnits(items);
-  } catch (err) {
-    console.warn('Could not load curriculum units:', err);
-    return [];
-  }
+  const snap = await loadCurriculumSnapshot();
+  return snap.units;
 };
 
 export const saveCurriculumUnit = async (

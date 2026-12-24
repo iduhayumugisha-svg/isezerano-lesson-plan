@@ -474,10 +474,12 @@ class FirestoreRulesEngine {
     }
     if (data.lessons.length > 0) {
       const l0 = data.lessons[0];
-      const lKeys = ['id', 'lessonNumber', 'lessonTitle', 'order'];
+      const lReqKeys = ['id', 'lessonNumber', 'lessonTitle', 'order'];
+      const lAllowedKeys = ['id', 'lessonNumber', 'lessonTitle', 'order', 'entryType'];
       if (
         !l0 || typeof l0 !== 'object' ||
-        !lKeys.every((k) => k in l0) || !Object.keys(l0).every((k) => lKeys.includes(k)) ||
+        !lReqKeys.every((k) => k in l0) || !Object.keys(l0).every((k) => lAllowedKeys.includes(k)) ||
+        ('entryType' in l0 && l0.entryType !== 'lesson' && l0.entryType !== 'assessment') ||
         typeof l0.id !== 'string' ||
         typeof l0.lessonTitle !== 'string' || l0.lessonTitle.length < 1 || l0.lessonTitle.length > 300
       ) {
@@ -1055,6 +1057,22 @@ export function runSecurityAuditTests() {
       !engine.canWriteCurriculumUnit(admin, 'different-id', validUnit) &&
       !engine.canWriteCurriculumUnit(admin, 'u-p5-math-1', { ...validUnit, lessons: new Array(201).fill(validUnit.lessons[0]) }) &&
       !engine.canWriteCurriculumUnit(admin, 'u-p5-math-1', { ...validUnit, createdAt: '2026-12-21T10:00:00.000Z' }, validUnit)
+  );
+  assert(
+    'Curriculum rules allow valid entryType ("assessment" / "lesson") for Admin and reject invalid entryType',
+    engine.canWriteCurriculumUnit(admin, 'u-p5-math-1', {
+      ...validUnit,
+      lessons: [{ id: 'a-1', lessonNumber: '', lessonTitle: 'End of unit assessment', order: 0, entryType: 'assessment' }]
+    }) &&
+      engine.canWriteCurriculumUnit(admin, 'u-p5-math-1', {
+        ...validUnit,
+        lessons: [{ id: 'l-1', lessonNumber: '1.1', lessonTitle: 'Talking about subjects', order: 0, entryType: 'lesson' }]
+      }) &&
+      !engine.canWriteCurriculumUnit(admin, 'u-p5-math-1', {
+        ...validUnit,
+        lessons: [{ id: 'l-bad', lessonNumber: '1.1', lessonTitle: 'Invalid', order: 0, entryType: 'hack' }]
+      }) &&
+      firestoreRulesSrc.includes("entryType in ['lesson', 'assessment']")
   );
 
   console.log('===========================================================');

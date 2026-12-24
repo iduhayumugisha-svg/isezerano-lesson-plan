@@ -11,6 +11,7 @@ import {
   createEmptyCurriculumTaxonomy,
   fetchCurriculumTaxonomy,
   fetchCurriculumUnits,
+  isCurriculumAssessment,
   sortCurriculumLessons,
   sortCurriculumUnits
 } from '../services/lessonPlanStorageService';
@@ -328,6 +329,7 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
   const applyLessonSelection = (unit: CurriculumUnit, lessonId: string) => {
     const lesson = unit.lessons.find((l) => l.id === lessonId);
     if (!lesson) return;
+    const isAssess = isCurriculumAssessment(lesson);
     setSelLevel(unit.educationLevel);
     setSelClass(unit.classGrade);
     setSelSubject(unit.subject);
@@ -349,12 +351,14 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
       unitTopic: unit.unitTitle,
       unitTitle: unit.unitTitle,
       keyUnitCompetence: unit.keyUnitCompetence || prev.keyUnitCompetence,
-      lessonNo: lesson.lessonNumber || prev.lessonNo,
+      lessonNo: isAssess ? '' : (lesson.lessonNumber || prev.lessonNo),
       lessonTitle: lesson.lessonTitle
     }));
     setSaveMessage({
       type: 'success',
-      text: `Selected Unit "${unit.unitTitle}" and Lesson "${lesson.lessonTitle}". You can adjust any field below.`
+      text: isAssess
+        ? `Selected Unit "${unit.unitTitle}" — "${lesson.lessonTitle}". You can adjust any field below.`
+        : `Selected Unit "${unit.unitTitle}" and Lesson ${lesson.lessonNumber ? `${lesson.lessonNumber} ` : ''}"${lesson.lessonTitle}". You can adjust any field below.`
     });
     setBrowseAllOpen(false);
   };
@@ -832,38 +836,56 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
                 </div>
               </div>
 
-              {/* Lesson selector under selected Unit */}
-              {selectedUnit && (
-                <div>
-                  <label htmlFor="cur-sel-lesson" className="block text-xs font-bold text-slate-800 mb-1">
-                    Lesson Title under &ldquo;{selectedUnit.unitTitle}&rdquo; ({availableLessons.length})
-                  </label>
-                  <select
-                    id="cur-sel-lesson"
-                    value={selLessonId}
-                    onChange={(e) => {
-                      if (e.target.value) {
-                        applyLessonSelection(selectedUnit, e.target.value);
-                      } else {
-                        setSelLessonId('');
-                      }
-                    }}
-                    className="w-full min-h-[44px] px-3 py-2 rounded-lg border-2 border-emerald-500 bg-white text-sm sm:text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                  >
-                    <option value="">
-                      {availableLessons.length === 0
-                        ? 'No lessons under this unit yet — type custom Lesson Title below'
-                        : 'Select Lesson Title to auto-fill...'}
-                    </option>
-                    {availableLessons.map((l, idx) => (
-                      <option key={l.id} value={l.id}>
-                        {l.lessonNumber ? `Lesson ${l.lessonNumber}: ` : `${idx + 1}. `}
-                        {l.lessonTitle}
+              {/* Lesson & Assessment selector under selected Unit */}
+              {selectedUnit && (() => {
+                const numberedLessons = availableLessons.filter((l) => !isCurriculumAssessment(l));
+                const assessmentEntries = availableLessons.filter((l) => isCurriculumAssessment(l));
+                return (
+                  <div>
+                    <label htmlFor="cur-sel-lesson" className="block text-xs font-bold text-slate-800 mb-1">
+                      Lesson / Assessment under &ldquo;{selectedUnit.unitTitle}&rdquo; ({numberedLessons.length} lesson(s)
+                      {assessmentEntries.length > 0 ? `, ${assessmentEntries.length} assessment` : ''})
+                    </label>
+                    <select
+                      id="cur-sel-lesson"
+                      value={selLessonId}
+                      onChange={(e) => {
+                        if (e.target.value) {
+                          applyLessonSelection(selectedUnit, e.target.value);
+                        } else {
+                          setSelLessonId('');
+                        }
+                      }}
+                      className="w-full min-h-[44px] px-3 py-2 rounded-lg border-2 border-emerald-500 bg-white text-sm sm:text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    >
+                      <option value="">
+                        {availableLessons.length === 0
+                          ? 'No lessons under this unit yet — type custom Lesson Title below'
+                          : 'Select Lesson Title or Unit Assessment to auto-fill...'}
                       </option>
-                    ))}
-                  </select>
-                </div>
-              )}
+                      {numberedLessons.length > 0 && (
+                        <optgroup label="Lessons">
+                          {numberedLessons.map((l, idx) => (
+                            <option key={l.id} value={l.id}>
+                              {l.lessonNumber ? `${l.lessonNumber} ` : `${idx + 1}. `}
+                              {l.lessonTitle}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      {assessmentEntries.length > 0 && (
+                        <optgroup label="Unit Assessment">
+                          {assessmentEntries.map((l) => (
+                            <option key={l.id} value={l.id}>
+                              {l.lessonTitle}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                    </select>
+                  </div>
+                );
+              })()}
 
               {/* Browse & search all units/lessons */}
               <div className="pt-1 border-t border-emerald-200/70">
@@ -932,19 +954,32 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
                               </div>
                               {lessons.length > 0 && (
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                                  {lessons.map((l, idx) => (
-                                    <button
-                                      key={l.id}
-                                      type="button"
-                                      onClick={() => applyLessonSelection(u, l.id)}
-                                      className="text-left px-2.5 py-1.5 rounded-md border border-slate-200 hover:border-emerald-400 hover:bg-emerald-50 text-xs text-slate-800 cursor-pointer break-words"
-                                    >
-                                      <span className="font-bold text-emerald-700 mr-1">
-                                        {l.lessonNumber ? `L${l.lessonNumber}:` : `${idx + 1}.`}
-                                      </span>
-                                      {l.lessonTitle}
-                                    </button>
-                                  ))}
+                                  {lessons.map((l, idx) => {
+                                    const isAssess = isCurriculumAssessment(l);
+                                    return (
+                                      <button
+                                        key={l.id}
+                                        type="button"
+                                        onClick={() => applyLessonSelection(u, l.id)}
+                                        className={`text-left px-2.5 py-1.5 rounded-md border text-xs cursor-pointer break-words ${
+                                          isAssess
+                                            ? 'border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-950 font-semibold'
+                                            : 'border-slate-200 hover:border-emerald-400 hover:bg-emerald-50 text-slate-800'
+                                        }`}
+                                      >
+                                        {isAssess ? (
+                                          <span className="inline-block mr-1.5 px-1.5 py-0.5 rounded bg-amber-200/80 text-amber-950 text-[10px] font-bold uppercase">
+                                            Assessment
+                                          </span>
+                                        ) : (
+                                          <span className="font-bold text-emerald-700 mr-1">
+                                            {l.lessonNumber ? `${l.lessonNumber}` : `${idx + 1}.`}
+                                          </span>
+                                        )}{' '}
+                                        {l.lessonTitle}
+                                      </button>
+                                    );
+                                  })}
                                 </div>
                               )}
                             </div>

@@ -29,13 +29,14 @@ import {
   CURRICULUM_LIMITS,
   RWANDA_TERMS,
   createEmptyCurriculumTaxonomy,
-  fetchCurriculumTaxonomy,
+  loadCurriculumSnapshot,
   saveCurriculumTaxonomy,
-  fetchCurriculumUnits,
   saveCurriculumUnit,
   deleteCurriculumUnit,
   reorderCurriculumUnits,
   bulkImportCurriculumUnits,
+  buildP4EnglishCurriculumUnits,
+  isCurriculumAssessment,
   makeCurriculumLessonId,
   makeCurriculumUnitId,
   mergeUnitsIntoTaxonomy,
@@ -112,6 +113,9 @@ export const AdminCurriculumManager: React.FC = () => {
   const [editingUnit, setEditingUnit] = useState<UnitDraft | null>(null);
   const [newLessonNumber, setNewLessonNumber] = useState('');
   const [newLessonTitle, setNewLessonTitle] = useState('');
+  const [newEntryType, setNewEntryType] = useState<'lesson' | 'assessment'>('lesson');
+  const [dataSource, setDataSource] = useState<'firestore' | 'baseline'>('firestore');
+  const [firestoreNotice, setFirestoreNotice] = useState<string | null>(null);
   const [confirmDeleteUnitId, setConfirmDeleteUnitId] = useState<string | null>(null);
 
   // Bulk import state
@@ -122,12 +126,11 @@ export const AdminCurriculumManager: React.FC = () => {
   const loadCurriculum = useCallback(async () => {
     setLoading(true);
     try {
-      const [loadedTax, loadedUnits] = await Promise.all([
-        fetchCurriculumTaxonomy(),
-        fetchCurriculumUnits()
-      ]);
-      setTaxonomy(loadedTax);
-      setUnits(sortCurriculumUnits(loadedUnits));
+      const snap = await loadCurriculumSnapshot();
+      setTaxonomy(snap.taxonomy);
+      setUnits(sortCurriculumUnits(snap.units));
+      setDataSource(snap.source);
+      setFirestoreNotice(snap.firestoreError || null);
     } catch (err: any) {
       setFeedback({
         type: 'error',
@@ -214,7 +217,11 @@ export const AdminCurriculumManager: React.FC = () => {
   }, [showImportPanel, importText, actorEmail]);
 
   const totalLessonsCount = useMemo(
-    () => units.reduce((acc, u) => acc + u.lessons.length, 0),
+    () => units.reduce((acc, u) => acc + u.lessons.filter((l) => !isCurriculumAssessment(l)).length, 0),
+    [units]
+  );
+  const totalAssessmentsCount = useMemo(
+    () => units.reduce((acc, u) => acc + u.lessons.filter((l) => isCurriculumAssessment(l)).length, 0),
     [units]
   );
 
@@ -329,23 +336,25 @@ export const AdminCurriculumManager: React.FC = () => {
 
   const handleAddLessonToDraft = () => {
     if (!editingUnit) return;
-    const title = newLessonTitle.trim();
+    const title = newLessonTitle.trim() || (newEntryType === 'assessment' ? 'End of unit assessment' : '');
     if (!title) return;
     if (editingUnit.lessons.length >= CURRICULUM_LIMITS.maxLessonsPerUnit) {
-      showToast('error', `Maximum ${CURRICULUM_LIMITS.maxLessonsPerUnit} lessons per unit.`);
+      showToast('error', `Maximum ${CURRICULUM_LIMITS.maxLessonsPerUnit} entries per unit.`);
       return;
     }
     const nextLesson: CurriculumLesson = {
       id: makeCurriculumLessonId(),
-      lessonNumber: newLessonNumber.trim() || String(editingUnit.lessons.length + 1),
+      lessonNumber: newEntryType === 'assessment' ? '' : (newLessonNumber.trim() || String(editingUnit.lessons.filter((l) => !isCurriculumAssessment(l)).length + 1)),
       lessonTitle: title.slice(0, CURRICULUM_LIMITS.maxLessonTitleLen),
-      order: editingUnit.lessons.length
+      order: editingUnit.lessons.length,
+      entryType: newEntryType
     };
     setEditingUnit((prev) =>
       prev ? { ...prev, lessons: [...prev.lessons, nextLesson] } : prev
     );
     setNewLessonNumber('');
     setNewLessonTitle('');
+    setNewEntryType('lesson');
   };
 
   const handleUpdateDraftLesson = (
@@ -585,6 +594,24 @@ export const AdminCurriculumManager: React.FC = () => {
     }
   };
 
+  const handleSyncP4EnglishToFirestore = async () => {
+    setSaving(true);
+    try {
+      const p4Units = buildP4EnglishCurriculumUnits(actorEmail || 'twizerefelix90@gmail.com');
+      const result = await bulkImportCurriculumUnits(p4Units, taxonomy, actorEmail || 'twizerefelix90@gmail.com');
+      setTaxonomy(result.taxonomy);
+      await loadCurriculum();
+      showToast('success', 'Synced P4 English (10 Units, 43 Lessons, 10 Assessments) to Firestore without duplicates.');
+    } catch (err: any) {
+      showToast(
+        'error',
+        `Could not write P4 English to Firestore yet: ${err?.message || 'Permission denied.'} Deploy firestore.rules first to persist live edits.`
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
     <div className="space-y-6" data-testid="admin-curriculum-manager">
       {/* Header Banner */}
@@ -611,6 +638,8 @@ export const AdminCurriculumManager: React.FC = () => {
               <span>{units.length} Unit(s)</span>
               <span>•</span>
               <span>{totalLessonsCount} Lesson(s)</span>
+              <span>•</span>
+              <span>{totalAssessmentsCount} Assessment(s)</span>
             </div>
           </div>
         </div>
@@ -652,6 +681,18 @@ export const AdminCurriculumManager: React.FC = () => {
 
           <button
             type="button"
+            disabled={saving}
+            onClick={() => void handleSyncP4EnglishToFirestore()}
+            data-testid="curriculum-sync-p4-english-btn"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 cursor-pointer disabled:opacity-50"
+            title="Idempotently saves the verified P4 English (10 Units, 43 Lessons, 10 Assessments) to Firestore using fixed IDs"
+          >
+            <Save className="w-3.5 h-3.5" />
+            <span>Sync P4 English (10 Units)</span>
+          </button>
+
+          <button
+            type="button"
             onClick={handleOpenNewUnit}
             data-testid="curriculum-add-unit-btn"
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm cursor-pointer"
@@ -661,6 +702,21 @@ export const AdminCurriculumManager: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {/* Baseline Notice when live Firestore rules are not deployed or empty */}
+      {dataSource === 'baseline' && (
+        <div
+          className="p-3.5 rounded-xl border border-amber-300 bg-amber-50 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2"
+          data-testid="curriculum-baseline-notice"
+        >
+          <span>
+            Showing the verified <strong>Primary → P4 → English</strong> baseline (10 Units, 43 Lessons, 10 End of Unit Assessments).
+            {firestoreNotice
+              ? ' Live Firestore write/read requires deploying the updated firestore.rules first.'
+              : ' Click "Sync P4 English (10 Units)" to persist these records into Firestore.'}
+          </span>
+        </div>
+      )}
 
       {/* Feedback Banner */}
       {feedback && (
@@ -1045,13 +1101,29 @@ export const AdminCurriculumManager: React.FC = () => {
             </div>
 
             <div className="flex flex-col sm:flex-row gap-2">
-              <input
-                type="text"
-                value={newLessonNumber}
-                onChange={(e) => setNewLessonNumber(e.target.value)}
-                placeholder="No. (e.g. 1)"
-                className="sm:w-28 px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-1 focus:ring-emerald-500"
-              />
+              <select
+                value={newEntryType}
+                onChange={(e) => {
+                  const nextType = e.target.value === 'assessment' ? 'assessment' : 'lesson';
+                  setNewEntryType(nextType);
+                  if (nextType === 'assessment' && !newLessonTitle.trim()) {
+                    setNewLessonTitle('End of unit assessment');
+                  }
+                }}
+                className="sm:w-36 px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+              >
+                <option value="lesson">Lesson</option>
+                <option value="assessment">Assessment</option>
+              </select>
+              {newEntryType === 'lesson' && (
+                <input
+                  type="text"
+                  value={newLessonNumber}
+                  onChange={(e) => setNewLessonNumber(e.target.value)}
+                  placeholder="No. (e.g. 1.1)"
+                  className="sm:w-28 px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                />
+              )}
               <input
                 type="text"
                 value={newLessonTitle}
@@ -1062,17 +1134,17 @@ export const AdminCurriculumManager: React.FC = () => {
                     handleAddLessonToDraft();
                   }
                 }}
-                placeholder="Enter official Lesson Title"
+                placeholder={newEntryType === 'assessment' ? 'End of unit assessment' : 'Enter official Lesson Title'}
                 className="flex-1 min-w-0 px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-1 focus:ring-emerald-500"
               />
               <button
                 type="button"
                 onClick={handleAddLessonToDraft}
-                disabled={!newLessonTitle.trim()}
+                disabled={newEntryType === 'lesson' && !newLessonTitle.trim()}
                 className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold disabled:opacity-40 cursor-pointer shrink-0"
               >
                 <Plus className="w-4 h-4" />
-                <span>Add Lesson</span>
+                <span>{newEntryType === 'assessment' ? 'Add Assessment' : 'Add Lesson'}</span>
               </button>
             </div>
 
@@ -1082,58 +1154,69 @@ export const AdminCurriculumManager: React.FC = () => {
               </p>
             ) : (
               <div className="space-y-2">
-                {editingUnit.lessons.map((lesson, idx) => (
-                  <div
-                    key={lesson.id}
-                    className="flex flex-col sm:flex-row sm:items-center gap-2 bg-white p-2.5 rounded-lg border border-slate-200"
-                  >
-                    <input
-                      type="text"
-                      value={lesson.lessonNumber}
-                      onChange={(e) =>
-                        handleUpdateDraftLesson(lesson.id, 'lessonNumber', e.target.value)
-                      }
-                      placeholder="No."
-                      className="sm:w-20 px-2 py-1.5 rounded border border-slate-300 text-xs text-slate-800"
-                    />
-                    <input
-                      type="text"
-                      value={lesson.lessonTitle}
-                      onChange={(e) =>
-                        handleUpdateDraftLesson(lesson.id, 'lessonTitle', e.target.value)
-                      }
-                      className="flex-1 min-w-0 px-2.5 py-1.5 rounded border border-slate-300 text-xs font-medium text-slate-900"
-                    />
-                    <div className="flex items-center gap-1 justify-end shrink-0">
-                      <button
-                        type="button"
-                        disabled={idx === 0}
-                        onClick={() => handleMoveDraftLesson(idx, 'up')}
-                        className="p-1.5 rounded text-slate-500 hover:bg-slate-100 disabled:opacity-30 cursor-pointer"
-                        title="Move lesson up"
-                      >
-                        <ArrowUp className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={idx === editingUnit.lessons.length - 1}
-                        onClick={() => handleMoveDraftLesson(idx, 'down')}
-                        className="p-1.5 rounded text-slate-500 hover:bg-slate-100 disabled:opacity-30 cursor-pointer"
-                        title="Move lesson down"
-                      >
-                        <ArrowDown className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveDraftLesson(lesson.id)}
-                        className="p-1.5 rounded text-red-600 hover:bg-red-50 cursor-pointer"
-                        title="Remove lesson"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                {editingUnit.lessons.map((lesson, idx) => {
+                  const isAssess = isCurriculumAssessment(lesson);
+                  return (
+                    <div
+                      key={lesson.id}
+                      className={`flex flex-col sm:flex-row sm:items-center gap-2 p-2.5 rounded-lg border ${
+                        isAssess ? 'bg-amber-50/70 border-amber-200' : 'bg-white border-slate-200'
+                      }`}
+                    >
+                      {isAssess ? (
+                        <span className="sm:w-24 px-2 py-1 rounded bg-amber-100 text-amber-900 text-[11px] font-bold text-center shrink-0">
+                          Assessment
+                        </span>
+                      ) : (
+                        <input
+                          type="text"
+                          value={lesson.lessonNumber}
+                          onChange={(e) =>
+                            handleUpdateDraftLesson(lesson.id, 'lessonNumber', e.target.value)
+                          }
+                          placeholder="No."
+                          className="sm:w-20 px-2 py-1.5 rounded border border-slate-300 text-xs text-slate-800"
+                        />
+                      )}
+                      <input
+                        type="text"
+                        value={lesson.lessonTitle}
+                        onChange={(e) =>
+                          handleUpdateDraftLesson(lesson.id, 'lessonTitle', e.target.value)
+                        }
+                        className="flex-1 min-w-0 px-2.5 py-1.5 rounded border border-slate-300 bg-white text-xs font-medium text-slate-900"
+                      />
+                      <div className="flex items-center gap-1 justify-end shrink-0">
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => handleMoveDraftLesson(idx, 'up')}
+                          className="p-1.5 rounded text-slate-500 hover:bg-slate-100 disabled:opacity-30 cursor-pointer"
+                          title="Move entry up"
+                        >
+                          <ArrowUp className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === editingUnit.lessons.length - 1}
+                          onClick={() => handleMoveDraftLesson(idx, 'down')}
+                          className="p-1.5 rounded text-slate-500 hover:bg-slate-100 disabled:opacity-30 cursor-pointer"
+                          title="Move entry down"
+                        >
+                          <ArrowDown className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveDraftLesson(lesson.id)}
+                          className="p-1.5 rounded text-red-600 hover:bg-red-50 cursor-pointer"
+                          title="Remove entry"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -1329,7 +1412,10 @@ export const AdminCurriculumManager: React.FC = () => {
                         {unit.unitTitle}
                       </h4>
                       <p className="text-xs text-slate-500 mt-0.5">
-                        {sortedLessons.length} lesson(s)
+                        {sortedLessons.filter((l) => !isCurriculumAssessment(l)).length} lesson(s)
+                        {sortedLessons.some((l) => isCurriculumAssessment(l))
+                          ? ` • ${sortedLessons.filter((l) => isCurriculumAssessment(l)).length} assessment`
+                          : ''}
                         {unit.keyUnitCompetence ? ` • ${unit.keyUnitCompetence.slice(0, 100)}${unit.keyUnitCompetence.length > 100 ? '...' : ''}` : ''}
                       </p>
                     </div>
@@ -1407,41 +1493,52 @@ export const AdminCurriculumManager: React.FC = () => {
                       <p className="text-xs text-slate-500 italic">No lessons assigned to this unit yet.</p>
                     ) : (
                       <div className="divide-y divide-slate-200 bg-white rounded-lg border border-slate-200 overflow-hidden">
-                        {sortedLessons.map((lesson, lIdx) => (
-                          <div
-                            key={lesson.id}
-                            className="px-3 py-2 flex items-center justify-between gap-2 text-xs"
-                          >
-                            <div className="min-w-0">
-                              <span className="font-bold text-slate-600 mr-2">
-                                {lesson.lessonNumber ? `Lesson ${lesson.lessonNumber}:` : `${lIdx + 1}.`}
-                              </span>
-                              <span className="font-medium text-slate-900 break-words">
-                                {lesson.lessonTitle}
-                              </span>
+                        {sortedLessons.map((lesson, lIdx) => {
+                          const isAssess = isCurriculumAssessment(lesson);
+                          return (
+                            <div
+                              key={lesson.id}
+                              className={`px-3 py-2 flex items-center justify-between gap-2 text-xs ${
+                                isAssess ? 'bg-amber-50/70' : ''
+                              }`}
+                            >
+                              <div className="min-w-0 flex items-center flex-wrap gap-1.5">
+                                {isAssess ? (
+                                  <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold uppercase">
+                                    Assessment
+                                  </span>
+                                ) : (
+                                  <span className="font-bold text-slate-700">
+                                    {lesson.lessonNumber || `${lIdx + 1}`}.
+                                  </span>
+                                )}
+                                <span className={`break-words ${isAssess ? 'font-bold text-amber-950' : 'font-medium text-slate-900'}`}>
+                                  {lesson.lessonTitle}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-0.5 shrink-0">
+                                <button
+                                  type="button"
+                                  disabled={saving || lIdx === 0}
+                                  onClick={() => void handleReorderSavedLesson(unit, lIdx, 'up')}
+                                  className="p-1 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-100 disabled:opacity-30 cursor-pointer"
+                                  title="Move entry up"
+                                >
+                                  <ArrowUp className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={saving || lIdx === sortedLessons.length - 1}
+                                  onClick={() => void handleReorderSavedLesson(unit, lIdx, 'down')}
+                                  className="p-1 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-100 disabled:opacity-30 cursor-pointer"
+                                  title="Move entry down"
+                                >
+                                  <ArrowDown className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
                             </div>
-                            <div className="flex items-center gap-0.5 shrink-0">
-                              <button
-                                type="button"
-                                disabled={saving || lIdx === 0}
-                                onClick={() => void handleReorderSavedLesson(unit, lIdx, 'up')}
-                                className="p-1 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-100 disabled:opacity-30 cursor-pointer"
-                                title="Move lesson up"
-                              >
-                                <ArrowUp className="w-3.5 h-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                disabled={saving || lIdx === sortedLessons.length - 1}
-                                onClick={() => void handleReorderSavedLesson(unit, lIdx, 'down')}
-                                className="p-1 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-100 disabled:opacity-30 cursor-pointer"
-                                title="Move lesson down"
-                              >
-                                <ArrowDown className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     )}
                   </div>
