@@ -12,10 +12,17 @@ import {
   buildIkinyarwandaP1CurriculumUnits,
   buildP4EnglishCurriculumUnits,
   createEmptyLessonPlan,
+  filterCurriculumUnits,
+  normalizeCurriculumTermKey,
   sortCurriculumLessons,
   sortCurriculumUnits
 } from '../src/services/lessonPlanStorageService';
-import { translateCurriculumDisplayMap } from '../src/services/lessonPlanTranslationService';
+import {
+  buildNativeCurriculumDisplayMap,
+  curriculumUnitsNeedTranslation,
+  localizeAssessmentLabel,
+  translateCurriculumDisplayMap
+} from '../src/services/lessonPlanTranslationService';
 import { buildLessonPlanWordBytes, buildMultiCopyPrintHtml } from '../src/services/lessonPlanExportService';
 import { LessonPlanDocument } from '../src/components/PrintLessonPlanModal';
 
@@ -241,6 +248,122 @@ async function run() {
       editorSrc.includes('expandedBrowseUnitIds') &&
       adminCurSrc.includes('curriculum-sync-ikinyarwanda-p1-btn') &&
       adminCurSrc.includes('curriculum-sync-p4-english-btn')
+  );
+
+  // ==================== CURRICULUM FILTERING & TRANSLATION-ERROR FIX ====================
+  // 1) Primary + P1 + Ikinyarwanda P1 (no term, Term 1, Igihembwe cya 1) -> exactly 9 units, 30 lessons, 0 API calls in rw
+  const p1RwNoTerm = filterCurriculumUnits(combined, {
+    educationLevel: 'Primary',
+    classGrade: 'P1',
+    subject: 'Ikinyarwanda P1'
+  });
+  const p1RwTerm1En = filterCurriculumUnits(combined, {
+    educationLevel: 'Primary',
+    classGrade: 'P1',
+    subject: 'Ikinyarwanda P1',
+    term: 'Term 1'
+  });
+  const p1RwTerm1Rw = filterCurriculumUnits(combined, {
+    educationLevel: 'Primary',
+    classGrade: 'P1',
+    subject: 'Ikinyarwanda P1',
+    term: 'Igihembwe cya 1'
+  });
+  assert(
+    'Primary + P1 + Ikinyarwanda P1 returns exactly 9 units and 30 lessons with or without term and requires zero translation in rw',
+    p1RwNoTerm.length === 9 &&
+      p1RwTerm1En.length === 9 &&
+      p1RwTerm1Rw.length === 9 &&
+      p1RwNoTerm.reduce((sum, u) => sum + u.lessons.length, 0) === 30 &&
+      !curriculumUnitsNeedTranslation(p1RwNoTerm, 'rw') &&
+      !curriculumUnitsNeedTranslation(p1RwNoTerm, 'en')
+  );
+
+  // 2) Primary + P1 + English -> strictly 0 units (no invented P1 English headings, no 19 unrelated units)
+  const p1EnNoTerm = filterCurriculumUnits(combined, {
+    educationLevel: 'Primary',
+    classGrade: 'P1',
+    subject: 'English'
+  });
+  const p1EnTerm1 = filterCurriculumUnits(combined, {
+    educationLevel: 'Primary',
+    classGrade: 'P1',
+    subject: 'English',
+    term: 'Term 1'
+  });
+  assert(
+    'Primary + P1 + English returns strictly 0 units (no invented headings or unrelated fallback)',
+    p1EnNoTerm.length === 0 && p1EnTerm1.length === 0
+  );
+
+  // 3) Primary + P4 + English (no term, Term 2, Igihembwe cya 2) -> 10 units, 43 lessons, 10 assessments
+  const p4EnNoTerm = filterCurriculumUnits(combined, {
+    educationLevel: 'Primary',
+    classGrade: 'P4',
+    subject: 'English'
+  });
+  const p4EnTerm2En = filterCurriculumUnits(combined, {
+    educationLevel: 'Primary',
+    classGrade: 'P4',
+    subject: 'English',
+    term: 'Term 2'
+  });
+  const p4EnTerm2Rw = filterCurriculumUnits(combined, {
+    educationLevel: 'Primary',
+    classGrade: 'P4',
+    subject: 'English',
+    term: 'Igihembwe cya 2'
+  });
+  const p4EnNativeRw = buildNativeCurriculumDisplayMap(p4EnNoTerm, 'rw');
+  const p4AssessLesson = p4EnNoTerm.flatMap((u) => u.lessons).find((l) => l.entryType === 'assessment');
+  assert(
+    'Primary + P4 + English returns 10 units, 43 lessons, 10 assessments and localizes assessment natively without API call',
+    p4EnNoTerm.length === 10 &&
+      p4EnTerm2En.length === 10 &&
+      p4EnTerm2Rw.length === 10 &&
+      p4EnNoTerm.reduce((s, u) => s + u.lessons.filter((l) => l.entryType !== 'assessment').length, 0) === 43 &&
+      p4EnNoTerm.reduce((s, u) => s + u.lessons.filter((l) => l.entryType === 'assessment').length, 0) === 10 &&
+      Boolean(p4AssessLesson) &&
+      p4EnNativeRw.lessons[p4AssessLesson!.id] === localizeAssessmentLabel('rw') &&
+      p4EnNativeRw.units[p4EnNoTerm[0].id] === p4EnNoTerm[0].unitTitle &&
+      curriculumUnitsNeedTranslation(p4EnNoTerm, 'rw') &&
+      !curriculumUnitsNeedTranslation(p4EnNoTerm, 'en')
+  );
+
+  // 4) Term normalization & strict term-tagged unit filtering (EN/RW/FR equivalence)
+  const termTaggedUnits = [
+    { ...p1RwNoTerm[0], id: 't1-unit', term: 'Term 1' },
+    { ...p1RwNoTerm[1], id: 't2-unit', term: 'Igihembwe cya 2' },
+    { ...p1RwNoTerm[2], id: 't3-unit', term: 'Trimestre 3' }
+  ];
+  assert(
+    'normalizeCurriculumTermKey and filterCurriculumUnits match EN/RW/FR terms canonically and exclude mismatches',
+    normalizeCurriculumTermKey('Term 1') === 'term-1' &&
+      normalizeCurriculumTermKey('Igihembwe cya 1') === 'term-1' &&
+      normalizeCurriculumTermKey('Trimestre 1') === 'term-1' &&
+      normalizeCurriculumTermKey('Term 2') === 'term-2' &&
+      normalizeCurriculumTermKey('Igihembwe cya 2') === 'term-2' &&
+      normalizeCurriculumTermKey('Term 3') === 'term-3' &&
+      filterCurriculumUnits(termTaggedUnits, { term: 'Igihembwe cya 1' }).map((u) => u.id).join(',') === 't1-unit' &&
+      filterCurriculumUnits(termTaggedUnits, { term: 'Term 2' }).map((u) => u.id).join(',') === 't2-unit' &&
+      filterCurriculumUnits(termTaggedUnits, { term: 'Igihembwe cya 3' }).map((u) => u.id).join(',') === 't3-unit'
+  );
+
+  // 5) CreateLessonPlanView fix contracts (single loadCurriculumSnapshot, no stale unit fallback, retry buttons, scoped options)
+  assert(
+    'CreateLessonPlanView uses single snapshot loader, strict filtered selection, retry buttons, and deferred translation',
+    editorSrc.includes('loadCurriculumSnapshot()') &&
+      !editorSrc.includes('fetchCurriculumTaxonomy') &&
+      !editorSrc.includes('fetchCurriculumUnits') &&
+      editorSrc.includes('filterCurriculumUnits(') &&
+      editorSrc.includes('curriculum-available-count') &&
+      editorSrc.includes('curriculum-retry-load-btn') &&
+      editorSrc.includes('curriculum-retry-translate-btn') &&
+      editorSrc.includes('curriculum-translate-notice') &&
+      editorSrc.includes('hasNarrowFilter') &&
+      editorSrc.includes('const fromTax = selLevel ? [] : curriculumTaxonomy.classes;') &&
+      editorSrc.includes('const fromTax = selLevel || selClass ? [] : curriculumTaxonomy.subjects;') &&
+      !editorSrc.includes('|| curriculumUnits.find(')
   );
 
   console.log('===========================================================');

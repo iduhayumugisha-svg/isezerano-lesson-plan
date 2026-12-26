@@ -970,28 +970,59 @@ export interface TranslatedCurriculumDisplay {
   subjects: Record<string, string>; // original subject -> display subject
 }
 
+export function buildNativeCurriculumDisplayMap(
+  units: CurriculumUnit[],
+  targetLanguage: LessonPlanLanguage
+): TranslatedCurriculumDisplay {
+  const display: TranslatedCurriculumDisplay = {
+    units: {},
+    lessons: {},
+    subjects: {}
+  };
+  for (const u of units) {
+    display.units[u.id] = u.unitTitle;
+    display.subjects[u.subject] = u.subject;
+    for (const l of u.lessons) {
+      if (targetLanguage !== 'en' && l.lessonTitle.trim().toLowerCase() === 'end of unit assessment') {
+        display.lessons[l.id] = localizeAssessmentLabel(targetLanguage);
+      } else {
+        display.lessons[l.id] = l.lessonTitle;
+      }
+    }
+  }
+  return display;
+}
+
+export function curriculumUnitsNeedTranslation(
+  units: CurriculumUnit[],
+  targetLanguage: LessonPlanLanguage
+): boolean {
+  if (units.length === 0 || targetLanguage === 'en') return false;
+  for (const u of units) {
+    const isKinyarwandaCurriculum = u.subject.trim().toLowerCase().includes('ikinyarwanda');
+    if (isKinyarwandaCurriculum && targetLanguage === 'rw') continue;
+    if (u.unitTitle && !isNonTranslatableText(u.unitTitle)) return true;
+    if (!isKinyarwandaCurriculum && u.subject && !isNonTranslatableText(u.subject)) return true;
+    for (const l of u.lessons) {
+      if (l.lessonTitle.trim().toLowerCase() === 'end of unit assessment') continue;
+      if (l.lessonTitle && !isNonTranslatableText(l.lessonTitle)) return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Translates curriculum unit/lesson/subject titles strictly for display without mutating DB records or IDs.
+ * Always keeps native Kinyarwanda curriculum entries verbatim in rw and localizes assessments without API calls.
  */
 export async function translateCurriculumDisplayMap(
   units: CurriculumUnit[],
   targetLanguage: LessonPlanLanguage,
   signal?: AbortSignal
 ): Promise<TranslatedCurriculumDisplay> {
-  const display: TranslatedCurriculumDisplay = {
-    units: {},
-    lessons: {},
-    subjects: {}
-  };
+  const display = buildNativeCurriculumDisplayMap(units, targetLanguage);
 
   if (units.length === 0 || targetLanguage === 'en') {
-    for (const u of units) {
-      display.units[u.id] = u.unitTitle;
-      display.subjects[u.subject] = u.subject;
-      for (const l of u.lessons) {
-        display.lessons[l.id] = l.lessonTitle;
-      }
-    }
     return display;
   }
 
@@ -1001,15 +1032,7 @@ export async function translateCurriculumDisplayMap(
   for (const u of units) {
     const isKinyarwandaCurriculum = u.subject.trim().toLowerCase().includes('ikinyarwanda');
     if (isKinyarwandaCurriculum && targetLanguage === 'rw') {
-      display.units[u.id] = u.unitTitle;
-      display.subjects[u.subject] = u.subject;
-      for (const l of u.lessons) {
-        display.lessons[l.id] = l.lessonTitle;
-      }
       continue;
-    }
-    if (isKinyarwandaCurriculum) {
-      display.subjects[u.subject] = u.subject;
     }
     if (u.unitTitle && !isNonTranslatableText(u.unitTitle)) {
       segments.push({ key: `unit.${u.id}`, text: u.unitTitle });
@@ -1020,7 +1043,6 @@ export async function translateCurriculumDisplayMap(
     }
     for (const l of u.lessons) {
       if (l.lessonTitle.trim().toLowerCase() === 'end of unit assessment') {
-        display.lessons[l.id] = localizeAssessmentLabel(targetLanguage);
         continue;
       }
       if (l.lessonTitle && !isNonTranslatableText(l.lessonTitle)) {
@@ -1029,21 +1051,22 @@ export async function translateCurriculumDisplayMap(
     }
   }
 
-  const { translations } =
-    segments.length > 0
-      ? await translateTextSegments(segments, targetLanguage, 'auto', signal)
-      : { translations: {} as Record<string, string> };
+  if (segments.length === 0) {
+    return display;
+  }
+
+  const { translations } = await translateTextSegments(segments, targetLanguage, 'auto', signal);
 
   for (const u of units) {
-    if (!display.units[u.id]) {
-      display.units[u.id] = translations[`unit.${u.id}`] || u.unitTitle;
+    if (translations[`unit.${u.id}`]) {
+      display.units[u.id] = translations[`unit.${u.id}`];
     }
-    if (!display.subjects[u.subject]) {
-      display.subjects[u.subject] = translations[`subj.${u.subject}`] || u.subject;
+    if (translations[`subj.${u.subject}`]) {
+      display.subjects[u.subject] = translations[`subj.${u.subject}`];
     }
     for (const l of u.lessons) {
-      if (!display.lessons[l.id]) {
-        display.lessons[l.id] = translations[`lesson.${l.id}`] || l.lessonTitle;
+      if (translations[`lesson.${l.id}`]) {
+        display.lessons[l.id] = translations[`lesson.${l.id}`];
       }
     }
   }

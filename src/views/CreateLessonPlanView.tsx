@@ -16,8 +16,8 @@ import {
   generateCbcLessonPlanOutline,
   createEmptyCurriculumTaxonomy,
   createDefaultThreeStages,
-  fetchCurriculumTaxonomy,
-  fetchCurriculumUnits,
+  filterCurriculumUnits,
+  loadCurriculumSnapshot,
   getFixedStageLabel,
   isCurriculumAssessment,
   normalizeLessonPlanStages,
@@ -92,7 +92,9 @@ import {
   LessonPlanLanguage,
   LESSON_PLAN_LANGUAGE_OPTIONS,
   TranslatedCurriculumDisplay,
+  buildNativeCurriculumDisplayMap,
   computePlanContentSignature,
+  curriculumUnitsNeedTranslation,
   getLanguageOptionLabel,
   getLessonPlanUiStrings,
   hasTranslatableLessonContent,
@@ -244,6 +246,9 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
   );
   const [curriculumUnits, setCurriculumUnits] = useState<CurriculumUnit[]>([]);
   const [curriculumLoading, setCurriculumLoading] = useState(true);
+  const [curriculumLoadError, setCurriculumLoadError] = useState<string | null>(null);
+  const [curriculumLoadRetryNonce, setCurriculumLoadRetryNonce] = useState(0);
+  const [curriculumTranslateRetryNonce, setCurriculumTranslateRetryNonce] = useState(0);
   const [curriculumOpen, setCurriculumOpen] = useState(true);
   const [browseAllOpen, setBrowseAllOpen] = useState(false);
   const [expandedBrowseUnitIds, setExpandedBrowseUnitIds] = useState<string[]>([]);
@@ -322,11 +327,21 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
   useEffect(() => {
     let active = true;
     setCurriculumLoading(true);
-    Promise.all([fetchCurriculumTaxonomy(), fetchCurriculumUnits()])
-      .then(([tax, units]) => {
+    setCurriculumLoadError(null);
+    loadCurriculumSnapshot()
+      .then((snap) => {
         if (!active) return;
-        setCurriculumTaxonomy(tax);
-        setCurriculumUnits(sortCurriculumUnits(units));
+        setCurriculumTaxonomy(snap.taxonomy);
+        setCurriculumUnits(sortCurriculumUnits(snap.units));
+        if (snap.firestoreError) {
+          console.warn('Curriculum Firestore read fallback:', snap.firestoreError);
+        }
+      })
+      .catch((err) => {
+        if (!active) return;
+        const msg = err instanceof Error ? err.message : String(err || 'Unable to load curriculum.');
+        console.warn('Failed to load official curriculum snapshot:', err);
+        setCurriculumLoadError(msg);
       })
       .finally(() => {
         if (active) setCurriculumLoading(false);
@@ -334,43 +349,7 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
     return () => {
       active = false;
     };
-  }, []);
-
-  // Translate curriculum titles strictly for display when non-English language is selected
-  useEffect(() => {
-    curriculumAbortRef.current?.abort();
-    setCurriculumTranslateNotice(null);
-
-    if (curriculumUnits.length === 0 || selectedLanguage === 'en') {
-      setIsTranslatingCurriculum(false);
-      setTranslatedCurriculum({ units: {}, lessons: {}, subjects: {} });
-      return;
-    }
-
-    const controller = new AbortController();
-    curriculumAbortRef.current = controller;
-    setIsTranslatingCurriculum(true);
-
-    translateCurriculumDisplayMap(curriculumUnits, selectedLanguage, controller.signal)
-      .then((displayMap) => {
-        if (controller.signal.aborted) return;
-        setTranslatedCurriculum(displayMap);
-      })
-      .catch((err) => {
-        if (controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) return;
-        setTranslatedCurriculum({ units: {}, lessons: {}, subjects: {} });
-        setCurriculumTranslateNotice(getLessonPlanUiStrings(selectedLanguage).curriculumTranslationFallback);
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) {
-          setIsTranslatingCurriculum(false);
-        }
-      });
-
-    return () => {
-      controller.abort();
-    };
-  }, [curriculumUnits, selectedLanguage]);
+  }, [curriculumLoadRetryNonce]);
 
   // Derive available cascading options from admin curriculum records
   const levelOptions = useMemo(
@@ -385,43 +364,40 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
   );
 
   const classOptions = useMemo(() => {
-    const filteredUnits = selLevel
-      ? curriculumUnits.filter((u) => u.educationLevel === selLevel)
-      : curriculumUnits;
+    const filteredUnits = filterCurriculumUnits(curriculumUnits, { educationLevel: selLevel });
     const fromUnits = filteredUnits.map((u) => u.classGrade);
-    const fromTax = selLevel && fromUnits.length > 0 ? [] : curriculumTaxonomy.classes;
+    const fromTax = selLevel ? [] : curriculumTaxonomy.classes;
     return Array.from(new Set([...fromUnits, ...fromTax].filter(Boolean))).sort();
   }, [curriculumTaxonomy.classes, curriculumUnits, selLevel]);
 
   const subjectOptions = useMemo(() => {
-    const filteredUnits = curriculumUnits.filter(
-      (u) => (!selLevel || u.educationLevel === selLevel) && (!selClass || u.classGrade === selClass)
-    );
+    const filteredUnits = filterCurriculumUnits(curriculumUnits, {
+      educationLevel: selLevel,
+      classGrade: selClass
+    });
     const fromUnits = filteredUnits.map((u) => u.subject);
-    const fromTax = (selLevel || selClass) && fromUnits.length > 0 ? [] : curriculumTaxonomy.subjects;
+    const fromTax = selLevel || selClass ? [] : curriculumTaxonomy.subjects;
     return Array.from(new Set([...fromUnits, ...fromTax].filter(Boolean))).sort();
   }, [curriculumTaxonomy.subjects, curriculumUnits, selLevel, selClass]);
 
   const yearOptions = useMemo(() => {
-    const filteredUnits = curriculumUnits.filter(
-      (u) =>
-        (!selLevel || u.educationLevel === selLevel) &&
-        (!selClass || u.classGrade === selClass) &&
-        (!selSubject || u.subject === selSubject)
-    );
+    const filteredUnits = filterCurriculumUnits(curriculumUnits, {
+      educationLevel: selLevel,
+      classGrade: selClass,
+      subject: selSubject
+    });
     return Array.from(
       new Set([...filteredUnits.map((u) => u.academicYear), ...curriculumTaxonomy.academicYears].filter(Boolean))
     ).sort();
   }, [curriculumTaxonomy.academicYears, curriculumUnits, selLevel, selClass, selSubject]);
 
   const termOptions = useMemo(() => {
-    const filteredUnits = curriculumUnits.filter(
-      (u) =>
-        (!selLevel || u.educationLevel === selLevel) &&
-        (!selClass || u.classGrade === selClass) &&
-        (!selSubject || u.subject === selSubject) &&
-        (!selYear || u.academicYear === selYear)
-    );
+    const filteredUnits = filterCurriculumUnits(curriculumUnits, {
+      educationLevel: selLevel,
+      classGrade: selClass,
+      subject: selSubject,
+      academicYear: selYear
+    });
     return Array.from(
       new Set([...filteredUnits.map((u) => u.term), ...curriculumTaxonomy.terms, ...RWANDA_TERMS].filter(Boolean))
     );
@@ -429,22 +405,81 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
 
   const availableUnits = useMemo(
     () =>
-      sortCurriculumUnits(
-        curriculumUnits.filter((u) => {
-          if (selLevel && u.educationLevel !== selLevel) return false;
-          if (selClass && u.classGrade !== selClass) return false;
-          if (selSubject && u.subject !== selSubject) return false;
-          if (selYear && u.academicYear && u.academicYear !== selYear) return false;
-          if (selTerm && u.term && u.term !== selTerm) return false;
-          return true;
-        })
-      ),
+      filterCurriculumUnits(curriculumUnits, {
+        educationLevel: selLevel,
+        classGrade: selClass,
+        subject: selSubject,
+        academicYear: selYear,
+        term: selTerm
+      }),
     [curriculumUnits, selLevel, selClass, selSubject, selYear, selTerm]
   );
 
+  // Translate ONLY the active filtered units (and skip native Kinyarwanda curricula in rw)
+  // and defer API calls until a class/subject/year/term filter is selected so opening in rw
+  // or choosing Primary + P1 + Ikinyarwanda P1 performs zero translation calls and shows zero warning.
+  useEffect(() => {
+    curriculumAbortRef.current?.abort();
+    setCurriculumTranslateNotice(null);
+
+    const hasNarrowFilter = Boolean(selClass || selSubject || selYear || selTerm);
+    const unitsForDisplay =
+      selLevel || hasNarrowFilter ? availableUnits : curriculumUnits;
+
+    const nativeDisplay = buildNativeCurriculumDisplayMap(unitsForDisplay, selectedLanguage);
+
+    if (
+      !hasNarrowFilter ||
+      unitsForDisplay.length === 0 ||
+      selectedLanguage === 'en' ||
+      !curriculumUnitsNeedTranslation(unitsForDisplay, selectedLanguage)
+    ) {
+      setIsTranslatingCurriculum(false);
+      setTranslatedCurriculum(nativeDisplay);
+      return;
+    }
+
+    const controller = new AbortController();
+    curriculumAbortRef.current = controller;
+    setIsTranslatingCurriculum(true);
+    setTranslatedCurriculum(nativeDisplay);
+
+    translateCurriculumDisplayMap(unitsForDisplay, selectedLanguage, controller.signal)
+      .then((displayMap) => {
+        if (controller.signal.aborted) return;
+        setTranslatedCurriculum(displayMap);
+        setCurriculumTranslateNotice(null);
+      })
+      .catch((err) => {
+        if (controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) return;
+        console.warn('Curriculum display translation failed (keeping original headings):', err);
+        setTranslatedCurriculum(nativeDisplay);
+        setCurriculumTranslateNotice(getLessonPlanUiStrings(selectedLanguage).curriculumTranslationFallback);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setIsTranslatingCurriculum(false);
+        }
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [
+    curriculumUnits,
+    availableUnits,
+    selLevel,
+    selClass,
+    selSubject,
+    selYear,
+    selTerm,
+    selectedLanguage,
+    curriculumTranslateRetryNonce
+  ]);
+
   const selectedUnit = useMemo(
-    () => availableUnits.find((u) => u.id === selUnitId) || curriculumUnits.find((u) => u.id === selUnitId) || null,
-    [availableUnits, curriculumUnits, selUnitId]
+    () => availableUnits.find((u) => u.id === selUnitId) || null,
+    [availableUnits, selUnitId]
   );
 
   const availableLessons = useMemo(
@@ -1230,14 +1265,18 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
                 <span className="block text-xs sm:text-sm font-bold text-emerald-950">
                   {ui.curriculumSectionTitle}
                 </span>
-                <span className="block text-[11px] text-emerald-800/80">
+                <span className="block text-[11px] text-emerald-800/80" data-testid="curriculum-available-count">
                   {curriculumLoading
                     ? ui.curriculumLoading
-                    : isTranslatingCurriculum
-                      ? ui.curriculumTranslating.replace('{lang}', getLanguageOptionLabel(selectedLanguage))
-                      : curriculumUnits.length > 0
-                        ? ui.curriculumAvailable.replace('{count}', String(curriculumUnits.length))
-                        : ui.curriculumEmpty}
+                    : curriculumLoadError
+                      ? 'Could not load official curriculum.'
+                      : isTranslatingCurriculum
+                        ? ui.curriculumTranslating.replace('{lang}', getLanguageOptionLabel(selectedLanguage))
+                        : availableUnits.length > 0
+                          ? ui.curriculumAvailable.replace('{count}', String(availableUnits.length))
+                          : curriculumUnits.length > 0
+                            ? ui.noMatchingUnits
+                            : ui.curriculumEmpty}
                 </span>
               </div>
             </div>
@@ -1248,11 +1287,38 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
             )}
           </button>
 
+          {curriculumOpen && curriculumLoadError && (
+            <div className="m-3.5 rounded-lg bg-rose-50 border border-rose-200 px-3 py-2.5 text-[11px] font-medium text-rose-900 flex flex-wrap items-center justify-between gap-2">
+              <span>{curriculumLoadError}</span>
+              <button
+                type="button"
+                data-testid="curriculum-retry-load-btn"
+                onClick={() => setCurriculumLoadRetryNonce((n) => n + 1)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-white border border-rose-300 text-rose-800 hover:bg-rose-100 font-bold cursor-pointer"
+              >
+                <RefreshCw className="w-3 h-3" />
+                <span>Retry</span>
+              </button>
+            </div>
+          )}
+
           {curriculumOpen && curriculumUnits.length > 0 && (
             <div className="p-3.5 sm:p-4 space-y-3.5">
               {curriculumTranslateNotice && (
-                <div className="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-[11px] font-medium text-amber-900">
-                  {curriculumTranslateNotice}
+                <div
+                  data-testid="curriculum-translate-notice"
+                  className="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-[11px] font-medium text-amber-900 flex flex-wrap items-center justify-between gap-2"
+                >
+                  <span>{curriculumTranslateNotice}</span>
+                  <button
+                    type="button"
+                    data-testid="curriculum-retry-translate-btn"
+                    onClick={() => setCurriculumTranslateRetryNonce((n) => n + 1)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-white border border-amber-300 text-amber-900 hover:bg-amber-100 font-bold cursor-pointer shrink-0"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    <span>{ui.retryTranslation}</span>
+                  </button>
                 </div>
               )}
 
@@ -1270,6 +1336,7 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
                       setSelLevel(val);
                       setSelClass('');
                       setSelSubject('');
+                      setSelYear('');
                       setSelUnitId('');
                       setSelLessonId('');
                       if (val === 'Primary' || val === 'Secondary') {
@@ -1298,6 +1365,7 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
                       const val = e.target.value;
                       setSelClass(val);
                       setSelSubject('');
+                      setSelYear('');
                       setSelUnitId('');
                       setSelLessonId('');
                       if (val) handleFieldChange('classGrade', val);
@@ -1323,6 +1391,7 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
                     onChange={(e) => {
                       const val = e.target.value;
                       setSelSubject(val);
+                      setSelYear('');
                       setSelUnitId('');
                       setSelLessonId('');
                       if (val) handleFieldChange('subject', getDisplaySubject(val));

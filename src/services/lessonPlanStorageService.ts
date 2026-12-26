@@ -1522,6 +1522,61 @@ export const sortCurriculumUnits = (units: CurriculumUnit[]): CurriculumUnit[] =
 export const sortCurriculumLessons = (lessons: CurriculumLesson[]): CurriculumLesson[] =>
   [...lessons].sort((a, b) => a.order - b.order);
 
+export interface CurriculumFilterCriteria {
+  educationLevel?: string;
+  classGrade?: string;
+  subject?: string;
+  academicYear?: string;
+  term?: string;
+}
+
+const normFilterVal = (val?: string): string => String(val || '').trim().toLowerCase();
+
+/**
+ * Maps localized term labels (EN/RW/FR) to a canonical key ('term-1' | 'term-2' | 'term-3')
+ * so selecting "Igihembwe cya 1" matches "Term 1" and "Trimestre 1" reliably.
+ */
+export const normalizeCurriculumTermKey = (term?: string): string => {
+  const t = normFilterVal(term);
+  if (!t) return '';
+  if (/(^|\s)(1|i|1st|first|cya\s*1|ya\s*mbere|mbere)\b/.test(t) || t.includes('term 1') || t.includes('trimestre 1') || t.includes('igihembwe cya 1')) {
+    return 'term-1';
+  }
+  if (/(^|\s)(2|ii|2nd|second|cya\s*2|ya\s*kabiri|kabiri)\b/.test(t) || t.includes('term 2') || t.includes('trimestre 2') || t.includes('igihembwe cya 2')) {
+    return 'term-2';
+  }
+  if (/(^|\s)(3|iii|3rd|third|cya\s*3|ya\s*gatatu|gatatu)\b/.test(t) || t.includes('term 3') || t.includes('trimestre 3') || t.includes('igihembwe cya 3')) {
+    return 'term-3';
+  }
+  return t;
+};
+
+/**
+ * Filters official curriculum units strictly by the teacher's selected Level, Class, Subject,
+ * optional Academic Year, and optional Term (preserving baseline units with empty year/term).
+ */
+export const filterCurriculumUnits = (
+  units: CurriculumUnit[],
+  criteria: CurriculumFilterCriteria
+): CurriculumUnit[] => {
+  const lvl = normFilterVal(criteria.educationLevel);
+  const cls = normFilterVal(criteria.classGrade);
+  const subj = normFilterVal(criteria.subject);
+  const yr = normFilterVal(criteria.academicYear);
+  const tm = normalizeCurriculumTermKey(criteria.term);
+
+  return sortCurriculumUnits(
+    units.filter((u) => {
+      if (lvl && normFilterVal(u.educationLevel) !== lvl) return false;
+      if (cls && normFilterVal(u.classGrade) !== cls) return false;
+      if (subj && normFilterVal(u.subject) !== subj) return false;
+      if (yr && u.academicYear && normFilterVal(u.academicYear) !== yr) return false;
+      if (tm && u.term && normalizeCurriculumTermKey(u.term) !== tm) return false;
+      return true;
+    })
+  );
+};
+
 const parseCsvLine = (line: string): string[] => {
   const result: string[] = [];
   let current = '';
