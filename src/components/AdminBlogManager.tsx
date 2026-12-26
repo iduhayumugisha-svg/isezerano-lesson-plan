@@ -27,9 +27,9 @@ import {
   Users,
   ImageOff
 } from 'lucide-react';
-import type { BlogPost, BlogCategory } from '../types/blog';
-import { DEFAULT_AI_BLOG_CATEGORIES } from '../types/blog';
-import type { AuthorProfile } from '../types/websiteDesign';
+import type { BlogPost, BlogCategory } from '../types/platform';
+import { DEFAULT_AI_BLOG_CATEGORIES } from '../types/platform';
+import type { AuthorProfile } from '../types/platform';
 import { useAuth } from '../context/AuthContext';
 import { useWebsiteDesign } from '../context/WebsiteDesignContext';
 import {
@@ -66,7 +66,7 @@ import {
   isGenericBrandingThumbnailUrl,
   isValidPersistentImageSrc
 } from '../utils/authorAndViewUtils';
-import { AuthorAvatarBadge, ArticleViewCount } from './AuthorAvatarBadge';
+import { AuthorAvatarBadge, ArticleViewCount } from './ArticleShareButton';
 import { CategoryAppearanceManager } from './CategoryAppearanceManager';
 import { RichTextEditor } from './RichTextEditor';
 

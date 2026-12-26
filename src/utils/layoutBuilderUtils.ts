@@ -16,8 +16,8 @@ import {
   WebsiteLayoutWidthSettings,
   WebsitePageColumnLayouts,
   createDefaultAreaLayoutWidthConfig
-} from '../types/websiteDesign';
-import { sanitizeHexColor } from './whatsappUtils';
+} from '../types/platform';
+import { sanitizeHexColor } from './authorAndViewUtils';
 
 export interface LayoutBuilderPageMeta {
   id: LayoutBuilderPageId;

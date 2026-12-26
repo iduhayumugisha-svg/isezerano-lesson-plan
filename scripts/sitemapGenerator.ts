@@ -1,4 +1,4 @@
-import type { BlogPost } from '../src/types/blog.ts';
+import type { BlogPost } from '../src/types/platform';
 
 export const PUBLIC_SITE_ORIGIN = 'https://isezerano.online';
 

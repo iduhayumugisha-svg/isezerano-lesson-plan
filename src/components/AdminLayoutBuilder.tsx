@@ -40,7 +40,7 @@ import {
   PageColumnLayoutConfig,
   PageColumnRow,
   WebsiteLayoutWidthSettings
-} from '../types/websiteDesign';
+} from '../types/platform';
 import {
   LAYOUT_BUILDER_PAGES,
   MAX_COLUMNS_PER_ROW,

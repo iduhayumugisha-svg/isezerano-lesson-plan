@@ -30,8 +30,8 @@ import {
 import {
   HeaderDesignerElement,
   HeaderDeviceViewport
-} from '../types/websiteDesign';
-import { BlogCategory } from '../types/blog';
+} from '../types/platform';
+import { BlogCategory } from '../types/platform';
 import { PushAnnouncement } from '../types/platform';
 import { useLanguage, Language } from '../i18n/LanguageContext';
 import { useAuth } from '../context/AuthContext';
@@ -40,7 +40,7 @@ import { NotificationBell } from './NotificationBell';
 import {
   resolveAllNewsLabel,
   resolveCategoryNavItemStyle
-} from '../utils/websiteDesignUtils';
+} from '../utils/appearanceUtils';
 import { sanitizeSafeColumnUrl } from '../utils/layoutBuilderUtils';
 import {
   isFirestoreVideoUri,

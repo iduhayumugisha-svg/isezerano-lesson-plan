@@ -4,8 +4,8 @@ import zlib from 'node:zlib';
 import sharp from 'sharp';
 import type { Sharp } from 'sharp';
 import type { Request, Response } from 'express';
-import type { BlogPost } from '../src/types/blog.ts';
-import type { WebsiteBrandingSettings } from '../src/types/websiteDesign.ts';
+import type { BlogPost } from '../src/types/platform';
+import type { WebsiteBrandingSettings } from '../src/types/platform';
 
 export const FIREBASE_PROJECT_ID = 'isezerano-news';
 export const DEFAULT_PUBLIC_ORIGIN = 'https://isezerano.online';

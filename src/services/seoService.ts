@@ -1,7 +1,7 @@
 import { getFirebaseConfig, initFirestoreAsync } from '../config/firebase';
-import { DEFAULT_WHATSAPP_NUMBER, formatWhatsAppDisplayNumber, toWaMeDigits } from '../utils/whatsappUtils';
-import { BlogPost } from '../types/blog';
-import { WebsiteBrandingSettings } from '../types/websiteDesign';
+import { DEFAULT_WHATSAPP_NUMBER, formatWhatsAppDisplayNumber, toWaMeDigits } from '../utils/authorAndViewUtils';
+import { BlogPost } from '../types/platform';
+import { WebsiteBrandingSettings } from '../types/platform';
 import {
   computeImageDataUriHash8,
   computeSocialOgDataUriHash8,
@@ -663,7 +663,11 @@ export const initGoogleAnalytics = (): void => {
 /**
  * Track an SPA Page View
  */
-export const trackPageView = (pageName: string, title?: string): void => {
+export const trackPageView = (
+  pageName: string,
+  title?: string,
+  options?: { skipNewsroomCounter?: boolean }
+): void => {
   if (typeof window === 'undefined') return;
 
   const pagePath = pageName === 'home' ? '/' : `/${pageName}`;
@@ -679,6 +683,10 @@ export const trackPageView = (pageName: string, title?: string): void => {
     } catch (err) {
       console.warn('GA4 page_view dispatch error:', err);
     }
+  }
+
+  if (options?.skipNewsroomCounter) {
+    return;
   }
 
   const scheduleFirestorePageView = () => {

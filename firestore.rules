@@ -71,9 +71,10 @@ service cloud.firestore {
     match /siteSettings/branding {
       allow get: if true;
       allow list: if isAdmin();
-      allow create, update: if isAdmin() &&
-        request.resource.data.logoData is string &&
-        request.resource.data.logoData.size() <= 700000;
+      allow create, update: if isAdmin() && (
+        !('logoData' in request.resource.data) ||
+        (request.resource.data.logoData is string && request.resource.data.logoData.size() <= 700000)
+      );
       allow delete: if isAdmin();
     }
 
@@ -135,10 +136,12 @@ service cloud.firestore {
     // 6. News Platform: Posts with restricted view-counter increment (+1 only)
     // ==============================================================
     match /posts/{postId} {
+      // Kept public to preserve existing slug-based REST lookups; add `status == 'published'` filter in client REST query before restricting draft reads here.
       allow read: if true;
       allow create, delete: if isAdmin();
-      // Public visitors can only increment views by exactly +1 (or initialize to 1).
+      // Public visitors can only increment views by exactly +1 (or initialize to 1) on published posts.
       allow update: if isAdmin() || (
+        (!('status' in resource.data) || resource.data.status == 'published') &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['views']) &&
         request.resource.data.views is int && (
           ((!('views' in resource.data) || resource.data.views == null) && request.resource.data.views == 1) ||
@@ -430,10 +433,15 @@ service cloud.firestore {
       );
 
       // Owners (proven via atomic batch against /private/ownership & /tokens) can edit ONLY content/updatedAt/edited;
-      // Admin can moderate (hide/publish/reject) or edit any comment.
+      // Admin can moderate (hide/reject/pending even on legacy docs) or edit any comment.
+      // Publicly visible comments marked `publicSafe == true` must still satisfy the strict 10-field public schema.
       allow update: if (
-        isAdmin() &&
-        (!('publicSafe' in request.resource.data) || request.resource.data.publicSafe != true || hasRequiredPublicCommentFields(request.resource.data))
+        isAdmin() && (
+          !('publicSafe' in request.resource.data) ||
+          request.resource.data.publicSafe != true ||
+          !(request.resource.data.status in ['published', 'approved']) ||
+          hasRequiredPublicCommentFields(request.resource.data)
+        )
       ) || (
         resource != null &&
         exists(/databases/$(database)/documents/comments/$(commentId)/private/ownership) &&
@@ -513,10 +521,10 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
-    function isValidPublicFcmToken(data) {
-      return data.id is string &&
-             data.id.size() > 0 &&
-             data.id.size() <= 128 &&
+    function isValidPublicFcmToken(data, tokenId) {
+      return isValidCommentId(tokenId) &&
+             data.id is string &&
+             tokenId == data.id &&
              data.token is string &&
              data.token.size() >= 10 &&
              data.token.size() <= 4096 &&
@@ -528,7 +536,7 @@ service cloud.firestore {
       allow get, list, update, delete: if isAdmin();
 
       // Public readers can register a breaking news push subscription token without logging in
-      allow create: if isAdmin() || isValidPublicFcmToken(request.resource.data);
+      allow create: if isAdmin() || isValidPublicFcmToken(request.resource.data, tokenId);
     }
 
     // ==============================================================
@@ -652,6 +660,80 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    function isValidCbcCompetencesDoc(data) {
+      return data.keys().hasAll(['version', 'items', 'updatedAt', 'updatedBy']) &&
+             data.keys().hasOnly(['version', 'items', 'updatedAt', 'updatedBy']) &&
+             data.version is number &&
+             data.version >= 1 &&
+             data.items is list &&
+             data.items.size() >= 1 &&
+             data.items.size() <= 60 &&
+             data.items[0] is map &&
+             data.items[0].keys().hasAll(['id', 'category', 'title', 'shortExplanation', 'keywords', 'isCore', 'enabled', 'order']) &&
+             data.items[0].category in ['generic_competence', 'cross_cutting_issue'] &&
+             data.items[0].title is map &&
+             data.items[0].shortExplanation is map &&
+             data.updatedAt is string &&
+             data.updatedAt.size() >= 10 &&
+             data.updatedAt.size() <= 60 &&
+             data.updatedBy is string &&
+             data.updatedBy.size() >= 1 &&
+             data.updatedBy.size() <= 160;
+    }
+
+    match /curriculum_meta/cbc_competences {
+      allow get: if true;
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && isValidCbcCompetencesDoc(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    function isValidLessonPlanTemplateDoc(data) {
+      return data.keys().hasAll(['schemaVersion', 'version', 'cbcDisplayMode', 'payload', 'updatedAt', 'updatedBy']) &&
+             data.keys().hasOnly(['schemaVersion', 'version', 'cbcDisplayMode', 'payload', 'updatedAt', 'updatedBy']) &&
+             data.schemaVersion is int &&
+             data.schemaVersion == 1 &&
+             data.version is int &&
+             data.version >= 1 &&
+             data.version <= 100000 &&
+             data.cbcDisplayMode in ['per_stage', 'repeat_all', 'shared_merged'] &&
+             data.payload is string &&
+             data.payload.size() >= 10 &&
+             data.payload.size() <= 450000 &&
+             data.updatedAt is string &&
+             data.updatedAt.size() >= 10 &&
+             data.updatedAt.size() <= 60 &&
+             data.updatedBy is string &&
+             data.updatedBy.size() >= 1 &&
+             data.updatedBy.size() <= 160;
+    }
+
+    function isValidLessonPlanTemplateHistoryDoc(data) {
+      return data.keys().hasAll(['updatedAt', 'updatedBy', 'entries']) &&
+             data.keys().hasOnly(['updatedAt', 'updatedBy', 'entries']) &&
+             data.updatedAt is string &&
+             data.updatedAt.size() >= 10 &&
+             data.updatedAt.size() <= 60 &&
+             data.updatedBy is string &&
+             data.updatedBy.size() >= 1 &&
+             data.updatedBy.size() <= 160 &&
+             data.entries is list &&
+             data.entries.size() <= 20;
+    }
+
+    match /curriculum_meta/lesson_plan_template {
+      allow get: if true;
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && isValidLessonPlanTemplateDoc(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /curriculum_meta/lesson_plan_template_history {
+      allow read: if isAdmin();
+      allow create, update: if isAdmin() && isValidLessonPlanTemplateHistoryDoc(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
     match /curriculum_meta/{metaId} {
       allow read, write: if isAdmin();
     }
@@ -665,8 +747,104 @@ service cloud.firestore {
       allow update: if isAdmin() &&
         isValidCurriculumId(unitId) &&
         isValidCurriculumUnit(request.resource.data, unitId) &&
-        request.resource.data.createdAt == resource.data.createdAt;
+        (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt);
       allow delete: if isAdmin() && isValidCurriculumId(unitId);
+    }
+
+    // ==============================================================
+    // 9b. Lesson Preparation Independent Page-View Counters (Zero PII)
+    //     Summary totalViews readable publicly for workspace display.
+    //     Daily/monthly breakdowns readable/listable ONLY by Admin.
+    //     Public writes strictly limited to atomic +1 increments.
+    // ==============================================================
+    function isValidLessonPlanDateKey(dateKey) {
+      return dateKey is string &&
+             dateKey.size() == 10 &&
+             dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isValidLessonPlanSummaryCreate(data) {
+      return data.keys().hasAll(['totalViews', 'uniqueVisitors', 'updatedAt']) &&
+             data.keys().hasOnly(['totalViews', 'uniqueVisitors', 'updatedAt']) &&
+             data.totalViews is int &&
+             data.totalViews == 1 &&
+             data.uniqueVisitors is int &&
+             (data.uniqueVisitors == 0 || data.uniqueVisitors == 1) &&
+             data.updatedAt is string &&
+             data.updatedAt.size() >= 10 &&
+             data.updatedAt.size() <= 60;
+    }
+
+    function isValidLessonPlanSummaryUpdate(newData, oldData) {
+      return newData.keys().hasAll(['totalViews', 'uniqueVisitors', 'updatedAt']) &&
+             newData.keys().hasOnly(['totalViews', 'uniqueVisitors', 'updatedAt']) &&
+             oldData.totalViews is int &&
+             oldData.uniqueVisitors is int &&
+             newData.totalViews is int &&
+             newData.totalViews == oldData.totalViews + 1 &&
+             newData.uniqueVisitors is int &&
+             (newData.uniqueVisitors == oldData.uniqueVisitors ||
+              newData.uniqueVisitors == oldData.uniqueVisitors + 1) &&
+             newData.updatedAt is string &&
+             newData.updatedAt.size() >= 10 &&
+             newData.updatedAt.size() <= 60;
+    }
+
+    function isValidLessonPlanDailyCreate(data, dateKey) {
+      return isValidLessonPlanDateKey(dateKey) &&
+             data.keys().hasAll(['dateKey', 'monthKey', 'views', 'uniqueVisitors', 'updatedAt']) &&
+             data.keys().hasOnly(['dateKey', 'monthKey', 'views', 'uniqueVisitors', 'updatedAt']) &&
+             data.dateKey is string &&
+             data.dateKey == dateKey &&
+             data.monthKey is string &&
+             data.monthKey.size() == 7 &&
+             data.monthKey.matches('^[0-9]{4}-[0-9]{2}$') &&
+             data.dateKey[0:7] == data.monthKey &&
+             data.views is int &&
+             data.views == 1 &&
+             data.uniqueVisitors is int &&
+             (data.uniqueVisitors == 0 || data.uniqueVisitors == 1) &&
+             data.updatedAt is string &&
+             data.updatedAt.size() >= 10 &&
+             data.updatedAt.size() <= 60;
+    }
+
+    function isValidLessonPlanDailyUpdate(newData, oldData, dateKey) {
+      return isValidLessonPlanDateKey(dateKey) &&
+             newData.keys().hasAll(['dateKey', 'monthKey', 'views', 'uniqueVisitors', 'updatedAt']) &&
+             newData.keys().hasOnly(['dateKey', 'monthKey', 'views', 'uniqueVisitors', 'updatedAt']) &&
+             newData.dateKey == oldData.dateKey &&
+             newData.monthKey == oldData.monthKey &&
+             newData.dateKey == dateKey &&
+             oldData.views is int &&
+             oldData.uniqueVisitors is int &&
+             newData.views is int &&
+             newData.views == oldData.views + 1 &&
+             newData.uniqueVisitors is int &&
+             (newData.uniqueVisitors == oldData.uniqueVisitors ||
+              newData.uniqueVisitors == oldData.uniqueVisitors + 1) &&
+             newData.updatedAt is string &&
+             newData.updatedAt.size() >= 10 &&
+             newData.updatedAt.size() <= 60;
+    }
+
+    match /lesson_plan_stats/summary {
+      allow get: if true;
+      allow list: if isAdmin();
+      allow create: if isAdmin() || isValidLessonPlanSummaryCreate(request.resource.data);
+      allow update: if isAdmin() || isValidLessonPlanSummaryUpdate(request.resource.data, resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /lesson_plan_stats/{statId} {
+      allow read, write: if isAdmin();
+    }
+
+    match /lesson_plan_stats_daily/{dateKey} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin() || isValidLessonPlanDailyCreate(request.resource.data, dateKey);
+      allow update: if isAdmin() || isValidLessonPlanDailyUpdate(request.resource.data, resource.data, dateKey);
+      allow delete: if isAdmin();
     }
 
     // ==============================================================

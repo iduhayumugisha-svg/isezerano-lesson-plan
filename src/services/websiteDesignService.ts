@@ -7,15 +7,15 @@ import {
   DEFAULT_NAVIGATION_MENUS,
   NavigationMenuItem,
   WebsiteDesignVersion
-} from '../types/websiteDesign';
+} from '../types/platform';
 import { normalizeAuthorProfiles } from '../utils/authorAndViewUtils';
-import { normalizeWhatsAppSettings, sanitizeHexColor } from '../utils/whatsappUtils';
+import { normalizeWhatsAppSettings, sanitizeHexColor } from '../utils/authorAndViewUtils';
 import {
   normalizeCategoryNavSettings,
   normalizeFooterSettings,
   normalizeHomepageSections,
   resolveAllNewsLabel
-} from '../utils/websiteDesignUtils';
+} from '../utils/appearanceUtils';
 import {
   buildResponsiveLayoutWidthCss,
   normalizePageColumnLayouts,

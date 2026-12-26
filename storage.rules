@@ -8,67 +8,90 @@ service firebase.storage {
 
     function isGoogleAuth() {
       return isAuthenticated() &&
+             'firebase' in request.auth.token &&
+             'sign_in_provider' in request.auth.token.firebase &&
              request.auth.token.firebase.sign_in_provider == 'google.com' &&
+             'email_verified' in request.auth.token &&
              request.auth.token.email_verified == true;
     }
 
-    // Strict single administrator: ONLY verified Google login for twizerefelix90@gmail.com
+    // Strict single administrator: ONLY verified Google login for twizerefelix90@gmail.com.
+    // Custom admin claims are deliberately NOT accepted without the verified email.
     function isAdmin() {
       return isGoogleAuth() &&
-             request.auth.token.email != null &&
+             'email' in request.auth.token &&
+             request.auth.token.email is string &&
              (
                request.auth.token.email == 'twizerefelix90@gmail.com' ||
                request.auth.token.email.matches('(?i)^twizerefelix90@gmail\\.com$')
              );
     }
 
-    // Publicly viewable homepage photos (Max 15MB, Images only, Admin upload only)
+    function isValidImageUpload(maxBytes) {
+      return request.resource != null &&
+             request.resource.size > 0 &&
+             request.resource.size < maxBytes &&
+             request.resource.contentType is string &&
+             request.resource.contentType.matches('image/.*');
+    }
+
+    function isValidVideoUpload(maxBytes) {
+      return request.resource != null &&
+             request.resource.size > 0 &&
+             request.resource.size < maxBytes &&
+             request.resource.contentType is string &&
+             request.resource.contentType.matches('video/(mp4|webm|quicktime)');
+    }
+
+    // Publicly viewable homepage photos (Max 15MB, Images only, Admin upload/delete only)
     match /homepage_photos/{allPaths=**} {
       allow read: if true;
-      allow write: if isAdmin() &&
-        request.resource.size < 15 * 1024 * 1024 &&
-        request.resource.contentType.matches('image/.*');
+      allow create, update: if isAdmin() && isValidImageUpload(15 * 1024 * 1024);
+      allow delete: if isAdmin();
     }
 
-    // Publicly viewable Header Designer videos (Max 25MB, MP4/WebM/QuickTime only, Admin upload only)
+    // Publicly viewable Header Designer videos (Max 25MB, MP4/WebM/QuickTime only, Admin upload/delete only)
     match /website_assets/header-videos/{allPaths=**} {
       allow read: if true;
-      allow write: if isAdmin() &&
-        request.resource.size < 25 * 1024 * 1024 &&
-        request.resource.contentType.matches('video/(mp4|webm|quicktime)');
+      allow create, update: if isAdmin() && isValidVideoUpload(25 * 1024 * 1024);
+      allow delete: if isAdmin();
     }
 
-    // Publicly viewable website assets and branding logos (Max 10MB, Images only, Admin upload only)
-    match /website_assets/{allPaths=**} {
+    // Publicly viewable website asset subfolders (logos, header-assets, author-photos; excludes header-videos to avoid rule overlap)
+    match /website_assets/{folder}/{allPaths=**} {
       allow read: if true;
-      allow write: if isAdmin() &&
-        request.resource.size < 10 * 1024 * 1024 &&
-        request.resource.contentType.matches('image/.*');
+      allow create, update: if isAdmin() && folder != 'header-videos' && isValidImageUpload(10 * 1024 * 1024);
+      allow delete: if isAdmin();
     }
 
-    // Preserved news website storage collections (posts, news, logos — Admin upload only)
+    // Top-level files directly under website_assets/ (Max 10MB, Images only, Admin upload/delete only)
+    match /website_assets/{fileName} {
+      allow read: if true;
+      allow create, update: if isAdmin() && isValidImageUpload(10 * 1024 * 1024);
+      allow delete: if isAdmin();
+    }
+
+    // Article thumbnails & inline images (Max 15MB, Images only, Admin upload/delete only)
     match /posts/{allPaths=**} {
       allow read: if true;
-      allow write: if isAdmin() &&
-        request.resource.size < 15 * 1024 * 1024 &&
-        request.resource.contentType.matches('image/.*');
+      allow create, update: if isAdmin() && isValidImageUpload(15 * 1024 * 1024);
+      allow delete: if isAdmin();
     }
 
+    // Legacy / preserved news website image folders (Admin upload/delete only)
     match /logos/{allPaths=**} {
       allow read: if true;
-      allow write: if isAdmin() &&
-        request.resource.size < 10 * 1024 * 1024 &&
-        request.resource.contentType.matches('image/.*');
+      allow create, update: if isAdmin() && isValidImageUpload(10 * 1024 * 1024);
+      allow delete: if isAdmin();
     }
 
     match /news/{allPaths=**} {
       allow read: if true;
-      allow write: if isAdmin() &&
-        request.resource.size < 15 * 1024 * 1024 &&
-        request.resource.contentType.matches('image/.*');
+      allow create, update: if isAdmin() && isValidImageUpload(15 * 1024 * 1024);
+      allow delete: if isAdmin();
     }
 
-    // Default deny
+    // Default deny for all other paths (including removed PDF/document uploads)
     match /{allPaths=**} {
       allow read, write: if false;
     }

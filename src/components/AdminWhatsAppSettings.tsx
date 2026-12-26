@@ -26,13 +26,13 @@ import {
   WhatsAppButtonShape,
   WhatsAppButtonSize,
   WhatsAppContactSettings
-} from '../types/websiteDesign';
+} from '../types/platform';
 import {
   buildWhatsAppChatUrl,
   formatWhatsAppDisplayNumber,
   normalizeWhatsAppSettings,
   validateAndNormalizeWhatsAppNumber
-} from '../utils/whatsappUtils';
+} from '../utils/authorAndViewUtils';
 import { WhatsAppButtonView } from './WebsiteFooter';
 
 const BG_COLOR_PRESETS = [

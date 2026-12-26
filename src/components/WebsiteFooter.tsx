@@ -12,10 +12,10 @@ import {
   resolveAllNewsLabel,
   resolveFooterDisplayCopy,
   scrollMainContentToTop
-} from '../utils/websiteDesignUtils';
+} from '../utils/appearanceUtils';
 import { trackWhatsAppClick } from '../services/seoService';
-import { WhatsAppContactSettings } from '../types/websiteDesign';
-import { buildWhatsAppChatUrl, formatWhatsAppDisplayNumber } from '../utils/whatsappUtils';
+import { WhatsAppContactSettings } from '../types/platform';
+import { buildWhatsAppChatUrl, formatWhatsAppDisplayNumber } from '../utils/authorAndViewUtils';
 
 interface WebsiteFooterProps {
   onNavigate: (page: WebsitePage) => void;

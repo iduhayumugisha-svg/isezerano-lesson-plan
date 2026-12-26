@@ -1,45 +1,117 @@
-import React, { useState, useEffect, useMemo, useRef, useLayoutEffect } from 'react';
+import React, {
+  useState,
+  useEffect,
+  useMemo,
+  useRef,
+  useLayoutEffect
+} from 'react';
 import {
   LessonPlan,
-  LessonStage,
   AppSettings,
   CurriculumTaxonomy,
   CurriculumUnit,
+  FixedStageKey,
   RWANDA_TERMS,
   getAppSettings,
   generateCbcLessonPlanOutline,
   createEmptyCurriculumTaxonomy,
+  createDefaultThreeStages,
   fetchCurriculumTaxonomy,
   fetchCurriculumUnits,
+  getFixedStageLabel,
   isCurriculumAssessment,
+  normalizeLessonPlanStages,
   sortCurriculumLessons,
-  sortCurriculumUnits
+  sortCurriculumUnits,
+  ActivityBankEntry,
+  ActivityBankSelection,
+  applyActivityBankEntryToLessonPlan,
+  renumberActivityText,
+  ACTIVITY_BANK_STAGE_ORDER,
+  ActivityBankStageKey,
+  buildEmptyActivitySelection,
+  buildFullActivitySelection,
+  cloneActivityBankEntry,
+  countSelectedActivitySteps,
+  createBlankActivityBankEntry,
+  createEntryFromLessonPlan,
+  deleteActivityBankEntry,
+  loadActivityBankEntries,
+  saveActivityBankEntry,
+  stripLeadingStepPrefix
 } from '../services/lessonPlanStorageService';
 import {
+  formatAutomaticCbcColumn,
+  formatAutomaticCbcForStage,
+  getCachedCbcLibrarySync,
+  loadCbcCompetencesLibrary,
+  subscribeToCbcLibrary,
+  type CbcCompetencesLibrary,
+  type FormattedCbcSection
+} from '../services/cbcCompetencesService';
+import {
+  getCachedTemplateSync,
+  loadLessonPlanTemplate,
+  subscribeToLessonPlanTemplate,
+  type LessonPlanTemplateConfig,
+  resolveAllTemplateLabels,
+  resolveCustomBlockText
+} from '../services/lessonPlanTemplateService';
+import {
+  getLessonPlanLabels
+} from '../services/lessonPlanExportService';
+import {
   Save,
-  Plus,
-  Trash2,
-  ArrowUp,
-  ArrowDown,
   Printer,
   CheckCircle2,
   AlertCircle,
-  Clock,
   BookOpen,
   Users,
   Sparkles,
   Search,
   ChevronDown,
   ChevronRight,
-  Library
+  Library,
+  Languages,
+  Loader2,
+  RotateCcw,
+  RefreshCw,
+  ShieldCheck,
+  BookOpenCheck,
+  Plus,
+  Trash2,
+  Edit3,
+  CheckSquare,
+  Square,
+  X
 } from 'lucide-react';
-import { useLanguage } from '../i18n/LanguageContext';
+import {
+  lessonPlanTranslations
+} from '../i18n/LanguageContext';
+import {
+  LessonPlanLanguage,
+  LESSON_PLAN_LANGUAGE_OPTIONS,
+  TranslatedCurriculumDisplay,
+  computePlanContentSignature,
+  getLanguageOptionLabel,
+  getLessonPlanUiStrings,
+  hasTranslatableLessonContent,
+  localizeAssessmentLabel,
+  localizeEducationLevel,
+  localizeTermLabel,
+  translateCurriculumDisplayMap,
+  translateLessonPlan
+} from '../services/lessonPlanTranslationService';
+import {
+  LessonPlanAdSlot
+} from '../components/LessonPlanAdSlot';
 
 interface CreateLessonPlanViewProps {
   initialPlan?: LessonPlan | null;
   onSavePlan: (plan: LessonPlan) => Promise<{ success: boolean; error?: string }>;
   onPrintPreview: (plan: LessonPlan) => void;
   onCancelOrNew: () => void;
+  onLanguageChange?: (lang: LessonPlanLanguage) => void;
 }
 
 interface AutoGrowingTextareaProps
@@ -94,12 +166,17 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
   initialPlan,
   onSavePlan,
   onPrintPreview,
-  onCancelOrNew
+  onCancelOrNew,
+  onLanguageChange
 }) => {
-  const { t, language } = useLanguage();
+  const initialLang: LessonPlanLanguage =
+    initialPlan?.language === 'rw' || initialPlan?.language === 'fr' ? initialPlan.language : 'en';
+  const [selectedLanguage, setSelectedLanguage] = useState<LessonPlanLanguage>(initialLang);
+  const t = lessonPlanTranslations[selectedLanguage] || lessonPlanTranslations.en;
+  const ui = getLessonPlanUiStrings(selectedLanguage);
 
   const [plan, setPlan] = useState<LessonPlan>(() => {
-    if (initialPlan) return { ...initialPlan };
+    if (initialPlan) return normalizeLessonPlanStages({ ...initialPlan, language: initialLang });
     return {
       id: `rw-lp-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
       createdAt: new Date().toISOString(),
@@ -115,7 +192,7 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
       classGrade: '',
       unitNo: '',
       lessonNo: '',
-      duration: '',
+      duration: '40 min',
       numberOfLearners: '',
       country: 'Rwanda',
       numberOfBoys: '',
@@ -132,17 +209,34 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
       lessonLocation: '',
       teachingMaterials: '',
       references: '',
-      stages: [],
+      stages: createDefaultThreeStages('en', '40 min'),
       teacherSelfEvaluation: '',
+      language: 'en',
       status: 'draft'
     };
   });
 
+  const [cbcLibrary, setCbcLibrary] = useState<CbcCompetencesLibrary>(() => getCachedCbcLibrarySync());
+  const [activeTemplate, setActiveTemplate] = useState<LessonPlanTemplateConfig>(() => getCachedTemplateSync());
+  const [showLegacyArchive, setShowLegacyArchive] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [appSettings, setAppSettings] = useState<AppSettings | null>(null);
-  const [lastRemovedStage, setLastRemovedStage] = useState<{ stage: LessonStage; index: number } | null>(null);
-  const [confirmDeleteStageId, setConfirmDeleteStageId] = useState<string | null>(null);
+
+  // Automatic translation state (content + display-only curriculum)
+  const [isTranslating, setIsTranslating] = useState(false);
+  const [translatingTargetLang, setTranslatingTargetLang] = useState<LessonPlanLanguage | null>(null);
+  const [translationError, setTranslationError] = useState<{
+    targetLang: LessonPlanLanguage;
+    previousLang: LessonPlanLanguage;
+    message: string;
+  } | null>(null);
+  const [previousPlanSnapshot, setPreviousPlanSnapshot] = useState<LessonPlan | null>(null);
+  const contentAbortRef = useRef<AbortController | null>(null);
+  const curriculumAbortRef = useRef<AbortController | null>(null);
+  // Tracks snapshots by language so switching back & forth between unchanged versions is instant
+  const planByLangRef = useRef<Partial<Record<LessonPlanLanguage, { signature: string; plan: LessonPlan }>>>({});
+  const activeContentLangRef = useRef<LessonPlanLanguage>(initialLang);
 
   // Admin-managed Curriculum state (read-only for teachers & public visitors)
   const [curriculumTaxonomy, setCurriculumTaxonomy] = useState<CurriculumTaxonomy>(() =>
@@ -152,7 +246,15 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
   const [curriculumLoading, setCurriculumLoading] = useState(true);
   const [curriculumOpen, setCurriculumOpen] = useState(true);
   const [browseAllOpen, setBrowseAllOpen] = useState(false);
+  const [expandedBrowseUnitIds, setExpandedBrowseUnitIds] = useState<string[]>([]);
   const [curriculumSearch, setCurriculumSearch] = useState('');
+  const [translatedCurriculum, setTranslatedCurriculum] = useState<TranslatedCurriculumDisplay>({
+    units: {},
+    lessons: {},
+    subjects: {}
+  });
+  const [isTranslatingCurriculum, setIsTranslatingCurriculum] = useState(false);
+  const [curriculumTranslateNotice, setCurriculumTranslateNotice] = useState<string | null>(null);
 
   // Cascading Curriculum selection state
   const [selLevel, setSelLevel] = useState(initialPlan?.educationLevel || '');
@@ -160,8 +262,49 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
   const [selSubject, setSelSubject] = useState(initialPlan?.subject || '');
   const [selYear, setSelYear] = useState(initialPlan?.academicYear || '');
   const [selTerm, setSelTerm] = useState(initialPlan?.term || '');
-  const [selUnitId, setSelUnitId] = useState('');
-  const [selLessonId, setSelLessonId] = useState('');
+  const [selUnitId, setSelUnitId] = useState(initialPlan?.curriculumUnitId || '');
+  const [selLessonId, setSelLessonId] = useState(initialPlan?.curriculumLessonId || '');
+
+  // Keep synced when editing a different saved plan
+  useEffect(() => {
+    const nextLang: LessonPlanLanguage =
+      initialPlan?.language === 'rw' || initialPlan?.language === 'fr' ? initialPlan.language : 'en';
+    contentAbortRef.current?.abort();
+    setIsTranslating(false);
+    setTranslatingTargetLang(null);
+    setTranslationError(null);
+    setPreviousPlanSnapshot(null);
+    planByLangRef.current = {};
+    activeContentLangRef.current = nextLang;
+    setSelectedLanguage(nextLang);
+    onLanguageChange?.(nextLang);
+    if (initialPlan) {
+      setPlan(normalizeLessonPlanStages({ ...initialPlan, language: nextLang }));
+      setShowLegacyArchive(false);
+      setSelLevel(initialPlan.educationLevel || '');
+      setSelClass(initialPlan.classGrade || '');
+      setSelSubject(initialPlan.subject || '');
+      setSelYear(initialPlan.academicYear || '');
+      setSelTerm(initialPlan.term ? localizeTermLabel(initialPlan.term, 'en') : '');
+      setSelUnitId(initialPlan.curriculumUnitId || '');
+      setSelLessonId(initialPlan.curriculumLessonId || '');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialPlan?.id]);
+
+  // Subscribe to centralized admin-managed Rwanda CBC competences library & approved template
+  useEffect(() => {
+    const unsubscribeCbc = subscribeToCbcLibrary((nextLib) => setCbcLibrary(nextLib));
+    const unsubscribeTpl = subscribeToLessonPlanTemplate((nextTpl) => setActiveTemplate(nextTpl));
+    void loadCbcCompetencesLibrary().then((res) => setCbcLibrary(res.library));
+    void loadLessonPlanTemplate().then((res) => setActiveTemplate(res.template));
+    return () => {
+      unsubscribeCbc();
+      unsubscribeTpl();
+      contentAbortRef.current?.abort();
+      curriculumAbortRef.current?.abort();
+    };
+  }, []);
 
   useEffect(() => {
     getAppSettings().then((s) => {
@@ -192,6 +335,42 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
       active = false;
     };
   }, []);
+
+  // Translate curriculum titles strictly for display when non-English language is selected
+  useEffect(() => {
+    curriculumAbortRef.current?.abort();
+    setCurriculumTranslateNotice(null);
+
+    if (curriculumUnits.length === 0 || selectedLanguage === 'en') {
+      setIsTranslatingCurriculum(false);
+      setTranslatedCurriculum({ units: {}, lessons: {}, subjects: {} });
+      return;
+    }
+
+    const controller = new AbortController();
+    curriculumAbortRef.current = controller;
+    setIsTranslatingCurriculum(true);
+
+    translateCurriculumDisplayMap(curriculumUnits, selectedLanguage, controller.signal)
+      .then((displayMap) => {
+        if (controller.signal.aborted) return;
+        setTranslatedCurriculum(displayMap);
+      })
+      .catch((err) => {
+        if (controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) return;
+        setTranslatedCurriculum({ units: {}, lessons: {}, subjects: {} });
+        setCurriculumTranslateNotice(getLessonPlanUiStrings(selectedLanguage).curriculumTranslationFallback);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setIsTranslatingCurriculum(false);
+        }
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [curriculumUnits, selectedLanguage]);
 
   // Derive available cascading options from admin curriculum records
   const levelOptions = useMemo(
@@ -273,31 +452,213 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
     [selectedUnit]
   );
 
+  const getDisplayUnitTitle = (unit: CurriculumUnit): string =>
+    selectedLanguage === 'en' ? unit.unitTitle : translatedCurriculum.units[unit.id] || unit.unitTitle;
+
+  const getDisplayLessonTitle = (unitLesson: CurriculumUnit['lessons'][number]): string => {
+    if (selectedLanguage === 'en') return unitLesson.lessonTitle;
+    if (isCurriculumAssessment(unitLesson)) return localizeAssessmentLabel(selectedLanguage);
+    return translatedCurriculum.lessons[unitLesson.id] || unitLesson.lessonTitle;
+  };
+
+  const getDisplaySubject = (subject: string): string =>
+    selectedLanguage === 'en' ? subject : translatedCurriculum.subjects[subject] || subject;
+
   const browsableUnits = useMemo(() => {
     const q = curriculumSearch.trim().toLowerCase();
     return sortCurriculumUnits(
       curriculumUnits.filter((u) => {
         if (!q) return true;
+        const displayUnit = translatedCurriculum.units[u.id] || '';
         const unitMatch =
           u.unitTitle.toLowerCase().includes(q) ||
+          displayUnit.toLowerCase().includes(q) ||
           u.unitNumber.toLowerCase().includes(q) ||
           u.subject.toLowerCase().includes(q) ||
+          (translatedCurriculum.subjects[u.subject] || '').toLowerCase().includes(q) ||
           u.classGrade.toLowerCase().includes(q) ||
           u.educationLevel.toLowerCase().includes(q) ||
           u.term.toLowerCase().includes(q);
-        const lessonMatch = u.lessons.some(
-          (l) =>
+        const lessonMatch = u.lessons.some((l) => {
+          const displayLesson = translatedCurriculum.lessons[l.id] || '';
+          return (
             l.lessonTitle.toLowerCase().includes(q) ||
+            displayLesson.toLowerCase().includes(q) ||
             l.lessonNumber.toLowerCase().includes(q)
-        );
+          );
+        });
         return unitMatch || lessonMatch;
       })
     );
-  }, [curriculumUnits, curriculumSearch]);
+  }, [curriculumUnits, curriculumSearch, translatedCurriculum]);
 
   const handleFieldChange = (field: keyof LessonPlan, value: any) => {
     setPlan((prev) => ({ ...prev, [field]: value }));
     setSaveMessage(null);
+  };
+
+  const handleLanguageSelect = async (nextLang: LessonPlanLanguage, forceRetry = false) => {
+    const prevLang = activeContentLangRef.current;
+    if (!forceRetry && nextLang === selectedLanguage && nextLang === prevLang && !translationError) {
+      return;
+    }
+
+    const nextUi = getLessonPlanUiStrings(nextLang);
+    const nextLangLabel = getLanguageOptionLabel(nextLang);
+
+    // 1. Switch form interface language immediately
+    setSelectedLanguage(nextLang);
+    onLanguageChange?.(nextLang);
+    setTranslationError(null);
+    setSaveMessage(null);
+
+    // Cancel any previous in-flight translation request
+    contentAbortRef.current?.abort();
+
+    if (!hasTranslatableLessonContent(plan)) {
+      activeContentLangRef.current = nextLang;
+      setIsTranslating(false);
+      setTranslatingTargetLang(null);
+      setPlan((prev) => {
+        const normalized = normalizeLessonPlanStages(prev);
+        return {
+          ...normalized,
+          language: nextLang,
+          term: normalized.term ? localizeTermLabel(normalized.term, nextLang) : normalized.term,
+          stages: normalized.stages.map((stage, idx) => {
+            const key: FixedStageKey =
+              stage.stageKey || (idx === 0 ? 'introduction' : idx === 1 ? 'development' : 'conclusion');
+            return {
+              ...stage,
+              stageKey: key,
+              stageName: getFixedStageLabel(key, nextLang)
+            };
+          })
+        };
+      });
+      return;
+    }
+
+    // Save current version in snapshot map for instant switching back later
+    const currentSignature = computePlanContentSignature(plan);
+    planByLangRef.current[prevLang] = { signature: currentSignature, plan: { ...plan } };
+
+    // Reuse in-memory translated snapshot if switching back to an unchanged version
+    const cachedSnapshot = !forceRetry ? planByLangRef.current[nextLang] : undefined;
+    if (cachedSnapshot && nextLang !== prevLang) {
+      const restored: LessonPlan = {
+        ...cachedSnapshot.plan,
+        // Always keep latest structural/identifying fields entered by teacher
+        schoolName: plan.schoolName,
+        teacherName: plan.teacherName,
+        date: plan.date,
+        classGrade: plan.classGrade,
+        unitNo: plan.unitNo,
+        lessonNo: plan.lessonNo,
+        duration: plan.duration,
+        numberOfLearners: plan.numberOfLearners,
+        numberOfBoys: plan.numberOfBoys,
+        numberOfGirls: plan.numberOfGirls,
+        academicYear: plan.academicYear,
+        curriculumUnitId: plan.curriculumUnitId,
+        curriculumLessonId: plan.curriculumLessonId,
+        sourceUnitTitle: plan.sourceUnitTitle,
+        sourceLessonTitle: plan.sourceLessonTitle,
+        language: nextLang
+      };
+      setPreviousPlanSnapshot({ ...plan });
+      setPlan(restored);
+      activeContentLangRef.current = nextLang;
+      setIsTranslating(false);
+      setTranslatingTargetLang(null);
+      setSaveMessage({
+        type: 'success',
+        text: nextUi.translationCached.replace('{lang}', nextLangLabel)
+      });
+      return;
+    }
+
+    // 2. Translate actual lesson plan content via server-side Gemini endpoint
+    const snapshotBeforeTranslate: LessonPlan = {
+      ...plan,
+      stages: plan.stages.map((s) => ({ ...s }))
+    };
+    setPreviousPlanSnapshot(snapshotBeforeTranslate);
+
+    const controller = new AbortController();
+    contentAbortRef.current = controller;
+    setIsTranslating(true);
+    setTranslatingTargetLang(nextLang);
+
+    try {
+      const { plan: translatedPlan, translatedCount, cachedCount } = await translateLessonPlan(
+        snapshotBeforeTranslate,
+        nextLang,
+        prevLang,
+        controller.signal
+      );
+
+      if (controller.signal.aborted) return;
+
+      const finalPlan: LessonPlan = {
+        ...translatedPlan,
+        language: nextLang
+      };
+      setPlan(finalPlan);
+      activeContentLangRef.current = nextLang;
+      planByLangRef.current[nextLang] = {
+        signature: computePlanContentSignature(finalPlan),
+        plan: { ...finalPlan }
+      };
+
+      setSaveMessage({
+        type: 'success',
+        text:
+          translatedCount === 0 && cachedCount > 0
+            ? nextUi.translationCached.replace('{lang}', nextLangLabel)
+            : nextUi.translationDone.replace('{lang}', nextLangLabel)
+      });
+    } catch (err) {
+      if (controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
+        return;
+      }
+      // Preserve original lesson content untouched on failure
+      const message =
+        err instanceof Error && err.message
+          ? err.message
+          : nextUi.translationFailed.replace('{lang}', nextLangLabel);
+      setTranslationError({
+        targetLang: nextLang,
+        previousLang: prevLang,
+        message
+      });
+    } finally {
+      if (!controller.signal.aborted) {
+        setIsTranslating(false);
+        setTranslatingTargetLang(null);
+      }
+    }
+  };
+
+  const handleRevertPreviousContent = () => {
+    if (!previousPlanSnapshot) return;
+    const restoredLang: LessonPlanLanguage =
+      previousPlanSnapshot.language === 'rw' || previousPlanSnapshot.language === 'fr'
+        ? previousPlanSnapshot.language
+        : 'en';
+    contentAbortRef.current?.abort();
+    setIsTranslating(false);
+    setTranslatingTargetLang(null);
+    setTranslationError(null);
+    setPlan(previousPlanSnapshot);
+    setSelectedLanguage(restoredLang);
+    activeContentLangRef.current = restoredLang;
+    onLanguageChange?.(restoredLang);
+    setPreviousPlanSnapshot(null);
+    setSaveMessage({
+      type: 'success',
+      text: getLessonPlanUiStrings(restoredLang).revertedNotice
+    });
   };
 
   const applyUnitSelection = (unit: CurriculumUnit) => {
@@ -309,19 +670,27 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
     setSelUnitId(unit.id);
     setSelLessonId('');
 
+    const displayUnitTitle = getDisplayUnitTitle(unit);
+    const displaySubject = getDisplaySubject(unit.subject);
+
     setPlan((prev) => ({
       ...prev,
-      educationLevel: (unit.educationLevel === 'Primary' || unit.educationLevel === 'Secondary'
-        ? unit.educationLevel
-        : prev.educationLevel),
+      educationLevel:
+        unit.educationLevel === 'Primary' || unit.educationLevel === 'Secondary'
+          ? unit.educationLevel
+          : prev.educationLevel,
       classGrade: unit.classGrade,
-      subject: unit.subject,
+      subject: displaySubject,
       academicYear: unit.academicYear || prev.academicYear,
-      term: unit.term || prev.term,
+      term: unit.term ? localizeTermLabel(unit.term, selectedLanguage) : prev.term,
       unitNo: unit.unitNumber || prev.unitNo,
-      unitTopic: unit.unitTitle,
-      unitTitle: unit.unitTitle,
-      keyUnitCompetence: unit.keyUnitCompetence || prev.keyUnitCompetence
+      unitTopic: displayUnitTitle,
+      unitTitle: displayUnitTitle,
+      keyUnitCompetence: unit.keyUnitCompetence || prev.keyUnitCompetence,
+      curriculumUnitId: unit.id,
+      curriculumLessonId: '',
+      sourceUnitTitle: unit.unitTitle,
+      language: selectedLanguage
     }));
     setSaveMessage(null);
   };
@@ -338,27 +707,44 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
     setSelUnitId(unit.id);
     setSelLessonId(lesson.id);
 
+    const displayUnitTitle = getDisplayUnitTitle(unit);
+    const displayLessonTitle = getDisplayLessonTitle(lesson);
+    const displaySubject = getDisplaySubject(unit.subject);
+
     setPlan((prev) => ({
       ...prev,
-      educationLevel: (unit.educationLevel === 'Primary' || unit.educationLevel === 'Secondary'
-        ? unit.educationLevel
-        : prev.educationLevel),
+      educationLevel:
+        unit.educationLevel === 'Primary' || unit.educationLevel === 'Secondary'
+          ? unit.educationLevel
+          : prev.educationLevel,
       classGrade: unit.classGrade,
-      subject: unit.subject,
+      subject: displaySubject,
       academicYear: unit.academicYear || prev.academicYear,
-      term: unit.term || prev.term,
+      term: unit.term ? localizeTermLabel(unit.term, selectedLanguage) : prev.term,
       unitNo: unit.unitNumber || prev.unitNo,
-      unitTopic: unit.unitTitle,
-      unitTitle: unit.unitTitle,
+      unitTopic: displayUnitTitle,
+      unitTitle: displayUnitTitle,
       keyUnitCompetence: unit.keyUnitCompetence || prev.keyUnitCompetence,
-      lessonNo: isAssess ? '' : (lesson.lessonNumber || prev.lessonNo),
-      lessonTitle: lesson.lessonTitle
+      lessonNo: isAssess
+        ? ''
+        : lesson.lessonNumber || (prev.curriculumLessonId && prev.curriculumLessonId !== lesson.id ? '' : prev.lessonNo),
+      lessonTitle: displayLessonTitle,
+      curriculumUnitId: unit.id,
+      curriculumLessonId: lesson.id,
+      sourceUnitTitle: unit.unitTitle,
+      sourceLessonTitle: lesson.lessonTitle,
+      language: selectedLanguage
     }));
     setSaveMessage({
       type: 'success',
       text: isAssess
-        ? `Selected Unit "${unit.unitTitle}" — "${lesson.lessonTitle}". You can adjust any field below.`
-        : `Selected Unit "${unit.unitTitle}" and Lesson ${lesson.lessonNumber ? `${lesson.lessonNumber} ` : ''}"${lesson.lessonTitle}". You can adjust any field below.`
+        ? ui.selectedAssessmentNotice
+            .replace('{unit}', displayUnitTitle)
+            .replace('{lesson}', displayLessonTitle)
+        : ui.selectedLessonNotice
+            .replace('{unit}', displayUnitTitle)
+            .replace('{num}', lesson.lessonNumber ? `${lesson.lessonNumber} ` : '')
+            .replace('{lesson}', displayLessonTitle)
     });
     setBrowseAllOpen(false);
   };
@@ -368,7 +754,7 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
     if (!topic.trim()) {
       setSaveMessage({
         type: 'error',
-        text: 'Please enter a Subject, Unit Topic, or Lesson Title first to generate a customized CBC outline.'
+        text: ui.generateMissingTopicError
       });
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
@@ -380,128 +766,160 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
       lessonTitle: plan.lessonTitle,
       unitTopic: plan.unitTopic,
       duration: plan.duration || '40 min',
-      term: plan.term || 'Term 1',
+      term: plan.term || localizeTermLabel('Term 1', selectedLanguage),
       educationLevel: plan.educationLevel,
-      language
+      language: selectedLanguage
     });
 
-    setPlan((prev) => ({
-      ...prev,
-      keyUnitCompetence: prev.keyUnitCompetence || outline.keyUnitCompetence || '',
-      learningObjectives: prev.learningObjectives || outline.learningObjectives || '',
-      teachingMaterials: prev.teachingMaterials || outline.teachingMaterials || '',
-      references: prev.references || outline.references || '',
-      specialNeedsLearners: prev.specialNeedsLearners || outline.specialNeedsLearners || '',
-      teacherSelfEvaluation: prev.teacherSelfEvaluation || outline.teacherSelfEvaluation || '',
-      stages: prev.stages.length > 0 ? prev.stages : (outline.stages || [])
-    }));
+    setPlan((prev) => {
+      const normalizedPrev = normalizeLessonPlanStages(prev);
+      const hasAnyActivity = normalizedPrev.stages.some(
+        (s) => Boolean(s.teacherActivities?.trim()) || Boolean(s.learnerActivities?.trim())
+      );
+      return {
+        ...normalizedPrev,
+        language: selectedLanguage,
+        keyUnitCompetence: normalizedPrev.keyUnitCompetence || outline.keyUnitCompetence || '',
+        learningObjectives: normalizedPrev.learningObjectives || outline.learningObjectives || '',
+        teachingMaterials: normalizedPrev.teachingMaterials || outline.teachingMaterials || '',
+        references: normalizedPrev.references || outline.references || '',
+        specialNeedsLearners: normalizedPrev.specialNeedsLearners || outline.specialNeedsLearners || '',
+        teacherSelfEvaluation: normalizedPrev.teacherSelfEvaluation || outline.teacherSelfEvaluation || '',
+        stages: hasAnyActivity
+          ? normalizedPrev.stages
+          : normalizeLessonPlanStages({ ...normalizedPrev, stages: outline.stages || [] }).stages
+      };
+    });
 
+    activeContentLangRef.current = selectedLanguage;
     setSaveMessage({
       type: 'success',
-      text: 'CBC Lesson Plan structure and stages successfully generated! You can review and adjust any field.'
+      text: ui.generateSuccess
     });
   };
 
-  // STAGES MANAGEMENT
-  const handleAddStage = (stageName = '', duration = '') => {
-    const newStage: LessonStage = {
-      id: `stage-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-      stageName,
-      duration,
-      teacherActivities: '',
-      learnerActivities: '',
-      competencesAndCrossCutting: '',
-      materials: '',
-      assessment: ''
-    };
-    setPlan((prev) => ({
-      ...prev,
-      stages: [...prev.stages, newStage]
-    }));
+  // FIXED THREE-STAGE MANAGEMENT (Introduction, Development, Conclusion)
+  const handleUpdateFixedStage = (
+    stageKey: FixedStageKey,
+    field: 'duration' | 'teacherActivities' | 'learnerActivities',
+    value: string
+  ) => {
+    setPlan((prev) => {
+      const normalized = normalizeLessonPlanStages(prev);
+      return {
+        ...normalized,
+        stages: normalized.stages.map((s, idx) => {
+          const currentKey: FixedStageKey =
+            s.stageKey || (idx === 0 ? 'introduction' : idx === 1 ? 'development' : 'conclusion');
+          if (currentKey !== stageKey) return s;
+          return {
+            ...s,
+            stageKey: currentKey,
+            stageName: getFixedStageLabel(currentKey, selectedLanguage),
+            [field]: value
+          };
+        })
+      };
+    });
+    setSaveMessage(null);
   };
 
-  const handleUpdateStage = (id: string, field: keyof LessonStage, value: string) => {
-    setPlan((prev) => ({
-      ...prev,
-      stages: prev.stages.map((s) => (s.id === id ? { ...s, [field]: value } : s))
-    }));
+  const handleApplyActivityBank = (
+    entry: ActivityBankEntry,
+    selection: ActivityBankSelection,
+    mode: 'replace' | 'append'
+  ) => {
+    setPlan((prev) => applyActivityBankEntryToLessonPlan(prev, entry, selection, mode, selectedLanguage));
+    setSaveMessage(null);
   };
 
-  const handleRequestRemoveStage = (id: string) => {
-    const stage = plan.stages.find((s) => s.id === id);
-    if (!stage) return;
+  const handleAutoNumberAllStages = () => {
+    setPlan((prev) => {
+      const normalized = normalizeLessonPlanStages(prev);
+      return {
+        ...normalized,
+        stages: normalized.stages.map((s) => ({
+          ...s,
+          teacherActivities: s.teacherActivities ? renumberActivityText(s.teacherActivities) : '',
+          learnerActivities: s.learnerActivities ? renumberActivityText(s.learnerActivities) : ''
+        }))
+      };
+    });
+    setSaveMessage({
+      type: 'success',
+      text: 'Numbered Teacher\'s Activity and Learner\'s Activity sequentially (1, 2, 3...) within each stage.'
+    });
+  };
 
-    const hasContent = Boolean(
-      (stage.stageName && stage.stageName.trim()) ||
-      (stage.duration && stage.duration.trim()) ||
-      (stage.teacherActivities && stage.teacherActivities.trim()) ||
-      (stage.learnerActivities && stage.learnerActivities.trim()) ||
-      (stage.competencesAndCrossCutting && stage.competencesAndCrossCutting.trim()) ||
-      (stage.materials && stage.materials.trim()) ||
-      (stage.assessment && stage.assessment.trim())
+  const fixedStages = useMemo(() => normalizeLessonPlanStages(plan).stages, [plan]);
+
+  const tplLabels = useMemo(
+    () => resolveAllTemplateLabels(activeTemplate, selectedLanguage, getLessonPlanLabels(selectedLanguage)),
+    [activeTemplate, selectedLanguage]
+  );
+
+  const autoCbc = useMemo(
+    () => formatAutomaticCbcColumn(plan, selectedLanguage, cbcLibrary),
+    [
+      plan.classGrade,
+      plan.subject,
+      plan.unitTopic,
+      plan.unitTitle,
+      plan.lessonTitle,
+      plan.learningObjectives,
+      selectedLanguage,
+      cbcLibrary
+    ]
+  );
+
+  const getCbcForStage = (stageKey: FixedStageKey): FormattedCbcSection => {
+    const raw =
+      activeTemplate.cbcDisplayMode === 'per_stage'
+        ? formatAutomaticCbcForStage(plan, stageKey, selectedLanguage, cbcLibrary)
+        : autoCbc;
+    const genericDeleted = Boolean(
+      activeTemplate.deletedLabels?.cbcGenericHeading ||
+        !('cbcGenericHeading' in activeTemplate.labels)
     );
-
-    if (hasContent) {
-      setConfirmDeleteStageId(id);
-    } else {
-      executeRemoveStage(id);
-    }
+    const crossCuttingDeleted = Boolean(
+      activeTemplate.deletedLabels?.cbcCrossCuttingHeading ||
+        !('cbcCrossCuttingHeading' in activeTemplate.labels)
+    );
+    return {
+      ...raw,
+      genericHeading: genericDeleted
+        ? ''
+        : (tplLabels.cbcGenericHeading || raw.genericHeading),
+      crossCuttingHeading: crossCuttingDeleted
+        ? ''
+        : (tplLabels.cbcCrossCuttingHeading || raw.crossCuttingHeading)
+    };
   };
 
-  const executeRemoveStage = (id: string) => {
-    const stageIndex = plan.stages.findIndex((s) => s.id === id);
-    const stageToRemove = plan.stages[stageIndex];
-    if (!stageToRemove) return;
+  const actColWidths = useMemo(() => {
+    const cols = activeTemplate.tables.activities_table?.columns || [];
+    const findW = (role: string, fallback: number) =>
+      cols.find((c) => c.role === role)?.widthPct ?? fallback;
+    return {
+      timing: findW('timing', 15),
+      teacher: findW('teacher', 29),
+      learner: findW('learner', 29),
+      cbc: findW('cbc', 27)
+    };
+  }, [activeTemplate]);
 
-    setLastRemovedStage({ stage: stageToRemove, index: stageIndex });
-    setConfirmDeleteStageId(null);
+  const isSharedMergedCbc = activeTemplate.cbcDisplayMode === 'shared_merged';
 
-    setPlan((prev) => ({
-      ...prev,
-      stages: prev.stages.filter((s) => s.id !== id)
-    }));
-
-    setSaveMessage({
-      type: 'success',
-      text: `Stage ${stageIndex + 1} ("${stageToRemove.stageName || 'Stage'}") removed.`
-    });
-  };
-
-  const handleUndoRemoveStage = () => {
-    if (!lastRemovedStage) return;
-    const { stage, index } = lastRemovedStage;
-
-    setPlan((prev) => {
-      const nextStages = [...prev.stages];
-      const insertAt = Math.min(index, nextStages.length);
-      nextStages.splice(insertAt, 0, stage);
-      return { ...prev, stages: nextStages };
-    });
-
-    setLastRemovedStage(null);
-    setSaveMessage({
-      type: 'success',
-      text: `Stage "${stage.stageName || 'Stage'}" restored.`
-    });
-  };
-
-  const handleMoveStage = (index: number, direction: 'up' | 'down') => {
-    const targetIndex = direction === 'up' ? index - 1 : index + 1;
-    if (targetIndex < 0 || targetIndex >= plan.stages.length) return;
-
-    setPlan((prev) => {
-      const newStages = [...prev.stages];
-      const temp = newStages[index];
-      newStages[index] = newStages[targetIndex];
-      newStages[targetIndex] = temp;
-      return { ...prev, stages: newStages };
-    });
-  };
+  const hasLegacyArchive = Boolean(
+    plan.migratedFromLegacyStages ||
+      (plan.legacyStagesArchive && plan.legacyStagesArchive.length > 0) ||
+      (plan.legacyCompetencesArchive && plan.legacyCompetencesArchive.trim().length > 0)
+  );
 
   const handleSave = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (!plan.lessonTitle.trim() && !plan.subject.trim()) {
-      setSaveMessage({ type: 'error', text: `${t.lessonTitleLabel} is required.` });
+      setSaveMessage({ type: 'error', text: ui.lessonTitleRequired });
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
@@ -509,11 +927,12 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
     setIsSaving(true);
     setSaveMessage(null);
 
-    const syncedPlan: LessonPlan = {
+    const syncedPlan: LessonPlan = normalizeLessonPlanStages({
       ...plan,
+      language: activeContentLangRef.current,
       unitTopic: plan.unitTopic || plan.unitTitle || '',
       unitTitle: plan.unitTitle || plan.unitTopic || ''
-    };
+    });
     const result = await onSavePlan(syncedPlan);
     setIsSaving(false);
 
@@ -557,7 +976,7 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
               {plan.lessonTitle.trim() ? plan.lessonTitle : t.editorTitleDefault}
             </h1>
             <p className="text-xs text-slate-500">
-              {t.editorSubtext.replace('{stages}', String(plan.stages.length))}
+              {t.editorSubtext}
             </p>
           </div>
         </div>
@@ -566,17 +985,26 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
           <button
             type="button"
             onClick={handleAutoGenerateCbcPlan}
-            className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 sm:py-2 rounded-lg text-xs font-bold bg-emerald-50 hover:bg-emerald-100 text-emerald-800 transition-colors border border-emerald-300 shadow-2xs cursor-pointer"
-            title="Auto-generate official REB objectives, competencies, and 3-stage lesson activities"
+            disabled={isTranslating}
+            className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 sm:py-2 rounded-lg text-xs font-bold bg-emerald-50 hover:bg-emerald-100 text-emerald-800 transition-colors border border-emerald-300 shadow-2xs cursor-pointer disabled:opacity-50"
+            title={ui.generateTooltip}
           >
             <Sparkles className="w-4 h-4 text-emerald-600 shrink-0" />
-            <span>Generate</span>
+            <span>{ui.generateButton}</span>
           </button>
 
           <button
             type="button"
-            onClick={() => onPrintPreview({ ...plan, unitTopic: plan.unitTopic || plan.unitTitle || '', unitTitle: plan.unitTitle || plan.unitTopic || '' })}
-            className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 sm:py-2 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors border border-slate-300 cursor-pointer"
+            onClick={() =>
+              onPrintPreview({
+                ...plan,
+                language: activeContentLangRef.current,
+                unitTopic: plan.unitTopic || plan.unitTitle || '',
+                unitTitle: plan.unitTitle || plan.unitTopic || ''
+              })
+            }
+            disabled={isTranslating}
+            className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 sm:py-2 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors border border-slate-300 cursor-pointer disabled:opacity-50"
             title={t.printPreviewPdf}
           >
             <Printer className="w-4 h-4 text-slate-600 shrink-0" />
@@ -586,7 +1014,7 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
           <button
             type="button"
             onClick={() => handleSave()}
-            disabled={isSaving}
+            disabled={isSaving || isTranslating}
             className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-5 py-2.5 sm:py-2 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm transition-all disabled:opacity-50 cursor-pointer"
           >
             <Save className="w-4 h-4 shrink-0" />
@@ -612,29 +1040,178 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
             )}
             <span className="break-words">{saveMessage.text}</span>
           </div>
-
-          {lastRemovedStage && (
-            <button
-              type="button"
-              onClick={handleUndoRemoveStage}
-              className="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-xs font-bold transition-colors cursor-pointer shadow-xs shrink-0"
-            >
-              {t.undoRemove || 'Undo'}
-            </button>
-          )}
         </div>
       )}
 
       {/* ================= OFFICIAL FORMAT: IMBATA Y'ISOMO ================= */}
       <div className="bg-white rounded-xl border border-slate-300 shadow-md p-3.5 sm:p-6 lg:p-7 space-y-6 w-full min-w-0">
-        {/* Title Header */}
-        <div className="text-center pb-2 border-b border-slate-200">
-          <h2 className="text-lg sm:text-xl font-extrabold uppercase tracking-wider sm:tracking-widest text-slate-900 break-words">
-            {t.lessonPlanAppTitle.toUpperCase()} / IMBATA Y&apos;ISOMO
-          </h2>
-          <p className="text-xs text-slate-500 font-medium mt-0.5">
-            {t.curriculumSubtitle}
-          </p>
+        {/* Title Header (respects permanent deletion or hidden title section) */}
+        {(() => {
+          const titleSection = activeTemplate.sections.find((s) => s.id === 'title');
+          const showTitle =
+            titleSection?.visible !== false &&
+            !activeTemplate.deletedLabels?.docTitle &&
+            'docTitle' in activeTemplate.labels &&
+            Boolean(tplLabels.docTitle);
+          const customBlocks = activeTemplate.sections.filter(
+            (s) => s.isCustomBlock && s.visible && resolveCustomBlockText(s, selectedLanguage).trim()
+          );
+          if (!showTitle && customBlocks.length === 0) return null;
+          return (
+            <div className="pb-2 border-b border-slate-200 space-y-2">
+              {showTitle && (
+                <div className="text-center">
+                  <h2
+                    data-testid="editor-doc-title"
+                    className="text-lg sm:text-xl font-extrabold uppercase tracking-wider sm:tracking-widest text-slate-900 break-words"
+                  >
+                    {tplLabels.docTitle}
+                  </h2>
+                  <p className="text-xs text-slate-500 font-medium mt-0.5">
+                    {t.curriculumSubtitle}
+                  </p>
+                </div>
+              )}
+              {customBlocks.length > 0 && (
+                <div className="space-y-1.5 pt-1" data-testid="editor-custom-blocks">
+                  {customBlocks.map((sec) => {
+                    const text = resolveCustomBlockText(sec, selectedLanguage);
+                    const bs = sec.style || {};
+                    const Tag = sec.blockKind === 'heading' ? 'h3' : sec.blockKind === 'subheading' ? 'h4' : 'div';
+                    return (
+                      <Tag
+                        key={sec.id}
+                        data-testid={`editor-custom-block-${sec.id}`}
+                        className="whitespace-pre-wrap break-words"
+                        style={{
+                          fontWeight: bs.bold ? 700 : sec.blockKind === 'text' ? 400 : 700,
+                          fontStyle: bs.italic ? 'italic' : 'normal',
+                          textDecoration: bs.underline ? 'underline' : 'none',
+                          textAlign: bs.textAlign || 'left',
+                          color: bs.color || '#0f172a',
+                          backgroundColor: bs.backgroundColor || undefined,
+                          fontSize:
+                            sec.blockKind === 'heading'
+                              ? '0.95rem'
+                              : sec.blockKind === 'subheading'
+                                ? '0.85rem'
+                                : '0.8rem'
+                        }}
+                      >
+                        {text}
+                      </Tag>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          );
+        })()}
+
+        {/* ================= SELECT LESSON PLAN LANGUAGE ================= */}
+        <div
+          className="rounded-xl border border-slate-300 bg-slate-50 p-3.5 sm:p-4 space-y-3"
+          data-testid="lesson-language-selector"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-lg bg-slate-900 text-white flex items-center justify-center shrink-0 mt-0.5">
+                <Languages className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <label
+                  htmlFor="lesson-plan-language-select"
+                  className="block text-xs sm:text-sm font-bold text-slate-900 leading-snug"
+                >
+                  {ui.selectLanguageTitle}
+                </label>
+                <p className="text-[11px] text-slate-600 mt-0.5 leading-snug">
+                  {ui.selectLanguageHelp}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 w-full sm:w-auto shrink-0">
+              <select
+                id="lesson-plan-language-select"
+                value={selectedLanguage}
+                onChange={(e) => handleLanguageSelect(e.target.value as LessonPlanLanguage)}
+                disabled={isTranslating}
+                className="w-full sm:w-60 min-h-[44px] sm:min-h-[38px] px-3 py-2 rounded-lg border-2 border-slate-400 bg-white text-sm sm:text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500 disabled:opacity-60 cursor-pointer"
+              >
+                {LESSON_PLAN_LANGUAGE_OPTIONS.map((opt) => (
+                  <option key={opt.code} value={opt.code}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {isTranslating && (
+            <div
+              data-testid="lesson-translation-loading"
+              className="flex items-center gap-2.5 rounded-lg bg-sky-50 border border-sky-200 px-3 py-2 text-xs font-semibold text-sky-900"
+            >
+              <Loader2 className="w-4 h-4 text-sky-600 animate-spin shrink-0" />
+              <span>
+                {ui.translatingContent.replace(
+                  '{lang}',
+                  getLanguageOptionLabel(translatingTargetLang || selectedLanguage)
+                )}
+              </span>
+            </div>
+          )}
+
+          {translationError && (
+            <div
+              data-testid="lesson-translation-error"
+              className="rounded-lg bg-rose-50 border border-rose-300 px-3.5 py-2.5 text-xs text-rose-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+            >
+              <div className="flex items-start gap-2 min-w-0">
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                <span className="font-semibold break-words">{translationError.message}</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => handleLanguageSelect(translationError.targetLang, true)}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>{ui.retryTranslation}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTranslationError(null);
+                    setSelectedLanguage(translationError.previousLang);
+                    onLanguageChange?.(translationError.previousLang);
+                  }}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white border border-rose-300 text-rose-800 hover:bg-rose-100 font-semibold cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>{getLanguageOptionLabel(translationError.previousLang)}</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {!isTranslating && !translationError && previousPlanSnapshot && (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 pt-0.5 border-t border-slate-200/80">
+              <span>
+                {ui.curriculumOriginalDbNote}
+              </span>
+              <button
+                type="button"
+                onClick={handleRevertPreviousContent}
+                className="inline-flex items-center gap-1 font-bold text-slate-700 hover:text-emerald-700 cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>{ui.revertContent}</span>
+              </button>
+            </div>
+          )}
         </div>
 
         {/* ================= CURRICULUM PICKER (Connected to Admin Curriculum Management) ================= */}
@@ -651,14 +1228,16 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
               <Library className="w-4 h-4 text-emerald-700 shrink-0" />
               <div className="min-w-0">
                 <span className="block text-xs sm:text-sm font-bold text-emerald-950">
-                  Select from Official Curriculum
+                  {ui.curriculumSectionTitle}
                 </span>
                 <span className="block text-[11px] text-emerald-800/80">
                   {curriculumLoading
-                    ? 'Loading curriculum...'
-                    : curriculumUnits.length > 0
-                      ? `${curriculumUnits.length} unit(s) available — auto-fill Unit & Lesson Title below, or type your own.`
-                      : 'No admin curriculum entries yet — you can enter Unit Title and Lesson Title manually below.'}
+                    ? ui.curriculumLoading
+                    : isTranslatingCurriculum
+                      ? ui.curriculumTranslating.replace('{lang}', getLanguageOptionLabel(selectedLanguage))
+                      : curriculumUnits.length > 0
+                        ? ui.curriculumAvailable.replace('{count}', String(curriculumUnits.length))
+                        : ui.curriculumEmpty}
                 </span>
               </div>
             </div>
@@ -671,11 +1250,17 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
 
           {curriculumOpen && curriculumUnits.length > 0 && (
             <div className="p-3.5 sm:p-4 space-y-3.5">
+              {curriculumTranslateNotice && (
+                <div className="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-[11px] font-medium text-amber-900">
+                  {curriculumTranslateNotice}
+                </div>
+              )}
+
               {/* Cascading dropdowns: Level -> Class -> Subject -> Year -> Term -> Unit -> Lesson */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 <div>
                   <label htmlFor="cur-sel-level" className="block text-xs font-bold text-slate-800 mb-1">
-                    Education Level
+                    {ui.educationLevelLabel}
                   </label>
                   <select
                     id="cur-sel-level"
@@ -693,10 +1278,10 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
                     }}
                     className="w-full min-h-[42px] px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm sm:text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                   >
-                    <option value="">Select Level...</option>
+                    <option value="">{ui.selectLevelPlaceholder}</option>
                     {levelOptions.map((lv) => (
                       <option key={lv} value={lv}>
-                        {lv}
+                        {localizeEducationLevel(lv, selectedLanguage)}
                       </option>
                     ))}
                   </select>
@@ -704,7 +1289,7 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
 
                 <div>
                   <label htmlFor="cur-sel-class" className="block text-xs font-bold text-slate-800 mb-1">
-                    Class / Grade
+                    {ui.classGradeLabel}
                   </label>
                   <select
                     id="cur-sel-class"
@@ -719,7 +1304,7 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
                     }}
                     className="w-full min-h-[42px] px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm sm:text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                   >
-                    <option value="">Select Class...</option>
+                    <option value="">{ui.selectClassPlaceholder}</option>
                     {classOptions.map((cl) => (
                       <option key={cl} value={cl}>
                         {cl}
@@ -730,7 +1315,7 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
 
                 <div>
                   <label htmlFor="cur-sel-subject" className="block text-xs font-bold text-slate-800 mb-1">
-                    Subject
+                    {ui.subjectLabel}
                   </label>
                   <select
                     id="cur-sel-subject"
@@ -740,14 +1325,14 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
                       setSelSubject(val);
                       setSelUnitId('');
                       setSelLessonId('');
-                      if (val) handleFieldChange('subject', val);
+                      if (val) handleFieldChange('subject', getDisplaySubject(val));
                     }}
                     className="w-full min-h-[42px] px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm sm:text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                   >
-                    <option value="">Select Subject...</option>
+                    <option value="">{ui.selectSubjectPlaceholder}</option>
                     {subjectOptions.map((s) => (
                       <option key={s} value={s}>
-                        {s}
+                        {getDisplaySubject(s)}
                       </option>
                     ))}
                   </select>
@@ -756,7 +1341,7 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
                 {yearOptions.length > 0 && (
                   <div>
                     <label htmlFor="cur-sel-year" className="block text-xs font-bold text-slate-800 mb-1">
-                      Academic Year (Optional)
+                      {ui.academicYearOptional}
                     </label>
                     <select
                       id="cur-sel-year"
@@ -770,7 +1355,7 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
                       }}
                       className="w-full min-h-[42px] px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm sm:text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                     >
-                      <option value="">All Academic Years</option>
+                      <option value="">{ui.allAcademicYears}</option>
                       {yearOptions.map((y) => (
                         <option key={y} value={y}>
                           {y}
@@ -782,7 +1367,7 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
 
                 <div>
                   <label htmlFor="cur-sel-term" className="block text-xs font-bold text-slate-800 mb-1">
-                    Term (Optional)
+                    {ui.termOptional}
                   </label>
                   <select
                     id="cur-sel-term"
@@ -792,14 +1377,14 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
                       setSelTerm(val);
                       setSelUnitId('');
                       setSelLessonId('');
-                      if (val) handleFieldChange('term', val);
+                      if (val) handleFieldChange('term', localizeTermLabel(val, selectedLanguage));
                     }}
                     className="w-full min-h-[42px] px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm sm:text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                   >
-                    <option value="">All Terms</option>
+                    <option value="">{ui.allTerms}</option>
                     {termOptions.map((tm) => (
                       <option key={tm} value={tm}>
-                        {tm}
+                        {localizeTermLabel(tm, selectedLanguage)}
                       </option>
                     ))}
                   </select>
@@ -807,7 +1392,7 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
 
                 <div>
                   <label htmlFor="cur-sel-unit" className="block text-xs font-bold text-slate-800 mb-1">
-                    Unit Title ({availableUnits.length})
+                    {ui.unitTitleLabel.replace('{count}', String(availableUnits.length))}
                   </label>
                   <select
                     id="cur-sel-unit"
@@ -824,12 +1409,12 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
                     className="w-full min-h-[42px] px-3 py-2 rounded-lg border border-emerald-400 bg-white text-sm sm:text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                   >
                     <option value="">
-                      {availableUnits.length === 0 ? 'No matching units (type custom below)' : 'Select Unit Title...'}
+                      {availableUnits.length === 0 ? ui.noMatchingUnits : ui.selectUnitPlaceholder}
                     </option>
                     {availableUnits.map((u) => (
                       <option key={u.id} value={u.id}>
                         {u.unitNumber ? `${u.unitNumber}: ` : ''}
-                        {u.unitTitle} ({u.classGrade} • {u.subject})
+                        {getDisplayUnitTitle(u)} ({u.classGrade} • {getDisplaySubject(u.subject)})
                       </option>
                     ))}
                   </select>
@@ -843,8 +1428,8 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
                 return (
                   <div>
                     <label htmlFor="cur-sel-lesson" className="block text-xs font-bold text-slate-800 mb-1">
-                      Lesson / Assessment under &ldquo;{selectedUnit.unitTitle}&rdquo; ({numberedLessons.length} lesson(s)
-                      {assessmentEntries.length > 0 ? `, ${assessmentEntries.length} assessment` : ''})
+                      {ui.lessonAssessmentLabel.replace('{unit}', getDisplayUnitTitle(selectedUnit))} ({numberedLessons.length} {ui.lessonSingular}
+                      {assessmentEntries.length > 0 ? `, ${assessmentEntries.length} ${ui.assessmentSingular}` : ''})
                     </label>
                     <select
                       id="cur-sel-lesson"
@@ -859,25 +1444,23 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
                       className="w-full min-h-[44px] px-3 py-2 rounded-lg border-2 border-emerald-500 bg-white text-sm sm:text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                     >
                       <option value="">
-                        {availableLessons.length === 0
-                          ? 'No lessons under this unit yet — type custom Lesson Title below'
-                          : 'Select Lesson Title or Unit Assessment to auto-fill...'}
+                        {availableLessons.length === 0 ? ui.noLessonsInUnit : ui.selectLessonPlaceholder}
                       </option>
                       {numberedLessons.length > 0 && (
-                        <optgroup label="Lessons">
+                        <optgroup label={ui.lessonsGroupLabel}>
                           {numberedLessons.map((l, idx) => (
                             <option key={l.id} value={l.id}>
                               {l.lessonNumber ? `${l.lessonNumber} ` : `${idx + 1}. `}
-                              {l.lessonTitle}
+                              {getDisplayLessonTitle(l)}
                             </option>
                           ))}
                         </optgroup>
                       )}
                       {assessmentEntries.length > 0 && (
-                        <optgroup label="Unit Assessment">
+                        <optgroup label={ui.unitAssessmentGroupLabel}>
                           {assessmentEntries.map((l) => (
                             <option key={l.id} value={l.id}>
-                              {l.lessonTitle}
+                              {getDisplayLessonTitle(l)}
                             </option>
                           ))}
                         </optgroup>
@@ -895,7 +1478,7 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
                   className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-800 hover:text-emerald-950 cursor-pointer py-1"
                 >
                   <Search className="w-3.5 h-3.5" />
-                  <span>{browseAllOpen ? 'Hide Curriculum Browser' : 'Browse & Search All Units & Lessons'}</span>
+                  <span>{browseAllOpen ? ui.browseHide : ui.browseShow}</span>
                 </button>
 
                 {browseAllOpen && (
@@ -906,7 +1489,7 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
                         type="text"
                         value={curriculumSearch}
                         onChange={(e) => setCurriculumSearch(e.target.value)}
-                        placeholder="Search by class, subject, unit, or lesson title..."
+                        placeholder={ui.browsePlaceholder}
                         className="w-full min-h-[42px] pl-9 pr-3 py-2 rounded-lg border border-slate-300 bg-white text-sm sm:text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                       />
                     </div>
@@ -914,46 +1497,76 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
                     <div className="max-h-72 overflow-y-auto space-y-2 pr-1">
                       {browsableUnits.length === 0 ? (
                         <p className="text-xs text-slate-500 italic py-2">
-                          No curriculum units match &ldquo;{curriculumSearch}&rdquo;.
+                          {ui.browseEmpty.replace('{query}', curriculumSearch)}
                         </p>
                       ) : (
                         browsableUnits.map((u) => {
                           const lessons = sortCurriculumLessons(u.lessons);
+                          const isExpanded =
+                            Boolean(curriculumSearch.trim()) ||
+                            expandedBrowseUnitIds.includes(u.id) ||
+                            selUnitId === u.id;
+                          const toggleUnitExpanded = () => {
+                            setExpandedBrowseUnitIds((prev) =>
+                              prev.includes(u.id) ? prev.filter((id) => id !== u.id) : [...prev, u.id]
+                            );
+                          };
                           return (
                             <div
                               key={u.id}
-                              className="rounded-lg border border-slate-200 bg-white p-3 space-y-2"
+                              data-testid={`curriculum-browse-unit-${u.id}`}
+                              className="rounded-lg border border-slate-200 bg-white overflow-hidden"
                             >
-                              <div className="flex flex-wrap items-start justify-between gap-2">
-                                <div className="min-w-0">
-                                  <div className="flex flex-wrap gap-1 text-[10px] font-bold text-slate-600 mb-0.5">
-                                    <span>{u.educationLevel}</span>
-                                    <span>•</span>
-                                    <span>{u.classGrade}</span>
-                                    <span>•</span>
-                                    <span>{u.subject}</span>
-                                    {u.term && (
-                                      <>
-                                        <span>•</span>
-                                        <span>{u.term}</span>
-                                      </>
-                                    )}
-                                  </div>
-                                  <p className="text-xs font-bold text-slate-900 break-words">
-                                    {u.unitNumber ? `${u.unitNumber}: ` : ''}
-                                    {u.unitTitle}
-                                  </p>
-                                </div>
+                              <div className="p-3 flex flex-wrap items-start justify-between gap-2 bg-slate-50/60 hover:bg-emerald-50/50 transition-colors">
                                 <button
                                   type="button"
-                                  onClick={() => applyUnitSelection(u)}
+                                  onClick={toggleUnitExpanded}
+                                  aria-expanded={isExpanded}
+                                  data-testid={`curriculum-browse-unit-toggle-${u.id}`}
+                                  className="flex items-start gap-2 min-w-0 flex-1 text-left cursor-pointer"
+                                >
+                                  {isExpanded ? (
+                                    <ChevronDown className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                                  ) : (
+                                    <ChevronRight className="w-4 h-4 text-slate-500 shrink-0 mt-0.5" />
+                                  )}
+                                  <div className="min-w-0">
+                                    <div className="flex flex-wrap gap-1 text-[10px] font-bold text-slate-600 mb-0.5">
+                                      <span>{localizeEducationLevel(u.educationLevel, selectedLanguage)}</span>
+                                      <span>•</span>
+                                      <span>{u.classGrade}</span>
+                                      <span>•</span>
+                                      <span>{getDisplaySubject(u.subject)}</span>
+                                      {u.term && (
+                                        <>
+                                          <span>•</span>
+                                          <span>{localizeTermLabel(u.term, selectedLanguage)}</span>
+                                        </>
+                                      )}
+                                      <span>•</span>
+                                      <span className="text-emerald-700">{lessons.length}</span>
+                                    </div>
+                                    <p className="text-xs font-bold text-slate-900 break-words">
+                                      {u.unitNumber ? `${u.unitNumber}: ` : ''}
+                                      {getDisplayUnitTitle(u)}
+                                    </p>
+                                  </div>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    applyUnitSelection(u);
+                                    setExpandedBrowseUnitIds((prev) =>
+                                      prev.includes(u.id) ? prev : [...prev, u.id]
+                                    );
+                                  }}
                                   className="px-2.5 py-1 rounded bg-emerald-100 hover:bg-emerald-200 text-emerald-900 text-[11px] font-bold cursor-pointer shrink-0"
                                 >
-                                  Use Unit
+                                  {ui.useUnitBtn}
                                 </button>
                               </div>
-                              {lessons.length > 0 && (
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                              {isExpanded && lessons.length > 0 && (
+                                <div className="p-3 pt-2 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                                   {lessons.map((l, idx) => {
                                     const isAssess = isCurriculumAssessment(l);
                                     return (
@@ -961,22 +1574,25 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
                                         key={l.id}
                                         type="button"
                                         onClick={() => applyLessonSelection(u, l.id)}
+                                        data-testid={`curriculum-browse-lesson-${l.id}`}
                                         className={`text-left px-2.5 py-1.5 rounded-md border text-xs cursor-pointer break-words ${
                                           isAssess
                                             ? 'border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-950 font-semibold'
-                                            : 'border-slate-200 hover:border-emerald-400 hover:bg-emerald-50 text-slate-800'
+                                            : selLessonId === l.id
+                                              ? 'border-emerald-500 bg-emerald-50 text-emerald-950 font-bold'
+                                              : 'border-slate-200 hover:border-emerald-400 hover:bg-emerald-50 text-slate-800'
                                         }`}
                                       >
                                         {isAssess ? (
                                           <span className="inline-block mr-1.5 px-1.5 py-0.5 rounded bg-amber-200/80 text-amber-950 text-[10px] font-bold uppercase">
-                                            Assessment
+                                            {ui.assessmentBadge}
                                           </span>
                                         ) : (
                                           <span className="font-bold text-emerald-700 mr-1">
                                             {l.lessonNumber ? `${l.lessonNumber}` : `${idx + 1}.`}
                                           </span>
                                         )}{' '}
-                                        {l.lessonTitle}
+                                        {getDisplayLessonTitle(l)}
                                       </button>
                                     );
                                   })}
@@ -1001,19 +1617,36 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
             <span>1. {t.studentsIdTitle}</span>
           </div>
 
-          {/* School Name Field */}
-          <div className="bg-slate-50 px-4 py-3 border-b border-slate-300 flex flex-col sm:flex-row sm:items-center gap-2 text-xs">
-            <label htmlFor="schoolNameInput" className="font-bold text-slate-800 shrink-0">
-              {t.schoolNameLabel}:
-            </label>
-            <input
-              id="schoolNameInput"
-              type="text"
-              value={plan.schoolName || ''}
-              onChange={(e) => handleFieldChange('schoolName', e.target.value)}
-              placeholder={t.schoolNamePlaceholder || 'Enter school name (e.g., GS GITUMBA)'}
-              className="w-full sm:flex-1 sm:max-w-lg min-h-[42px] sm:min-h-0 px-3 py-2 sm:py-1.5 rounded border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm sm:text-xs font-semibold text-slate-900 bg-white"
-            />
+          {/* School Name & Teacher's Name Fields (single source of truth: plan.schoolName & plan.teacherName) */}
+          <div className="bg-slate-50 px-4 py-3 border-b border-slate-300 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-2 min-w-0">
+              <label htmlFor="schoolNameInput" className="font-bold text-slate-800 shrink-0">
+                {t.schoolNameLabel}:
+              </label>
+              <input
+                id="schoolNameInput"
+                type="text"
+                value={plan.schoolName || ''}
+                onChange={(e) => handleFieldChange('schoolName', e.target.value)}
+                placeholder={t.schoolNamePlaceholder || 'Enter school name (e.g., GS GITUMBA)'}
+                className="w-full sm:flex-1 min-h-[42px] sm:min-h-0 px-3 py-2 sm:py-1.5 rounded border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm sm:text-xs font-semibold text-slate-900 bg-white"
+              />
+            </div>
+
+            <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-2 min-w-0">
+              <label htmlFor="teacherNameInput" className="font-bold text-slate-800 shrink-0">
+                {t.teacherNameLabel}:
+              </label>
+              <input
+                id="teacherNameInput"
+                data-testid="teacher-name-input"
+                type="text"
+                value={plan.teacherName || ''}
+                onChange={(e) => handleFieldChange('teacherName', e.target.value)}
+                placeholder={t.teacherNamePlaceholder || "Enter teacher's full name"}
+                className="w-full sm:flex-1 min-h-[42px] sm:min-h-0 px-3 py-2 sm:py-1.5 rounded border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm sm:text-xs font-semibold text-slate-900 bg-white"
+              />
+            </div>
           </div>
 
           {/* Mobile & small tablet stacked grid (no horizontal scroll) */}
@@ -1026,11 +1659,14 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
                 className="w-full min-h-[44px] px-3 py-2 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm font-semibold bg-white text-slate-900"
               >
                 <option value="">{t.termPlaceholder}</option>
-                {termOptions.map((termItem) => (
-                  <option key={termItem} value={termItem}>
-                    {termItem}
-                  </option>
-                ))}
+                {termOptions.map((termItem) => {
+                  const localizedTerm = localizeTermLabel(termItem, selectedLanguage);
+                  return (
+                    <option key={termItem} value={localizedTerm}>
+                      {localizedTerm}
+                    </option>
+                  );
+                })}
               </select>
             </div>
 
@@ -1137,11 +1773,14 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
                       className="w-full px-2 py-1.5 rounded border border-slate-300 focus:outline-none focus:ring-1 focus:ring-emerald-500 text-xs font-semibold bg-white"
                     >
                       <option value="">{t.termPlaceholder}</option>
-                      {termOptions.map((termItem) => (
-                        <option key={termItem} value={termItem}>
-                          {termItem}
-                        </option>
-                      ))}
+                      {termOptions.map((termItem) => {
+                        const localizedTerm = localizeTermLabel(termItem, selectedLanguage);
+                        return (
+                          <option key={termItem} value={localizedTerm}>
+                            {localizedTerm}
+                          </option>
+                        );
+                      })}
                     </select>
                   </td>
                   <td className="border-r border-slate-300 p-2">
@@ -1369,7 +2008,7 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
           </table>
         </div>
 
-        {/* ================= TABLE 3: MAIN LESSON PLAN TABLE ================= */}
+        {/* ================= TABLE 3: MAIN 3-STAGE 4-COLUMN LESSON PLAN TABLE ================= */}
         <div className="rounded-xl border-2 border-slate-400 overflow-hidden shadow-sm">
           {/* Main Table Toolbar */}
           <div className="bg-slate-900 text-white px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
@@ -1381,380 +2020,456 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
                 {t.mainTableSubtext}
               </p>
             </div>
-
-            <button
-              type="button"
-              onClick={() => handleAddStage('', '')}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold bg-emerald-500 hover:bg-emerald-400 text-slate-950 transition-colors shadow-sm cursor-pointer"
-            >
-              <Plus className="w-4 h-4 text-slate-950" />
-              <span>{t.addStageBtn}</span>
-            </button>
-          </div>
-
-          {/* Quick Add Buttons */}
-          <div className="bg-emerald-50/80 border-b border-emerald-100 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-bold text-emerald-950">
-              {t.quickAddLabel}
+            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-xs font-bold">
+              <ShieldCheck className="w-4 h-4 shrink-0" />
+              <span>{ui.autoCbcBadge}</span>
             </span>
-            <div className="flex flex-wrap gap-1.5">
-              <button
-                type="button"
-                onClick={() => handleAddStage('Intangiriro', '5 min')}
-                className="px-2.5 py-1.5 rounded-md text-xs font-medium bg-white hover:bg-emerald-600 hover:text-white text-emerald-900 transition-colors border border-emerald-300 cursor-pointer"
-              >
-                {t.addIntroStage}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleAddStage('Isomo nyirizina', '30 min')}
-                className="px-2.5 py-1.5 rounded-md text-xs font-medium bg-white hover:bg-emerald-600 hover:text-white text-emerald-900 transition-colors border border-emerald-300 cursor-pointer"
-              >
-                {t.addDevStage}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleAddStage("Umusuzo w'isomo", '5 min')}
-                className="px-2.5 py-1.5 rounded-md text-xs font-medium bg-white hover:bg-emerald-600 hover:text-white text-emerald-900 transition-colors border border-emerald-300 cursor-pointer"
-              >
-                {t.addConclusionStage}
-              </button>
-            </div>
           </div>
 
-          <div className="p-3 sm:p-5">
-            {plan.stages.length === 0 ? (
-              <div className="border-2 border-dashed border-slate-300 rounded-xl p-6 sm:p-8 text-center bg-slate-50/50">
-                <Clock className="w-10 h-10 text-slate-400 mx-auto mb-2" />
-                <h4 className="text-sm font-bold text-slate-700">
-                  {t.zeroStagesTitle}
-                </h4>
-                <p className="text-xs text-slate-500 max-w-md mx-auto mt-1 mb-4">
-                  {t.zeroStagesSubtext}
-                </p>
+          {/* Read-only notice for non-destructively migrated legacy plans */}
+          {hasLegacyArchive && (
+            <div className="bg-amber-50 border-b border-amber-200 px-4 py-2.5 text-xs text-amber-950">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold">{ui.legacyPreservedNotice}</span>
                 <button
                   type="button"
-                  onClick={() => handleAddStage('', '')}
-                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white transition-colors cursor-pointer"
+                  onClick={() => setShowLegacyArchive((prev) => !prev)}
+                  className="text-xs font-bold text-amber-900 underline cursor-pointer"
                 >
-                  <Plus className="w-4 h-4" />
-                  <span>{t.addFirstStageBtn}</span>
+                  {showLegacyArchive ? ui.hideDetailsLabel : 'View archived notes'}
                 </button>
               </div>
-            ) : (
-              <>
-                {/* Mobile & Tablet vertically stacked stage cards (no squeezed columns / no horizontal scroll) */}
-                <div className="space-y-4 lg:hidden" data-testid="lesson-stages-mobile-cards">
-                  {plan.stages.map((stage, idx) => (
-                    <div
-                      key={stage.id}
-                      className="rounded-xl border border-slate-300 bg-white overflow-hidden shadow-xs"
-                    >
-                      <div className="bg-slate-100 border-b border-slate-300 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-xs font-extrabold uppercase text-slate-800">
-                          {t.stepNumberPrefix} {idx + 1}
-                        </span>
-                        <div className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            disabled={idx === 0}
-                            onClick={() => handleMoveStage(idx, 'up')}
-                            className="p-2 rounded-lg text-slate-600 bg-white border border-slate-300 disabled:opacity-30 cursor-pointer"
-                            title={t.moveUp}
-                          >
-                            <ArrowUp className="w-4 h-4" />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={idx === plan.stages.length - 1}
-                            onClick={() => handleMoveStage(idx, 'down')}
-                            className="p-2 rounded-lg text-slate-600 bg-white border border-slate-300 disabled:opacity-30 cursor-pointer"
-                            title={t.moveDown}
-                          >
-                            <ArrowDown className="w-4 h-4" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleRequestRemoveStage(stage.id)}
-                            className="inline-flex items-center gap-1 px-2.5 py-2 rounded-lg text-xs font-bold text-red-700 bg-red-50 border border-red-200 cursor-pointer"
-                            title={`Remove Stage ${idx + 1}`}
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+              {showLegacyArchive && (
+                <div className="mt-2.5 space-y-2 border-t border-amber-200 pt-2 text-[11px] leading-relaxed">
+                  {plan.legacyCompetencesArchive && (
+                    <div className="bg-white rounded-lg border border-amber-200 p-2.5">
+                      <div className="font-bold text-slate-900 mb-1">Archived Previous Competences / Cross-Cutting Notes:</div>
+                      <pre className="whitespace-pre-wrap break-words font-sans text-slate-700">{plan.legacyCompetencesArchive}</pre>
+                    </div>
+                  )}
+                  {plan.legacyStagesArchive && plan.legacyStagesArchive.length > 0 && (
+                    <div className="bg-white rounded-lg border border-amber-200 p-2.5 space-y-1.5">
+                      <div className="font-bold text-slate-900">
+                        Archived Previous Stage Entries ({plan.legacyStagesArchive.length}):
+                      </div>
+                      {plan.legacyStagesArchive.map((ls, lIdx) => (
+                        <div key={ls.id || lIdx} className="border-t border-slate-100 pt-1.5 first:border-t-0 first:pt-0">
+                          <div className="font-bold text-slate-800">
+                            {lIdx + 1}. {ls.stageName || 'Stage'} {ls.duration ? `(${ls.duration})` : ''}
+                          </div>
+                          {ls.teacherActivities && (
+                            <div className="text-slate-700 whitespace-pre-wrap break-words">
+                              <strong>Teacher:</strong> {ls.teacherActivities}
+                            </div>
+                          )}
+                          {ls.learnerActivities && (
+                            <div className="text-slate-700 whitespace-pre-wrap break-words">
+                              <strong>Learners:</strong> {ls.learnerActivities}
+                            </div>
+                          )}
+                          {ls.competencesAndCrossCutting && (
+                            <div className="text-slate-700 whitespace-pre-wrap break-words">
+                              <strong>CBC:</strong> {ls.competencesAndCrossCutting}
+                            </div>
+                          )}
                         </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="p-3 sm:p-5 space-y-4">
+            {/* General Teaching and Learning Activities Bank */}
+            <GeneralActivitiesBankPanel
+              currentPlan={plan}
+              stageLabels={{
+                introduction: tplLabels.stageIntroduction,
+                development: tplLabels.stageDevelopment,
+                conclusion: tplLabels.stageConclusion
+              }}
+              onApplyToLessonPlan={handleApplyActivityBank}
+            />
+
+            {/* Description of Teaching and Learning Activities + Auto-Number control */}
+            <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label
+                  htmlFor="activitiesDescriptionInput"
+                  className="text-xs font-bold text-slate-800"
+                >
+                  Description of teaching and learning activities
+                </label>
+                <button
+                  type="button"
+                  onClick={handleAutoNumberAllStages}
+                  data-testid="auto-number-activities-btn"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white border border-slate-300 hover:bg-emerald-50 hover:border-emerald-400 text-[11px] font-bold text-slate-800 cursor-pointer"
+                  title="Renumbers Teacher's Activity and Learner's Activity independently starting at 1 in each stage"
+                >
+                  <span>Auto-Number (1, 2, 3...)</span>
+                </button>
+              </div>
+              <AutoGrowingTextarea
+                id="activitiesDescriptionInput"
+                minRows={2}
+                value={plan.activitiesDescription || ''}
+                onChange={(e) => handleFieldChange('activitiesDescription', e.target.value)}
+                placeholder="Brief description of the overall teaching and learning activities (optional)..."
+                className="min-h-[52px] p-2.5 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 text-xs sm:text-sm text-slate-900 bg-white"
+              />
+            </div>
+
+            {/* Mobile & Tablet vertically stacked fixed 3 sections + per-stage or shared automatic CBC card */}
+            <div className="space-y-4 lg:hidden" data-testid="lesson-stages-mobile-cards">
+              {fixedStages.map((stage, idx) => {
+                const stageKey: FixedStageKey =
+                  stage.stageKey || (idx === 0 ? 'introduction' : idx === 1 ? 'development' : 'conclusion');
+                const stageHeading =
+                  stageKey === 'introduction'
+                    ? tplLabels.stageIntroduction
+                    : stageKey === 'development'
+                      ? tplLabels.stageDevelopment
+                      : tplLabels.stageConclusion;
+                const stageCbc = !isSharedMergedCbc ? getCbcForStage(stageKey) : null;
+                return (
+                  <div
+                    key={stageKey}
+                    data-testid={`mobile-fixed-stage-${stageKey}`}
+                    className="rounded-xl border border-slate-300 bg-white overflow-hidden shadow-xs"
+                  >
+                    <div className="bg-slate-100 border-b border-slate-300 px-3.5 py-2.5 flex items-center justify-between gap-2">
+                      <span className="text-xs font-extrabold uppercase text-slate-900">
+                        {idx + 1}. {stageHeading}
+                      </span>
+                      <span className="text-[11px] font-semibold text-slate-600">
+                        {stage.duration || '—'}
+                      </span>
+                    </div>
+
+                    <div className="p-3.5 space-y-3.5">
+                      <div>
+                        <label
+                          htmlFor={`m-duration-${stageKey}`}
+                          className="block text-xs font-bold text-slate-800 mb-1"
+                        >
+                          {tplLabels.duration}
+                        </label>
+                        <input
+                          id={`m-duration-${stageKey}`}
+                          type="text"
+                          value={stage.duration}
+                          onChange={(e) => handleUpdateFixedStage(stageKey, 'duration', e.target.value)}
+                          placeholder={t.durationInputPlaceholder}
+                          className="w-full min-h-[44px] px-3 py-2 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm text-slate-900 bg-white"
+                        />
                       </div>
 
-                      {confirmDeleteStageId === stage.id && (
-                        <div className="bg-red-50 border-b border-red-200 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-xs font-bold text-red-800">
-                            {t.confirmRemoveStage || 'Remove this stage?'}
-                          </span>
-                          <div className="flex gap-2">
-                            <button
-                              type="button"
-                              onClick={() => executeRemoveStage(stage.id)}
-                              className="px-3 py-1.5 rounded-lg text-xs font-bold bg-red-600 text-white cursor-pointer"
-                            >
-                              Yes, Remove
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteStageId(null)}
-                              className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-white border border-slate-300 text-slate-700 cursor-pointer"
-                            >
-                              Cancel
-                            </button>
+                      <div>
+                        <label
+                          htmlFor={`m-teacher-${stageKey}`}
+                          className="block text-xs font-bold text-slate-800 mb-1"
+                        >
+                          {tplLabels.teacherActivities}
+                        </label>
+                        <AutoGrowingTextarea
+                          id={`m-teacher-${stageKey}`}
+                          minRows={4}
+                          value={stage.teacherActivities}
+                          onChange={(e) => handleUpdateFixedStage(stageKey, 'teacherActivities', e.target.value)}
+                          placeholder={t.teacherActPlaceholder}
+                          className="min-h-[110px] p-2.5 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm text-slate-900 bg-white"
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor={`m-learner-${stageKey}`}
+                          className="block text-xs font-bold text-slate-800 mb-1"
+                        >
+                          {tplLabels.learnerActivities}
+                        </label>
+                        <AutoGrowingTextarea
+                          id={`m-learner-${stageKey}`}
+                          minRows={4}
+                          value={stage.learnerActivities}
+                          onChange={(e) => handleUpdateFixedStage(stageKey, 'learnerActivities', e.target.value)}
+                          placeholder={t.learnerActPlaceholder}
+                          className="min-h-[110px] p-2.5 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm text-slate-900 bg-white"
+                        />
+                      </div>
+
+                      {stageCbc && (
+                        <div
+                          className="rounded-lg border border-emerald-200 bg-emerald-50/40 p-3 space-y-2 text-xs leading-relaxed text-slate-900"
+                          data-testid={`mobile-editor-auto-cbc-${stageKey}`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-emerald-200 pb-1.5">
+                            <span className="font-extrabold text-[11px] uppercase text-emerald-950">
+                              {tplLabels.competences}
+                            </span>
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-800 bg-white px-2 py-0.5 rounded border border-emerald-200">
+                              <ShieldCheck className="w-3 h-3" />
+                              <span>{ui.autoCbcBadge}</span>
+                            </span>
+                          </div>
+                          <div>
+                            <div className="font-bold text-slate-950 mb-0.5">{stageCbc.genericHeading}</div>
+                            <ul className="space-y-1 list-none pl-0">
+                              {stageCbc.genericEntries.map((entry) => (
+                                <li key={`mgc-${stageKey}-${entry.title}`} className="break-words">
+                                  <strong>• {entry.title}:</strong> {entry.explanation}
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                          <div>
+                            <div className="font-bold text-slate-950 mb-0.5">{stageCbc.crossCuttingHeading}</div>
+                            <ul className="space-y-1 list-none pl-0">
+                              {stageCbc.crossCuttingEntries.map((entry) => (
+                                <li key={`mcci-${stageKey}-${entry.title}`} className="break-words">
+                                  <strong>• {entry.title}:</strong> {entry.explanation}
+                                </li>
+                              ))}
+                            </ul>
                           </div>
                         </div>
                       )}
+                    </div>
+                  </div>
+                );
+              })}
 
-                      <div className="p-3.5 space-y-3.5">
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                          <div>
-                            <label className="block text-xs font-bold text-slate-800 mb-1">
-                              {t.stageAndTimeHeader}
+              {isSharedMergedCbc && (
+                <div
+                  className="rounded-xl border-2 border-emerald-200 bg-emerald-50/40 overflow-hidden"
+                  data-testid="mobile-editor-auto-cbc"
+                >
+                  <div className="bg-emerald-100/80 border-b border-emerald-200 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-extrabold uppercase text-emerald-950">
+                      {tplLabels.competences}
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-800 bg-white px-2 py-0.5 rounded border border-emerald-200">
+                      <ShieldCheck className="w-3 h-3" />
+                      <span>{ui.autoCbcBadge}</span>
+                    </span>
+                  </div>
+                  <div className="p-3.5 space-y-3 text-xs leading-relaxed text-slate-900">
+                    <div>
+                      <div className="font-bold text-slate-950 mb-1">{autoCbc.genericHeading}</div>
+                      <ul className="space-y-1.5 list-none pl-0">
+                        {autoCbc.genericEntries.map((entry) => (
+                          <li key={`mgc-${entry.title}`} className="break-words">
+                            <strong>• {entry.title}:</strong> {entry.explanation}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                    <div>
+                      <div className="font-bold text-slate-950 mb-1">{autoCbc.crossCuttingHeading}</div>
+                      <ul className="space-y-1.5 list-none pl-0">
+                        {autoCbc.crossCuttingEntries.map((entry) => (
+                          <li key={`mcci-${entry.title}`} className="break-words">
+                            <strong>• {entry.title}:</strong> {entry.explanation}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                    <p className="text-[11px] text-emerald-900/80 pt-2 border-t border-emerald-200">
+                      {ui.autoCbcNote}
+                    </p>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Desktop EXACT 4-column table with full-width horizontal borders across ALL 4 columns by default */}
+            <div className="hidden lg:block overflow-x-auto rounded-lg border border-slate-300">
+              <table className="w-full text-xs text-left border-collapse table-fixed" data-testid="lesson-fixed-stages-table">
+                <thead>
+                  <tr className="bg-slate-100 text-slate-900 font-bold border-b border-slate-300 text-center">
+                    <th
+                      rowSpan={2}
+                      className="border-r border-slate-300 p-2.5 align-middle"
+                      style={{ width: `${actColWidths.timing}%` }}
+                    >
+                      {tplLabels.timing}
+                    </th>
+                    <th
+                      colSpan={2}
+                      className="border-r border-slate-300 p-2.5"
+                      style={{ width: `${actColWidths.teacher + actColWidths.learner}%` }}
+                    >
+                      {tplLabels.activitiesGroup}
+                    </th>
+                    <th
+                      rowSpan={2}
+                      className="p-2.5 align-middle"
+                      style={{ width: `${actColWidths.cbc}%` }}
+                    >
+                      {tplLabels.competences}
+                    </th>
+                  </tr>
+                  <tr className="bg-slate-200 text-slate-900 font-bold border-b border-slate-300 text-center">
+                    <th
+                      className="border-r border-slate-300 p-2"
+                      style={{ width: `${actColWidths.teacher}%` }}
+                    >
+                      {tplLabels.teacherActivities}
+                    </th>
+                    <th
+                      className="border-r border-slate-300 p-2"
+                      style={{ width: `${actColWidths.learner}%` }}
+                    >
+                      {tplLabels.learnerActivities}
+                    </th>
+                  </tr>
+                </thead>
+
+                <tbody className="bg-white">
+                  {fixedStages.map((stage, idx) => {
+                    const stageKey: FixedStageKey =
+                      stage.stageKey || (idx === 0 ? 'introduction' : idx === 1 ? 'development' : 'conclusion');
+                    const stageHeading =
+                      stageKey === 'introduction'
+                        ? tplLabels.stageIntroduction
+                        : stageKey === 'development'
+                          ? tplLabels.stageDevelopment
+                          : tplLabels.stageConclusion;
+                    const rowMinHeight = stageKey === 'development' ? 'min-h-[190px]' : 'min-h-[120px]';
+                    const stageCbc = !isSharedMergedCbc ? getCbcForStage(stageKey) : autoCbc;
+                    const rowBorderClass = idx < 2 ? 'border-b border-slate-400' : '';
+
+                    return (
+                      <tr key={stageKey} className="hover:bg-slate-50/60 transition-colors align-top">
+                        <td className={`border-r border-slate-300 ${rowBorderClass} p-2.5 bg-slate-50/80`}>
+                          <div className="space-y-2">
+                            <span className="text-[11px] font-extrabold uppercase text-slate-900 block leading-snug">
+                              {idx + 1}. {stageHeading}
+                            </span>
+                            <label
+                              htmlFor={`d-duration-${stageKey}`}
+                              className="block text-[10px] font-semibold text-slate-500"
+                            >
+                              {tplLabels.duration}
                             </label>
                             <input
-                              type="text"
-                              value={stage.stageName}
-                              onChange={(e) => handleUpdateStage(stage.id, 'stageName', e.target.value)}
-                              placeholder={t.stageNamePlaceholder}
-                              className="w-full min-h-[44px] px-3 py-2 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm font-bold text-slate-900 bg-white"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-xs font-bold text-slate-800 mb-1">
-                              {t.durationCol}
-                            </label>
-                            <input
+                              id={`d-duration-${stageKey}`}
                               type="text"
                               value={stage.duration}
-                              onChange={(e) => handleUpdateStage(stage.id, 'duration', e.target.value)}
+                              onChange={(e) => handleUpdateFixedStage(stageKey, 'duration', e.target.value)}
                               placeholder={t.durationInputPlaceholder}
-                              className="w-full min-h-[44px] px-3 py-2 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm text-slate-900 bg-white"
+                              className="w-full px-2 py-1.5 rounded border border-slate-300 focus:outline-none focus:ring-1 focus:ring-emerald-500 text-xs text-slate-900 bg-white font-medium"
                             />
                           </div>
-                        </div>
+                        </td>
 
-                        <div>
-                          <label className="block text-xs font-bold text-slate-800 mb-1">
-                            {t.teacherActivitiesHeader}
-                          </label>
+                        <td className={`border-r border-slate-300 ${rowBorderClass} p-2.5`}>
                           <AutoGrowingTextarea
-                            minRows={4}
+                            aria-label={`${stageHeading} ${tplLabels.teacherActivities}`}
+                            minRows={stageKey === 'development' ? 8 : 5}
                             value={stage.teacherActivities}
-                            onChange={(e) => handleUpdateStage(stage.id, 'teacherActivities', e.target.value)}
+                            onChange={(e) => handleUpdateFixedStage(stageKey, 'teacherActivities', e.target.value)}
                             placeholder={t.teacherActPlaceholder}
-                            className="min-h-[110px] p-2.5 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm text-slate-900 bg-white"
+                            className={`p-2 rounded border border-slate-300 focus:outline-none focus:ring-1 focus:ring-emerald-500 text-xs text-slate-900 ${rowMinHeight}`}
                           />
-                        </div>
+                        </td>
 
-                        <div>
-                          <label className="block text-xs font-bold text-slate-800 mb-1">
-                            {t.learnerActivitiesHeader}
-                          </label>
+                        <td className={`border-r border-slate-300 ${rowBorderClass} p-2.5`}>
                           <AutoGrowingTextarea
-                            minRows={4}
+                            aria-label={`${stageHeading} ${tplLabels.learnerActivities}`}
+                            minRows={stageKey === 'development' ? 8 : 5}
                             value={stage.learnerActivities}
-                            onChange={(e) => handleUpdateStage(stage.id, 'learnerActivities', e.target.value)}
+                            onChange={(e) => handleUpdateFixedStage(stageKey, 'learnerActivities', e.target.value)}
                             placeholder={t.learnerActPlaceholder}
-                            className="min-h-[110px] p-2.5 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm text-slate-900 bg-white"
+                            className={`p-2 rounded border border-slate-300 focus:outline-none focus:ring-1 focus:ring-emerald-500 text-xs text-slate-900 ${rowMinHeight}`}
                           />
-                        </div>
+                        </td>
 
-                        <div>
-                          <label className="block text-xs font-bold text-slate-800 mb-1">
-                            {t.competencesCrossCuttingHeader}
-                          </label>
-                          <AutoGrowingTextarea
-                            minRows={4}
-                            value={stage.competencesAndCrossCutting || ''}
-                            onChange={(e) =>
-                              handleUpdateStage(stage.id, 'competencesAndCrossCutting', e.target.value)
-                            }
-                            placeholder={t.competencesPlaceholder}
-                            className="min-h-[110px] p-2.5 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm text-slate-900 bg-white"
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
-                {/* Desktop 5-column table */}
-                <div className="hidden lg:block overflow-x-auto rounded-lg border border-slate-300">
-                  <table className="w-full text-xs text-left border-collapse">
-                    <thead>
-                      <tr className="bg-slate-100 text-slate-900 font-bold border-b border-slate-300 text-center">
-                        <th rowSpan={2} className="border-r border-slate-300 p-2.5 w-[18%] align-middle">
-                          {t.stageAndTimeHeader}
-                        </th>
-                        <th colSpan={2} className="border-r border-slate-300 p-2.5 w-[48%]">
-                          {t.activitiesGroupHeader}
-                        </th>
-                        <th rowSpan={2} className="border-r border-slate-300 p-2.5 w-[26%] align-middle">
-                          {t.competencesCrossCuttingHeader}
-                        </th>
-                        <th rowSpan={2} className="p-2.5 w-[80px] align-middle">
-                          Actions
-                        </th>
-                      </tr>
-                      <tr className="bg-slate-200 text-slate-900 font-bold border-b border-slate-300 text-center">
-                        <th className="border-r border-slate-300 p-2 w-[24%]">
-                          {t.teacherActivitiesHeader}
-                        </th>
-                        <th className="border-r border-slate-300 p-2 w-[24%]">
-                          {t.learnerActivitiesHeader}
-                        </th>
-                      </tr>
-                    </thead>
-
-                    <tbody className="divide-y divide-slate-300 bg-white">
-                      {plan.stages.map((stage, idx) => (
-                        <tr key={stage.id} className="hover:bg-slate-50/80 transition-colors align-top">
-                          <td className="border-r border-slate-300 p-2.5 bg-slate-50/70">
-                            <div className="space-y-1.5">
-                              <span className="text-[10px] font-bold uppercase text-slate-500 block">
-                                {t.stepNumberPrefix} {idx + 1}
-                              </span>
-                              <input
-                                type="text"
-                                value={stage.stageName}
-                                onChange={(e) => handleUpdateStage(stage.id, 'stageName', e.target.value)}
-                                placeholder={t.stageNamePlaceholder}
-                                className="w-full px-2 py-1.5 rounded border border-slate-300 focus:outline-none focus:ring-1 focus:ring-emerald-500 text-xs font-bold text-slate-900 bg-white"
-                              />
-                              <input
-                                type="text"
-                                value={stage.duration}
-                                onChange={(e) => handleUpdateStage(stage.id, 'duration', e.target.value)}
-                                placeholder={t.durationInputPlaceholder}
-                                className="w-full px-2 py-1 rounded border border-slate-300 focus:outline-none focus:ring-1 focus:ring-emerald-500 text-[11px] text-slate-700 bg-white"
-                              />
-
-                              {confirmDeleteStageId === stage.id ? (
-                                <div className="mt-2 p-1.5 rounded-lg bg-red-50 border border-red-200 text-center">
-                                  <p className="text-[10px] font-bold text-red-800 mb-1 leading-tight">
-                                    {t.confirmRemoveStage || 'Remove this stage?'}
-                                  </p>
-                                  <div className="flex items-center justify-center gap-1">
-                                    <button
-                                      type="button"
-                                      onClick={() => executeRemoveStage(stage.id)}
-                                      className="px-2 py-0.5 rounded text-[10px] font-bold bg-red-600 text-white hover:bg-red-700 cursor-pointer"
-                                    >
-                                      Yes, Remove
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => setConfirmDeleteStageId(null)}
-                                      className="px-2 py-0.5 rounded text-[10px] font-medium bg-slate-200 text-slate-700 hover:bg-slate-300 cursor-pointer"
-                                    >
-                                      Cancel
-                                    </button>
-                                  </div>
+                        {isSharedMergedCbc ? (
+                          idx === 0 && (
+                            <td
+                              rowSpan={3}
+                              className="p-3 bg-emerald-50/35 align-top border-l border-slate-300"
+                              data-testid="desktop-editor-auto-cbc-cell"
+                            >
+                              <div className="space-y-3 text-xs leading-relaxed text-slate-900">
+                                <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 text-[10px] font-bold border border-emerald-200">
+                                  <ShieldCheck className="w-3 h-3 shrink-0" />
+                                  <span>{ui.autoCbcBadge}</span>
                                 </div>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => handleRequestRemoveStage(stage.id)}
-                                  className="w-full mt-2 inline-flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg text-xs font-bold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 transition-colors cursor-pointer"
-                                  title={`Remove Stage ${idx + 1}`}
-                                >
-                                  <Trash2 className="w-3.5 h-3.5 text-red-600 shrink-0" />
-                                  <span>{t.removeStageBtn || 'Remove Stage'}</span>
-                                </button>
-                              )}
+                                <div>
+                                  <div className="font-bold text-slate-950 mb-1">{stageCbc.genericHeading}</div>
+                                  <ul className="space-y-1.5 list-none pl-0">
+                                    {stageCbc.genericEntries.map((entry) => (
+                                      <li key={`dgc-${entry.title}`} className="break-words">
+                                        <strong>• {entry.title}:</strong> {entry.explanation}
+                                      </li>
+                                    ))}
+                                  </ul>
+                                </div>
+                                <div>
+                                  <div className="font-bold text-slate-950 mb-1">{stageCbc.crossCuttingHeading}</div>
+                                  <ul className="space-y-1.5 list-none pl-0">
+                                    {stageCbc.crossCuttingEntries.map((entry) => (
+                                      <li key={`dcci-${entry.title}`} className="break-words">
+                                        <strong>• {entry.title}:</strong> {entry.explanation}
+                                      </li>
+                                    ))}
+                                  </ul>
+                                </div>
+                                <p className="text-[10.5px] text-slate-600 pt-2 border-t border-emerald-200/80 leading-snug">
+                                  {ui.autoCbcNote}
+                                </p>
+                              </div>
+                            </td>
+                          )
+                        ) : (
+                          <td
+                            className={`p-2.5 bg-emerald-50/25 align-top border-l border-slate-300 ${rowBorderClass}`}
+                            data-testid="desktop-editor-auto-cbc-stage-cell"
+                          >
+                            <div className="space-y-2 text-[11.5px] leading-relaxed text-slate-900">
+                              <div className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 text-[9.5px] font-bold border border-emerald-200">
+                                <ShieldCheck className="w-3 h-3 shrink-0" />
+                                <span>{ui.autoCbcBadge}</span>
+                              </div>
+                              <div>
+                                <div className="font-bold text-slate-950 mb-0.5">{stageCbc.genericHeading}</div>
+                                <ul className="space-y-1 list-none pl-0">
+                                  {stageCbc.genericEntries.map((entry) => (
+                                    <li key={`dgc-${stageKey}-${entry.title}`} className="break-words">
+                                      <strong>• {entry.title}:</strong> {entry.explanation}
+                                    </li>
+                                  ))}
+                                </ul>
+                              </div>
+                              <div>
+                                <div className="font-bold text-slate-950 mb-0.5">{stageCbc.crossCuttingHeading}</div>
+                                <ul className="space-y-1 list-none pl-0">
+                                  {stageCbc.crossCuttingEntries.map((entry) => (
+                                    <li key={`dcci-${stageKey}-${entry.title}`} className="break-words">
+                                      <strong>• {entry.title}:</strong> {entry.explanation}
+                                    </li>
+                                  ))}
+                                </ul>
+                              </div>
                             </div>
                           </td>
+                        )}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
 
-                          <td className="border-r border-slate-300 p-2.5">
-                            <AutoGrowingTextarea
-                              minRows={5}
-                              value={stage.teacherActivities}
-                              onChange={(e) => handleUpdateStage(stage.id, 'teacherActivities', e.target.value)}
-                              placeholder={t.teacherActPlaceholder}
-                              className="p-2 rounded border border-slate-300 focus:outline-none focus:ring-1 focus:ring-emerald-500 text-xs text-slate-900 min-h-[110px]"
-                            />
-                          </td>
-
-                          <td className="border-r border-slate-300 p-2.5">
-                            <AutoGrowingTextarea
-                              minRows={5}
-                              value={stage.learnerActivities}
-                              onChange={(e) => handleUpdateStage(stage.id, 'learnerActivities', e.target.value)}
-                              placeholder={t.learnerActPlaceholder}
-                              className="p-2 rounded border border-slate-300 focus:outline-none focus:ring-1 focus:ring-emerald-500 text-xs text-slate-900 min-h-[110px]"
-                            />
-                          </td>
-
-                          <td className="border-r border-slate-300 p-2.5">
-                            <AutoGrowingTextarea
-                              minRows={5}
-                              value={stage.competencesAndCrossCutting || ''}
-                              onChange={(e) =>
-                                handleUpdateStage(stage.id, 'competencesAndCrossCutting', e.target.value)
-                              }
-                              placeholder={t.competencesPlaceholder}
-                              className="p-2 rounded border border-slate-300 focus:outline-none focus:ring-1 focus:ring-emerald-500 text-xs text-slate-900 min-h-[110px]"
-                            />
-                          </td>
-
-                          <td className="p-2.5 text-center align-middle">
-                            <div className="flex flex-col items-center gap-1.5">
-                              <button
-                                type="button"
-                                disabled={idx === 0}
-                                onClick={() => handleMoveStage(idx, 'up')}
-                                className="p-1 rounded text-slate-500 hover:text-slate-800 hover:bg-slate-200 disabled:opacity-20 transition-colors cursor-pointer"
-                                title={t.moveUp}
-                              >
-                                <ArrowUp className="w-3.5 h-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                disabled={idx === plan.stages.length - 1}
-                                onClick={() => handleMoveStage(idx, 'down')}
-                                className="p-1 rounded text-slate-500 hover:text-slate-800 hover:bg-slate-200 disabled:opacity-20 transition-colors cursor-pointer"
-                                title={t.moveDown}
-                              >
-                                <ArrowDown className="w-3.5 h-3.5" />
-                              </button>
-                              {confirmDeleteStageId !== stage.id && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleRequestRemoveStage(stage.id)}
-                                  className="p-1 rounded text-red-500 hover:text-red-700 hover:bg-red-50 transition-colors cursor-pointer"
-                                  title={t.removeStageBtn || 'Remove Stage'}
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </>
-            )}
-
-            {plan.stages.length > 0 && (
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs text-slate-500 font-medium">
-                  {t.stagesCountSummary.replace('{count}', String(plan.stages.length))}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => handleAddStage('', '')}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-emerald-50 text-emerald-800 hover:bg-emerald-100 border border-emerald-300 transition-colors cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>{t.addAnotherStageBtn}</span>
-                </button>
-              </div>
-            )}
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 font-medium">
+              <span>{t.stagesCountSummary}</span>
+              <span className="text-[11px] text-emerald-800">{ui.autoCbcBadge}</span>
+            </div>
           </div>
 
           {/* ================= BOTTOM ROW: ISUZUMA MWARIMU YIKORA ================= */}
@@ -1772,6 +2487,9 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
           </div>
         </div>
 
+        {/* Optional Non-Intrusive Bottom Ad Placement (after form, before final Print/Preview/Save controls; hidden on print/export) */}
+        <LessonPlanAdSlot placement="bottom" className="my-2" />
+
         {/* Bottom Actions */}
         <div className="pt-4 border-t border-slate-200 flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-3">
           <button
@@ -1785,8 +2503,16 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
             <button
               type="button"
-              onClick={() => onPrintPreview({ ...plan, unitTopic: plan.unitTopic || plan.unitTitle || '', unitTitle: plan.unitTitle || plan.unitTopic || '' })}
-              className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-800 transition-colors border border-slate-300 cursor-pointer"
+              onClick={() =>
+                onPrintPreview({
+                  ...plan,
+                  language: activeContentLangRef.current,
+                  unitTopic: plan.unitTopic || plan.unitTitle || '',
+                  unitTitle: plan.unitTitle || plan.unitTopic || ''
+                })
+              }
+              disabled={isTranslating}
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-800 transition-colors border border-slate-300 cursor-pointer disabled:opacity-50"
             >
               <Printer className="w-4 h-4 text-slate-600" />
               <span>{t.printPreviewPdf}</span>
@@ -1795,7 +2521,7 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
             <button
               type="button"
               onClick={() => handleSave()}
-              disabled={isSaving}
+              disabled={isSaving || isTranslating}
               className="inline-flex items-center justify-center gap-2 px-6 py-3 sm:py-2.5 rounded-xl text-sm font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-md transition-all active:scale-95 disabled:opacity-50 cursor-pointer"
             >
               <Save className="w-4 h-4" />
@@ -1804,6 +2530,719 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
           </div>
         </div>
       </div>
+    </div>
+  );
+};
+
+// --- Merged from src/components/GeneralActivitiesBankPanel.tsx ---
+
+interface GeneralActivitiesBankPanelProps {
+  currentPlan: LessonPlan;
+  stageLabels: Record<ActivityBankStageKey, string>;
+  onApplyToLessonPlan: (
+    entry: ActivityBankEntry,
+    selection: ActivityBankSelection,
+    mode: 'replace' | 'append'
+  ) => void;
+}
+
+export const GeneralActivitiesBankPanel: React.FC<GeneralActivitiesBankPanelProps> = ({
+  currentPlan,
+  stageLabels,
+  onApplyToLessonPlan
+}) => {
+  const [open, setOpen] = useState(false);
+  const [entries, setEntries] = useState<ActivityBankEntry[]>(() => loadActivityBankEntries());
+  const [activeId, setActiveId] = useState<string>(() => loadActivityBankEntries()[0]?.id || '');
+  const [selection, setSelection] = useState<ActivityBankSelection>(() => {
+    const first = loadActivityBankEntries()[0];
+    return first ? buildFullActivitySelection(first) : buildEmptyActivitySelection();
+  });
+  const [applyMode, setApplyMode] = useState<'replace' | 'append'>('replace');
+  const [editingEntry, setEditingEntry] = useState<ActivityBankEntry | null>(null);
+  const [newStepDrafts, setNewStepDrafts] = useState<Record<string, string>>({});
+  const [notice, setNotice] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  const activeEntry = useMemo(
+    () => entries.find((e) => e.id === activeId) || entries[0] || null,
+    [entries, activeId]
+  );
+
+  useEffect(() => {
+    if (activeEntry && !editingEntry) {
+      setSelection(buildFullActivitySelection(activeEntry));
+    }
+  }, [activeEntry?.id]);
+
+  const showNotice = (msg: string) => {
+    setNotice(msg);
+    setTimeout(() => setNotice((prev) => (prev === msg ? null : prev)), 4000);
+  };
+
+  const selectedCount = countSelectedActivitySteps(selection);
+
+  const handleSelectEntry = (id: string) => {
+    setActiveId(id);
+    setEditingEntry(null);
+    setConfirmDeleteId(null);
+    const found = entries.find((e) => e.id === id);
+    if (found) setSelection(buildFullActivitySelection(found));
+  };
+
+  const toggleStep = (stageKey: ActivityBankStageKey, role: 'teacher' | 'learner', idx: number) => {
+    setSelection((prev) => {
+      const listKey = role === 'teacher' ? 'teacherIndices' : 'learnerIndices';
+      const cur = prev.stages[stageKey][listKey];
+      const next = cur.includes(idx) ? cur.filter((x) => x !== idx) : [...cur, idx].sort((a, b) => a - b);
+      return {
+        ...prev,
+        stages: {
+          ...prev.stages,
+          [stageKey]: {
+            ...prev.stages[stageKey],
+            [listKey]: next
+          }
+        }
+      };
+    });
+  };
+
+  const toggleStageAll = (stageKey: ActivityBankStageKey, checked: boolean) => {
+    if (!activeEntry) return;
+    setSelection((prev) => ({
+      ...prev,
+      stages: {
+        ...prev.stages,
+        [stageKey]: {
+          includeTiming: checked && Boolean(activeEntry.stages[stageKey].timing.trim()),
+          teacherIndices: checked ? activeEntry.stages[stageKey].teacherSteps.map((_, i) => i) : [],
+          learnerIndices: checked ? activeEntry.stages[stageKey].learnerSteps.map((_, i) => i) : []
+        }
+      }
+    }));
+  };
+
+  const handleStartEdit = () => {
+    if (!activeEntry) return;
+    setEditingEntry(cloneActivityBankEntry(activeEntry));
+    setNewStepDrafts({});
+    setConfirmDeleteId(null);
+  };
+
+  const handleCreateBlankPreset = () => {
+    const blank = createBlankActivityBankEntry('New General Activity Set');
+    setEditingEntry(blank);
+    setNewStepDrafts({});
+    setOpen(true);
+    setConfirmDeleteId(null);
+  };
+
+  const handleSaveCurrentPlanAsPreset = () => {
+    const fromPlan = createEntryFromLessonPlan(currentPlan);
+    const hasAny = ACTIVITY_BANK_STAGE_ORDER.some(
+      (k) => fromPlan.stages[k].teacherSteps.length > 0 || fromPlan.stages[k].learnerSteps.length > 0
+    );
+    if (!hasAny && !fromPlan.description) {
+      showNotice('Enter at least one activity step or description in your Lesson Plan first.');
+      return;
+    }
+    const nextEntries = saveActivityBankEntry(fromPlan);
+    setEntries(nextEntries);
+    setActiveId(fromPlan.id);
+    setSelection(buildFullActivitySelection(fromPlan));
+    setEditingEntry(null);
+    setOpen(true);
+    showNotice(`Saved "${fromPlan.title}" to your Activities Bank for reuse.`);
+  };
+
+  const handleSaveEditedPreset = (saveAsCopy = false) => {
+    if (!editingEntry) return;
+    const cleanTitle = editingEntry.title.trim() || 'Untitled Activity Set';
+    const baseEntry: ActivityBankEntry = saveAsCopy
+      ? {
+          ...cloneActivityBankEntry(editingEntry),
+          id: `custom-act-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+          title: `${cleanTitle} (Copy)`,
+          isBuiltIn: false,
+          createdAt: new Date().toISOString()
+        }
+      : { ...cloneActivityBankEntry(editingEntry), title: cleanTitle };
+
+    ACTIVITY_BANK_STAGE_ORDER.forEach((k) => {
+      baseEntry.stages[k].teacherSteps = baseEntry.stages[k].teacherSteps
+        .map((s) => stripLeadingStepPrefix(s))
+        .filter(Boolean);
+      baseEntry.stages[k].learnerSteps = baseEntry.stages[k].learnerSteps
+        .map((s) => stripLeadingStepPrefix(s))
+        .filter(Boolean);
+    });
+
+    const nextEntries = saveActivityBankEntry(baseEntry);
+    setEntries(nextEntries);
+    setActiveId(baseEntry.id);
+    setSelection(buildFullActivitySelection(baseEntry));
+    setEditingEntry(null);
+    showNotice(`Saved "${baseEntry.title}" to Activities Bank.`);
+  };
+
+  const handleConfirmDelete = (entryId: string) => {
+    const nextEntries = deleteActivityBankEntry(entryId);
+    setEntries(nextEntries);
+    setConfirmDeleteId(null);
+    setEditingEntry(null);
+    const fallback = nextEntries.find((e) => e.id === entryId) || nextEntries[0];
+    if (fallback) {
+      setActiveId(fallback.id);
+      setSelection(buildFullActivitySelection(fallback));
+    }
+    showNotice(
+      entries.find((e) => e.id === entryId)?.isBuiltIn
+        ? 'Sample activity set restored to its original default.'
+        : 'Custom activity set deleted from your bank.'
+    );
+  };
+
+  const updateEditingStep = (
+    stageKey: ActivityBankStageKey,
+    role: 'teacher' | 'learner',
+    idx: number,
+    value: string
+  ) => {
+    setEditingEntry((prev) => {
+      if (!prev) return prev;
+      const listKey = role === 'teacher' ? 'teacherSteps' : 'learnerSteps';
+      const nextList = [...prev.stages[stageKey][listKey]];
+      nextList[idx] = value;
+      return {
+        ...prev,
+        stages: {
+          ...prev.stages,
+          [stageKey]: {
+            ...prev.stages[stageKey],
+            [listKey]: nextList
+          }
+        }
+      };
+    });
+  };
+
+  const addEditingStep = (stageKey: ActivityBankStageKey, role: 'teacher' | 'learner') => {
+    const draftKey = `${stageKey}_${role}`;
+    const raw = stripLeadingStepPrefix(newStepDrafts[draftKey] || '');
+    setEditingEntry((prev) => {
+      if (!prev) return prev;
+      const listKey = role === 'teacher' ? 'teacherSteps' : 'learnerSteps';
+      return {
+        ...prev,
+        stages: {
+          ...prev.stages,
+          [stageKey]: {
+            ...prev.stages[stageKey],
+            [listKey]: [...prev.stages[stageKey][listKey], raw]
+          }
+        }
+      };
+    });
+    setNewStepDrafts((prev) => ({ ...prev, [draftKey]: '' }));
+  };
+
+  const deleteEditingStep = (stageKey: ActivityBankStageKey, role: 'teacher' | 'learner', idx: number) => {
+    setEditingEntry((prev) => {
+      if (!prev) return prev;
+      const listKey = role === 'teacher' ? 'teacherSteps' : 'learnerSteps';
+      const nextList = prev.stages[stageKey][listKey].filter((_, i) => i !== idx);
+      return {
+        ...prev,
+        stages: {
+          ...prev.stages,
+          [stageKey]: {
+            ...prev.stages[stageKey],
+            [listKey]: nextList
+          }
+        }
+      };
+    });
+  };
+
+  const handleApply = () => {
+    if (!activeEntry) return;
+    const hasTiming = ACTIVITY_BANK_STAGE_ORDER.some((k) => selection.stages[k].includeTiming);
+    if (selectedCount === 0 && !selection.includeDescription && !hasTiming) {
+      showNotice('Select at least one activity, timing, or description to add.');
+      return;
+    }
+    onApplyToLessonPlan(activeEntry, selection, applyMode);
+    showNotice(
+      `Added ${selectedCount} numbered step(s) from "${activeEntry.title}" to your Lesson Plan (${applyMode === 'append' ? 'appended & renumbered' : 'replaced'}).`
+    );
+  };
+
+  return (
+    <div
+      className="rounded-xl border border-indigo-200 bg-indigo-50/40 overflow-hidden"
+      data-testid="general-activities-bank-panel"
+    >
+      {/* Header / Toggle */}
+      <div className="px-3.5 sm:px-4 py-3 bg-indigo-50 border-b border-indigo-200/80 flex flex-wrap items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => setOpen((prev) => !prev)}
+          data-testid="activities-bank-toggle"
+          className="flex items-center gap-2 text-left cursor-pointer min-w-0 flex-1"
+        >
+          <BookOpenCheck className="w-4 h-4 text-indigo-700 shrink-0" />
+          <div className="min-w-0">
+            <span className="block text-xs sm:text-sm font-extrabold text-indigo-950">
+              General Teaching and Learning Activities Bank
+            </span>
+            <span className="block text-[11px] text-indigo-800/80">
+              {entries.length} reusable set(s) — Preview, select all or specific steps (1, 2, 3...), edit, save, and add to Lesson Plan
+            </span>
+          </div>
+          {open ? (
+            <ChevronDown className="w-4 h-4 text-indigo-700 shrink-0" />
+          ) : (
+            <ChevronRight className="w-4 h-4 text-indigo-700 shrink-0" />
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={handleSaveCurrentPlanAsPreset}
+          data-testid="bank-save-from-plan-btn"
+          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-indigo-300 hover:bg-indigo-100 text-indigo-900 text-[11px] font-bold cursor-pointer shrink-0"
+        >
+          <Save className="w-3.5 h-3.5" />
+          <span>Save Plan Steps to Bank</span>
+        </button>
+      </div>
+
+      {open && (
+        <div className="p-3.5 sm:p-4 space-y-3.5 text-xs">
+          {notice && (
+            <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-300 text-emerald-900 font-semibold flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                {notice}
+              </span>
+              <button type="button" onClick={() => setNotice(null)} className="cursor-pointer p-0.5">
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* Preset selector toolbar */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
+              <label htmlFor="activity-bank-select" className="font-bold text-slate-800 shrink-0">
+                Activity Set:
+              </label>
+              <select
+                id="activity-bank-select"
+                value={activeEntry?.id || ''}
+                onChange={(e) => handleSelectEntry(e.target.value)}
+                className="min-w-[200px] max-w-full flex-1 sm:flex-none min-h-[36px] px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-900"
+              >
+                {entries.map((e) => (
+                  <option key={e.id} value={e.id}>
+                    {e.title} {e.isBuiltIn ? '(Sample)' : '(Custom)'}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {!editingEntry && activeEntry && (
+                <button
+                  type="button"
+                  onClick={handleStartEdit}
+                  data-testid="bank-edit-preset-btn"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 font-bold text-slate-800 cursor-pointer"
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                  <span>Edit Set</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleCreateBlankPreset}
+                data-testid="bank-new-preset-btn"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-indigo-300 hover:bg-indigo-50 font-bold text-indigo-800 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>New Set</span>
+              </button>
+              {activeEntry && !editingEntry && (
+                confirmDeleteId === activeEntry.id ? (
+                  <div className="inline-flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => handleConfirmDelete(activeEntry.id)}
+                      data-testid="bank-confirm-delete-btn"
+                      className="px-2 py-1.5 rounded-lg bg-rose-600 text-white font-bold cursor-pointer"
+                    >
+                      {activeEntry.isBuiltIn ? 'Restore Default' : 'Confirm Delete'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteId(null)}
+                      className="px-2 py-1.5 rounded-lg bg-slate-200 text-slate-800 font-bold cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteId(activeEntry.id)}
+                    data-testid="bank-delete-preset-btn"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-rose-200 hover:bg-rose-50 font-bold text-rose-700 cursor-pointer"
+                  >
+                    {activeEntry.isBuiltIn ? (
+                      <>
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>Reset Sample</span>
+                      </>
+                    ) : (
+                      <>
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Delete</span>
+                      </>
+                    )}
+                  </button>
+                )
+              )}
+            </div>
+          </div>
+
+          {/* EDIT MODE */}
+          {editingEntry ? (
+            <div
+              className="rounded-xl border-2 border-indigo-300 bg-white p-3.5 space-y-4"
+              data-testid="bank-edit-form"
+            >
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-800 mb-1">Set Title</label>
+                  <input
+                    type="text"
+                    value={editingEntry.title}
+                    onChange={(e) => setEditingEntry({ ...editingEntry, title: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs text-slate-900"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-800 mb-1">
+                    Description of teaching and learning activities
+                  </label>
+                  <input
+                    type="text"
+                    value={editingEntry.description}
+                    onChange={(e) => setEditingEntry({ ...editingEntry, description: e.target.value })}
+                    placeholder="Overall summary of the lesson activities..."
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs text-slate-900"
+                  />
+                </div>
+              </div>
+
+              {ACTIVITY_BANK_STAGE_ORDER.map((stageKey, sIdx) => {
+                const st = editingEntry.stages[stageKey];
+                return (
+                  <div key={stageKey} className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-extrabold text-slate-900 uppercase">
+                        {sIdx + 1}. {stageLabels[stageKey]}
+                      </span>
+                      <label className="inline-flex items-center gap-1.5 font-bold text-slate-700">
+                        <span>Timing:</span>
+                        <input
+                          type="text"
+                          value={st.timing}
+                          onChange={(e) =>
+                            setEditingEntry({
+                              ...editingEntry,
+                              stages: {
+                                ...editingEntry.stages,
+                                [stageKey]: { ...st, timing: e.target.value }
+                              }
+                            })
+                          }
+                          placeholder="e.g. 5 min"
+                          className="w-24 px-2 py-1 rounded border border-slate-300 bg-white text-xs text-slate-900"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                      {(['teacher', 'learner'] as const).map((role) => {
+                        const steps = role === 'teacher' ? st.teacherSteps : st.learnerSteps;
+                        const draftKey = `${stageKey}_${role}`;
+                        return (
+                          <div key={role} className="bg-white rounded-lg border border-slate-200 p-2.5 space-y-2">
+                            <div className="font-bold text-slate-800">
+                              {role === 'teacher' ? "Teacher's Activity" : "Learner's Activity"} ({steps.length})
+                            </div>
+                            <div className="space-y-1.5">
+                              {steps.map((step, idx) => (
+                                <div key={`${stageKey}-${role}-${idx}`} className="flex items-start gap-1.5">
+                                  <span className="w-5 text-right font-bold text-indigo-700 pt-1.5 shrink-0">
+                                    {idx + 1}.
+                                  </span>
+                                  <input
+                                    type="text"
+                                    value={step}
+                                    onChange={(e) => updateEditingStep(stageKey, role, idx, e.target.value)}
+                                    className="flex-1 min-w-0 px-2 py-1 rounded border border-slate-300 text-xs text-slate-900"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => deleteEditingStep(stageKey, role, idx)}
+                                    title="Delete step"
+                                    className="p-1.5 rounded text-rose-600 hover:bg-rose-50 cursor-pointer shrink-0"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                            <div className="flex items-center gap-1.5 pt-1 border-t border-slate-100">
+                              <input
+                                type="text"
+                                value={newStepDrafts[draftKey] || ''}
+                                onChange={(e) => setNewStepDrafts((prev) => ({ ...prev, [draftKey]: e.target.value }))}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    addEditingStep(stageKey, role);
+                                  }
+                                }}
+                                placeholder={`Add step ${steps.length + 1}...`}
+                                className="flex-1 min-w-0 px-2 py-1 rounded border border-dashed border-slate-300 text-xs text-slate-900"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => addEditingStep(stageKey, role)}
+                                className="inline-flex items-center gap-0.5 px-2 py-1 rounded bg-indigo-100 hover:bg-indigo-200 text-indigo-900 font-bold cursor-pointer shrink-0"
+                              >
+                                <Plus className="w-3.5 h-3.5" /> Add
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => setEditingEntry(null)}
+                  className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 font-bold text-slate-700 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSaveEditedPreset(true)}
+                  className="px-3 py-1.5 rounded-lg bg-white border border-indigo-300 hover:bg-indigo-50 font-bold text-indigo-800 cursor-pointer"
+                >
+                  Save as New Copy
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSaveEditedPreset(false)}
+                  data-testid="bank-save-edit-btn"
+                  className="inline-flex items-center gap-1 px-4 py-1.5 rounded-lg bg-indigo-700 hover:bg-indigo-600 text-white font-bold cursor-pointer"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>Save Changes</span>
+                </button>
+              </div>
+            </div>
+          ) : activeEntry ? (
+            /* PREVIEW & SELECT MODE */
+            <div className="space-y-3">
+              {/* Description checkbox */}
+              {activeEntry.description && (
+                <label className="flex items-start gap-2 p-2.5 rounded-lg bg-white border border-slate-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={selection.includeDescription}
+                    onChange={(e) =>
+                      setSelection((prev) => ({ ...prev, includeDescription: e.target.checked }))
+                    }
+                    className="mt-0.5 accent-indigo-700"
+                  />
+                  <div className="min-w-0">
+                    <span className="block font-bold text-slate-800">
+                      Description of teaching and learning activities
+                    </span>
+                    <span className="block text-slate-700 mt-0.5 break-words">{activeEntry.description}</span>
+                  </div>
+                </label>
+              )}
+
+              {/* Selection mode & Select All / Clear */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setSelection(buildFullActivitySelection(activeEntry))}
+                    data-testid="bank-select-all-btn"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-white border border-slate-300 hover:bg-slate-50 font-bold text-slate-700 cursor-pointer"
+                  >
+                    <CheckSquare className="w-3.5 h-3.5 text-indigo-700" />
+                    <span>Select All</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelection(buildEmptyActivitySelection())}
+                    data-testid="bank-clear-selection-btn"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-white border border-slate-300 hover:bg-slate-50 font-bold text-slate-700 cursor-pointer"
+                  >
+                    <Square className="w-3.5 h-3.5 text-slate-400" />
+                    <span>Clear</span>
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="inline-flex items-center gap-1 font-semibold text-slate-700 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="bankApplyMode"
+                      checked={applyMode === 'replace'}
+                      onChange={() => setApplyMode('replace')}
+                    />
+                    <span>Replace selected stages</span>
+                  </label>
+                  <label className="inline-flex items-center gap-1 font-semibold text-slate-700 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="bankApplyMode"
+                      checked={applyMode === 'append'}
+                      onChange={() => setApplyMode('append')}
+                    />
+                    <span>Append &amp; renumber</span>
+                  </label>
+                </div>
+              </div>
+
+              {/* 3 Stage Previews */}
+              <div className="space-y-2.5">
+                {ACTIVITY_BANK_STAGE_ORDER.map((stageKey, sIdx) => {
+                  const st = activeEntry.stages[stageKey];
+                  const stSel = selection.stages[stageKey];
+                  const totalStageSteps = st.teacherSteps.length + st.learnerSteps.length;
+                  const pickedStageSteps = stSel.teacherIndices.length + stSel.learnerIndices.length;
+                  const allStageChecked = totalStageSteps > 0 && pickedStageSteps === totalStageSteps;
+                  return (
+                    <div key={stageKey} className="rounded-lg border border-slate-200 bg-white overflow-hidden">
+                      <div className="px-3 py-2 bg-slate-100/90 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="checkbox"
+                            checked={allStageChecked}
+                            onChange={(e) => toggleStageAll(stageKey, e.target.checked)}
+                            aria-label={`Select all ${stageLabels[stageKey]} activities`}
+                            className="accent-indigo-700"
+                          />
+                          <span className="font-extrabold text-slate-900">
+                            {sIdx + 1}. {stageLabels[stageKey]}
+                          </span>
+                          {st.timing && (
+                            <label className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-700 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={stSel.includeTiming}
+                                onChange={(e) =>
+                                  setSelection((prev) => ({
+                                    ...prev,
+                                    stages: {
+                                      ...prev.stages,
+                                      [stageKey]: { ...prev.stages[stageKey], includeTiming: e.target.checked }
+                                    }
+                                  }))
+                                }
+                              />
+                              <span>({st.timing})</span>
+                            </label>
+                          )}
+                        </div>
+                        <span className="text-[11px] font-bold text-indigo-700">
+                          {pickedStageSteps}/{totalStageSteps} selected
+                        </span>
+                      </div>
+
+                      <div className="p-2.5 grid grid-cols-1 lg:grid-cols-2 gap-3">
+                        {/* Teacher */}
+                        <div className="space-y-1">
+                          <div className="font-bold text-slate-800">Teacher&apos;s Activity</div>
+                          {st.teacherSteps.map((step, idx) => (
+                            <label
+                              key={`${stageKey}-t-${idx}`}
+                              className="flex items-start gap-2 p-1.5 rounded hover:bg-indigo-50/60 cursor-pointer"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={stSel.teacherIndices.includes(idx)}
+                                onChange={() => toggleStep(stageKey, 'teacher', idx)}
+                                className="mt-0.5 accent-indigo-700 shrink-0"
+                              />
+                              <span className="text-slate-800 break-words">
+                                <strong className="text-indigo-800">{idx + 1}.</strong> {step}
+                              </span>
+                            </label>
+                          ))}
+                        </div>
+
+                        {/* Learner */}
+                        <div className="space-y-1">
+                          <div className="font-bold text-slate-800">Learner&apos;s Activity</div>
+                          {st.learnerSteps.map((step, idx) => (
+                            <label
+                              key={`${stageKey}-l-${idx}`}
+                              className="flex items-start gap-2 p-1.5 rounded hover:bg-indigo-50/60 cursor-pointer"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={stSel.learnerIndices.includes(idx)}
+                                onChange={() => toggleStep(stageKey, 'learner', idx)}
+                                className="mt-0.5 accent-indigo-700 shrink-0"
+                              />
+                              <span className="text-slate-800 break-words">
+                                <strong className="text-indigo-800">{idx + 1}.</strong> {step}
+                              </span>
+                            </label>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Add to Lesson Plan Action */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <span className="text-[11px] text-slate-600">
+                  Selected steps keep sequential numbering (1, 2, 3...) and remain fully editable in both the Editor and downloaded Word (.docx) file.
+                </span>
+                <button
+                  type="button"
+                  onClick={handleApply}
+                  data-testid="bank-add-to-lesson-plan-btn"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-extrabold shadow-sm cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Add to Lesson Plan ({selectedCount})</span>
+                </button>
+              </div>
+            </div>
+          ) : null}
+        </div>
+      )}
     </div>
   );
 };

@@ -15,7 +15,7 @@ import { useAuth } from '../context/AuthContext';
 import { useWebsiteDesign } from '../context/WebsiteDesignContext';
 import { NotificationBell } from './NotificationBell';
 import { PushAnnouncement } from '../types/platform';
-import { BlogCategory, DEFAULT_AI_BLOG_CATEGORIES } from '../types/blog';
+import { BlogCategory, DEFAULT_AI_BLOG_CATEGORIES } from '../types/platform';
 import {
   subscribeToBlogCategories,
   mergeCategoriesForDisplay
@@ -24,14 +24,14 @@ import {
   resolveAllNewsLabel,
   resolveCategoryNavItemStyle,
   scrollMainContentToTop
-} from '../utils/websiteDesignUtils';
+} from '../utils/appearanceUtils';
 import { hasValidHeaderVideoSource, resolveHeaderCanvasContainerStyle } from '../utils/headerDesignerUtils';
 import {
   isSafeHeaderBackgroundUrl,
   normalizeHeaderBackgroundSettings,
   resolveHeaderBackgroundOverlayRgba
 } from '../utils/appearanceUtils';
-import { HeaderDeviceViewport } from '../types/websiteDesign';
+import { HeaderDeviceViewport } from '../types/platform';
 import { HeaderElementRenderer } from './HeaderElementRenderer';
 
 export type WebsitePage =

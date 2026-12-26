@@ -492,6 +492,134 @@ class FirestoreRulesEngine {
       typeof data.updatedBy === 'string' && data.updatedBy.length >= 1 && data.updatedBy.length <= 160
     );
   }
+
+  // 8. Lesson Preparation Independent Analytics Counters
+  public isValidLessonPlanDateKey(dateKey: string): boolean {
+    return typeof dateKey === 'string' && dateKey.length === 10 && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(dateKey);
+  }
+
+  public canReadLessonPlanSummary(isList: boolean, auth: AuthContext | null): boolean {
+    return isList ? this.isAdmin(auth) : true;
+  }
+
+  public canWriteLessonPlanSummary(auth: AuthContext | null, newData: any, oldData?: any): boolean {
+    if (this.isAdmin(auth)) return true;
+    if (!newData || typeof newData !== 'object') return false;
+    const keys = ['totalViews', 'uniqueVisitors', 'updatedAt'];
+    const actualKeys = Object.keys(newData);
+    if (!keys.every((k) => k in newData) || !actualKeys.every((k) => keys.includes(k))) return false;
+    if (typeof newData.updatedAt !== 'string' || newData.updatedAt.length < 10 || newData.updatedAt.length > 60) {
+      return false;
+    }
+    if (!oldData) {
+      return (
+        Number.isInteger(newData.totalViews) &&
+        newData.totalViews === 1 &&
+        Number.isInteger(newData.uniqueVisitors) &&
+        (newData.uniqueVisitors === 0 || newData.uniqueVisitors === 1)
+      );
+    }
+    return (
+      Number.isInteger(oldData.totalViews) &&
+      Number.isInteger(oldData.uniqueVisitors) &&
+      Number.isInteger(newData.totalViews) &&
+      newData.totalViews === oldData.totalViews + 1 &&
+      Number.isInteger(newData.uniqueVisitors) &&
+      (newData.uniqueVisitors === oldData.uniqueVisitors ||
+        newData.uniqueVisitors === oldData.uniqueVisitors + 1)
+    );
+  }
+
+  public canReadLessonPlanDaily(auth: AuthContext | null): boolean {
+    return this.isAdmin(auth);
+  }
+
+  public canWriteLessonPlanDaily(
+    auth: AuthContext | null,
+    dateKey: string,
+    newData: any,
+    oldData?: any
+  ): boolean {
+    if (this.isAdmin(auth)) return true;
+    if (!this.isValidLessonPlanDateKey(dateKey) || !newData || typeof newData !== 'object') return false;
+    const keys = ['dateKey', 'monthKey', 'views', 'uniqueVisitors', 'updatedAt'];
+    const actualKeys = Object.keys(newData);
+    if (!keys.every((k) => k in newData) || !actualKeys.every((k) => keys.includes(k))) return false;
+    if (newData.dateKey !== dateKey) return false;
+    if (typeof newData.monthKey !== 'string' || !/^[0-9]{4}-[0-9]{2}$/.test(newData.monthKey)) return false;
+    if (dateKey.slice(0, 7) !== newData.monthKey) return false;
+    if (typeof newData.updatedAt !== 'string' || newData.updatedAt.length < 10 || newData.updatedAt.length > 60) {
+      return false;
+    }
+    if (!oldData) {
+      return (
+        Number.isInteger(newData.views) &&
+        newData.views === 1 &&
+        Number.isInteger(newData.uniqueVisitors) &&
+        (newData.uniqueVisitors === 0 || newData.uniqueVisitors === 1)
+      );
+    }
+    return (
+      newData.dateKey === oldData.dateKey &&
+      newData.monthKey === oldData.monthKey &&
+      Number.isInteger(oldData.views) &&
+      Number.isInteger(oldData.uniqueVisitors) &&
+      Number.isInteger(newData.views) &&
+      newData.views === oldData.views + 1 &&
+      Number.isInteger(newData.uniqueVisitors) &&
+      (newData.uniqueVisitors === oldData.uniqueVisitors ||
+        newData.uniqueVisitors === oldData.uniqueVisitors + 1)
+    );
+  }
+
+  public canReadCbcCompetences(isList: boolean, auth: AuthContext | null): boolean {
+    return isList ? this.isAdmin(auth) : true;
+  }
+
+  public canWriteCbcCompetences(auth: AuthContext | null, data: any): boolean {
+    if (!this.isAdmin(auth) || !data || typeof data !== 'object') return false;
+    const keys = ['version', 'items', 'updatedAt', 'updatedBy'];
+    const actualKeys = Object.keys(data);
+    if (!keys.every((k) => k in data) || !actualKeys.every((k) => keys.includes(k))) return false;
+    if (data.version !== 1) return false;
+    if (!Array.isArray(data.items) || data.items.length < 1 || data.items.length > 60) return false;
+    if (typeof data.updatedAt !== 'string' || data.updatedAt.length < 10 || data.updatedAt.length > 60) return false;
+    if (typeof data.updatedBy !== 'string' || data.updatedBy.length < 1 || data.updatedBy.length > 160) return false;
+    return true;
+  }
+
+  public canReadLessonPlanTemplate(isList: boolean, auth: AuthContext | null): boolean {
+    return isList ? this.isAdmin(auth) : true;
+  }
+
+  public canWriteLessonPlanTemplate(auth: AuthContext | null, data: any): boolean {
+    if (!this.isAdmin(auth) || !data || typeof data !== 'object') return false;
+    const keys = ['schemaVersion', 'version', 'cbcDisplayMode', 'payload', 'updatedAt', 'updatedBy'];
+    const actualKeys = Object.keys(data);
+    if (!keys.every((k) => k in data) || !actualKeys.every((k) => keys.includes(k))) return false;
+    if (data.schemaVersion !== 1 || !Number.isInteger(data.schemaVersion)) return false;
+    if (!Number.isInteger(data.version) || data.version < 1 || data.version > 100000) return false;
+    if (!['per_stage', 'repeat_all', 'shared_merged'].includes(data.cbcDisplayMode)) return false;
+    if (typeof data.payload !== 'string' || data.payload.length < 10 || data.payload.length > 450000) return false;
+    if (typeof data.updatedAt !== 'string' || data.updatedAt.length < 10 || data.updatedAt.length > 60) return false;
+    if (typeof data.updatedBy !== 'string' || data.updatedBy.length < 1 || data.updatedBy.length > 160) return false;
+    return true;
+  }
+
+  public canReadLessonPlanTemplateHistory(auth: AuthContext | null): boolean {
+    return this.isAdmin(auth);
+  }
+
+  public canWriteLessonPlanTemplateHistory(auth: AuthContext | null, data: any): boolean {
+    if (!this.isAdmin(auth) || !data || typeof data !== 'object') return false;
+    const keys = ['updatedAt', 'updatedBy', 'entries'];
+    const actualKeys = Object.keys(data);
+    if (!keys.every((k) => k in data) || !actualKeys.every((k) => keys.includes(k))) return false;
+    if (typeof data.updatedAt !== 'string' || data.updatedAt.length < 10 || data.updatedAt.length > 60) return false;
+    if (typeof data.updatedBy !== 'string' || data.updatedBy.length < 1 || data.updatedBy.length > 160) return false;
+    if (!Array.isArray(data.entries) || data.entries.length > 20) return false;
+    return true;
+  }
 }
 
 export function runSecurityAuditTests() {
@@ -1073,6 +1201,167 @@ export function runSecurityAuditTests() {
         lessons: [{ id: 'l-bad', lessonNumber: '1.1', lessonTitle: 'Invalid', order: 0, entryType: 'hack' }]
       }) &&
       firestoreRulesSrc.includes("entryType in ['lesson', 'assessment']")
+  );
+
+  // 8. Lesson Preparation Independent Page-View Analytics Rules
+  console.log('\n--- 8. LESSON PREPARATION ANALYTICS SECURITY TESTS ---');
+  assert(
+    'firestore.rules defines hardened lesson_plan_stats/summary and lesson_plan_stats_daily/{dateKey} without exposing legacy lesson_plans',
+    firestoreRulesSrc.includes('match /lesson_plan_stats/summary') &&
+      firestoreRulesSrc.includes('match /lesson_plan_stats_daily/{dateKey}') &&
+      firestoreRulesSrc.includes('isValidLessonPlanSummaryCreate') &&
+      firestoreRulesSrc.includes('isValidLessonPlanSummaryUpdate') &&
+      firestoreRulesSrc.includes('isValidLessonPlanDailyCreate') &&
+      firestoreRulesSrc.includes('isValidLessonPlanDailyUpdate') &&
+      !firestoreRulesSrc.includes('match /lesson_plans/')
+  );
+  assert(
+    'Summary totalViews is get-readable publicly, list is Admin-only, daily breakdowns are strictly Admin-only to read',
+    engine.canReadLessonPlanSummary(false, null) &&
+      !engine.canReadLessonPlanSummary(true, null) &&
+      engine.canReadLessonPlanSummary(true, admin) &&
+      !engine.canReadLessonPlanDaily(null) &&
+      !engine.canReadLessonPlanDaily(randomGoogleUser) &&
+      engine.canReadLessonPlanDaily(admin)
+  );
+  const lpSummaryInit = { totalViews: 1, uniqueVisitors: 1, updatedAt: '2026-12-24T10:00:00.000Z' };
+  const lpSummaryOld = { totalViews: 10, uniqueVisitors: 7, updatedAt: '2026-12-24T09:00:00.000Z' };
+  assert(
+    'Public visitor CAN increment lesson_plan_stats/summary by exactly +1 (and unique +0/+1)',
+    engine.canWriteLessonPlanSummary(null, lpSummaryInit) &&
+      engine.canWriteLessonPlanSummary(null, { totalViews: 1, uniqueVisitors: 0, updatedAt: '2026-12-24T10:00:00.000Z' }) &&
+      engine.canWriteLessonPlanSummary(null, { totalViews: 11, uniqueVisitors: 7, updatedAt: '2026-12-24T10:00:00.000Z' }, lpSummaryOld) &&
+      engine.canWriteLessonPlanSummary(null, { totalViews: 11, uniqueVisitors: 8, updatedAt: '2026-12-24T10:00:00.000Z' }, lpSummaryOld)
+  );
+  assert(
+    'Summary rejects +2 jumps, decrements, shadow fields, and non-integer values for public visitors',
+    !engine.canWriteLessonPlanSummary(null, { totalViews: 12, uniqueVisitors: 7, updatedAt: '2026-12-24T10:00:00.000Z' }, lpSummaryOld) &&
+      !engine.canWriteLessonPlanSummary(null, { totalViews: 9, uniqueVisitors: 7, updatedAt: '2026-12-24T10:00:00.000Z' }, lpSummaryOld) &&
+      !engine.canWriteLessonPlanSummary(null, { totalViews: 11, uniqueVisitors: 9, updatedAt: '2026-12-24T10:00:00.000Z' }, lpSummaryOld) &&
+      !engine.canWriteLessonPlanSummary(null, { ...lpSummaryInit, email: 'leak@example.com' }) &&
+      !engine.canWriteLessonPlanSummary(null, { totalViews: 1.5, uniqueVisitors: 1, updatedAt: '2026-12-24T10:00:00.000Z' })
+  );
+  const lpDailyOld = {
+    dateKey: '2026-12-24',
+    monthKey: '2026-12',
+    views: 5,
+    uniqueVisitors: 4,
+    updatedAt: '2026-12-24T09:00:00.000Z'
+  };
+  assert(
+    'Daily doc enforces YYYY-MM-DD key, matching monthKey, +1 views, immutable keys, and zero shadow fields',
+    engine.canWriteLessonPlanDaily(null, '2026-12-24', { ...lpDailyOld, views: 1, uniqueVisitors: 1 }) &&
+      engine.canWriteLessonPlanDaily(null, '2026-12-24', { ...lpDailyOld, views: 6, uniqueVisitors: 4 }, lpDailyOld) &&
+      !engine.canWriteLessonPlanDaily(null, 'bad-date', { ...lpDailyOld, dateKey: 'bad-date', views: 1, uniqueVisitors: 1 }) &&
+      !engine.canWriteLessonPlanDaily(null, '2026-12-24', { ...lpDailyOld, monthKey: '2026-11', views: 1, uniqueVisitors: 1 }) &&
+      !engine.canWriteLessonPlanDaily(null, '2026-12-24', { ...lpDailyOld, views: 7, uniqueVisitors: 4 }, lpDailyOld) &&
+      !engine.canWriteLessonPlanDaily(null, '2026-12-24', { ...lpDailyOld, views: 6, uniqueVisitors: 4, ip: '1.2.3.4' }, lpDailyOld) &&
+      !engine.canWriteLessonPlanDaily(null, '2026-12-24', { ...lpDailyOld, dateKey: '2026-12-25', views: 6 }, lpDailyOld)
+  );
+
+  // 9. Centralized CBC Competences Library Rules (Public get, Strict Admin write)
+  console.log('\n--- 9. CBC COMPETENCES LIBRARY SECURITY TESTS ---');
+  const validCbcDoc = {
+    version: 1,
+    items: [{ id: 'gc-critical-thinking', category: 'generic_competence' }],
+    updatedAt: '2026-12-25T05:00:00.000Z',
+    updatedBy: 'twizerefelix90@gmail.com'
+  };
+  assert(
+    'firestore.rules defines curriculum_meta/cbc_competences with public get, admin-only list/create/update/delete, and schema validator',
+    firestoreRulesSrc.includes('match /curriculum_meta/cbc_competences') &&
+      firestoreRulesSrc.includes('isValidCbcCompetencesDoc') &&
+      firestoreRulesSrc.includes('allow get: if true;') &&
+      !firestoreRulesSrc.includes('match /lesson_plans/')
+  );
+  assert(
+    'CBC library allows public get, restricts list/write strictly to verified Admin, and rejects shadow fields or empty items',
+    engine.canReadCbcCompetences(false, null) &&
+      !engine.canReadCbcCompetences(true, null) &&
+      engine.canReadCbcCompetences(true, admin) &&
+      engine.canWriteCbcCompetences(admin, validCbcDoc) &&
+      !engine.canWriteCbcCompetences(null, validCbcDoc) &&
+      !engine.canWriteCbcCompetences(randomGoogleUser, validCbcDoc) &&
+      !engine.canWriteCbcCompetences(maliciousAdminClaim, validCbcDoc) &&
+      !engine.canWriteCbcCompetences(admin, { ...validCbcDoc, items: [] }) &&
+      !engine.canWriteCbcCompetences(admin, { ...validCbcDoc, extraHack: true })
+  );
+
+  // 10. Lesson Plan Template Designer & History Rules (Public get template, Strict Admin write/history)
+  console.log('\n--- 10. LESSON PLAN TEMPLATE DESIGNER SECURITY TESTS ---');
+  const validTemplateDoc = {
+    schemaVersion: 1,
+    version: 2,
+    cbcDisplayMode: 'per_stage',
+    payload: JSON.stringify({ schemaVersion: 1, version: 2, cbcDisplayMode: 'per_stage' }),
+    updatedAt: '2026-12-25T07:00:00.000Z',
+    updatedBy: 'twizerefelix90@gmail.com'
+  };
+  const validHistoryDoc = {
+    updatedAt: '2026-12-25T07:00:00.000Z',
+    updatedBy: 'twizerefelix90@gmail.com',
+    entries: [{ version: 2, savedAt: '2026-12-25T07:00:00.000Z', savedBy: 'twizerefelix90@gmail.com', note: 'v2', payload: '{}' }]
+  };
+  assert(
+    'firestore.rules defines curriculum_meta/lesson_plan_template and lesson_plan_template_history with strict isAdmin() writes and zero lesson_plans exposure',
+    firestoreRulesSrc.includes('match /curriculum_meta/lesson_plan_template') &&
+      firestoreRulesSrc.includes('match /curriculum_meta/lesson_plan_template_history') &&
+      firestoreRulesSrc.includes('isValidLessonPlanTemplateDoc') &&
+      firestoreRulesSrc.includes('isValidLessonPlanTemplateHistoryDoc') &&
+      firestoreRulesSrc.includes("data.cbcDisplayMode in ['per_stage', 'repeat_all', 'shared_merged']") &&
+      !firestoreRulesSrc.includes('match /lesson_plans/')
+  );
+  assert(
+    'Template allows public get, restricts list/write strictly to verified Admin, rejects invalid mode/schema/shadow fields',
+    engine.canReadLessonPlanTemplate(false, null) &&
+      !engine.canReadLessonPlanTemplate(true, null) &&
+      engine.canReadLessonPlanTemplate(true, admin) &&
+      engine.canWriteLessonPlanTemplate(admin, validTemplateDoc) &&
+      !engine.canWriteLessonPlanTemplate(null, validTemplateDoc) &&
+      !engine.canWriteLessonPlanTemplate(randomGoogleUser, validTemplateDoc) &&
+      !engine.canWriteLessonPlanTemplate(maliciousAdminClaim, validTemplateDoc) &&
+      !engine.canWriteLessonPlanTemplate(admin, { ...validTemplateDoc, cbcDisplayMode: 'invalid_mode' }) &&
+      !engine.canWriteLessonPlanTemplate(admin, { ...validTemplateDoc, schemaVersion: 2 }) &&
+      !engine.canWriteLessonPlanTemplate(admin, { ...validTemplateDoc, extraField: true })
+  );
+  assert(
+    'Template history is strictly Admin-only for read and write and enforces max 20 entries',
+    !engine.canReadLessonPlanTemplateHistory(null) &&
+      !engine.canReadLessonPlanTemplateHistory(randomGoogleUser) &&
+      !engine.canReadLessonPlanTemplateHistory(maliciousAdminClaim) &&
+      engine.canReadLessonPlanTemplateHistory(admin) &&
+      engine.canWriteLessonPlanTemplateHistory(admin, validHistoryDoc) &&
+      !engine.canWriteLessonPlanTemplateHistory(null, validHistoryDoc) &&
+      !engine.canWriteLessonPlanTemplateHistory(randomGoogleUser, validHistoryDoc) &&
+      !engine.canWriteLessonPlanTemplateHistory(admin, { ...validHistoryDoc, entries: new Array(21).fill({}) }) &&
+      !engine.canWriteLessonPlanTemplateHistory(admin, { ...validHistoryDoc, shadow: true })
+  );
+
+  // 11. Audited CRUD / Delete / Legacy Edge-Case Rule Assertions
+  console.log('\n--- 11. STORAGE DELETE SPLIT & FIRESTORE EDGE-CASE FIXES ---');
+  assert(
+    'storage.rules splits create/update from delete across all media paths so request.resource is never evaluated on delete',
+    !storageRulesSrc.includes('allow write: if isAdmin()') &&
+      storageRulesSrc.includes('allow delete: if isAdmin();') &&
+      storageRulesSrc.includes('request.resource != null') &&
+      storageRulesSrc.includes('folder != \'header-videos\'') &&
+      (storageRulesSrc.match(/allow create, update:/g) || []).length === 7 &&
+      (storageRulesSrc.match(/allow delete: if isAdmin\(\);/g) || []).length === 7
+  );
+  assert(
+    'storage.rules checks token claim keys safely before reading sign_in_provider/email_verified/email',
+    storageRulesSrc.includes("'firebase' in request.auth.token") &&
+      storageRulesSrc.includes("'sign_in_provider' in request.auth.token.firebase") &&
+      storageRulesSrc.includes("'email_verified' in request.auth.token") &&
+      storageRulesSrc.includes('request.auth.token.email is string')
+  );
+  assert(
+    'firestore.rules allows partial branding updates, published-only public view increments, legacy comment hiding by Admin, tokenId binding, and legacy curriculum_units without createdAt',
+    firestoreRulesSrc.includes("!('logoData' in request.resource.data)") &&
+      firestoreRulesSrc.includes("(!('status' in resource.data) || resource.data.status == 'published')") &&
+      firestoreRulesSrc.includes("!(request.resource.data.status in ['published', 'approved'])") &&
+      firestoreRulesSrc.includes('tokenId == data.id') &&
+      firestoreRulesSrc.includes("!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt")
   );
 
   console.log('===========================================================');

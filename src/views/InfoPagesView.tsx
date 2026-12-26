@@ -25,11 +25,11 @@ import {
   hasStaticPageContent,
   isRichHtmlEmpty,
   sanitizeStaticPageHtml
-} from '../services/websitePagesService';
+} from '../services/siteSettingsService';
 import { DynamicPageColumns } from '../components/DynamicPageColumns';
 import { useWebsiteDesign } from '../context/WebsiteDesignContext';
 import { hasPublishedDynamicColumnsForPage } from '../utils/layoutBuilderUtils';
-import { LayoutBuilderPageId } from '../types/websiteDesign';
+import { LayoutBuilderPageId } from '../types/platform';
 
 interface InfoPageProps {
   onNavigate?: (page: WebsitePage) => void;

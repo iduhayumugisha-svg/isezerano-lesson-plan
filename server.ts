@@ -20,6 +20,8 @@ import {
 import type { OgDataProviders } from './server/ogMeta.ts';
 import { mountCommentsApi } from './server/commentsApi.ts';
 import type { CommentsApiOptions } from './server/commentsApi.ts';
+import { mountLessonTranslationApi } from './server/lessonTranslationApi.ts';
+import type { LessonTranslationApiOptions } from './server/lessonTranslationApi.ts';
 import { PUBLIC_SITE_ORIGIN, generateSitemapXml } from './scripts/sitemapGenerator.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -30,6 +32,7 @@ export interface ServerAppOptions {
   providers?: OgDataProviders;
   transformHtml?: (url: string, html: string) => Promise<string>;
   commentsApiOptions?: CommentsApiOptions;
+  lessonTranslationApiOptions?: LessonTranslationApiOptions;
 }
 
 /**
@@ -162,6 +165,9 @@ export function createServerApp(options: ServerAppOptions = {}): Express {
 
   // 1b. Trusted Comment & Discussion API (HttpOnly signed author sessions + Admin JWT)
   mountCommentsApi(app, options.commentsApiOptions);
+
+  // 1c. Lesson Plan Automatic Translation API (server-side Gemini, cached & rate-limited)
+  mountLessonTranslationApi(app, options.lessonTranslationApiOptions);
 
   // 2. Production API endpoints (in dev, Vite middleware plugin handles these cleanly too)
   if (isProd) {

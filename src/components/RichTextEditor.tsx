@@ -27,7 +27,7 @@ import {
   Trash2
 } from 'lucide-react';
 import { uploadAndOptimizeBlogImage } from '../services/blogService';
-import { BlogImageAlignment, BlogImageSizePreset } from '../types/blog';
+import { BlogImageAlignment, BlogImageSizePreset } from '../types/platform';
 
 export const EDITOR_FONT_FAMILIES = [
   { label: 'Default (Lora Editorial)', value: "'Lora', Georgia, serif" },

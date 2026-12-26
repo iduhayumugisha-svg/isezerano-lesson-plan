@@ -39,14 +39,14 @@ import {
   WebsiteLogoSettings,
   NavigationMenuItem,
   WebsiteDesignVersion
-} from '../types/websiteDesign';
+} from '../types/platform';
 import { LogoUploadProgress, validateImageUrl } from '../services/websiteDesignService';
 import { CategoryAppearanceManager } from './CategoryAppearanceManager';
 import { ColorAppearanceManager } from './ColorAppearanceManager';
 import {
   resolveAllNewsLabel,
   resolveCategoryNavItemStyle
-} from '../utils/websiteDesignUtils';
+} from '../utils/appearanceUtils';
 import {
   isSafeHeaderBackgroundUrl,
   normalizeHeaderBackgroundSettings,

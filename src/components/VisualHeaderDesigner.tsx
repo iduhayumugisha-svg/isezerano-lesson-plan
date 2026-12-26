@@ -38,7 +38,7 @@ import {
   HeaderElementType,
   MobileHeaderLayoutMode,
   VisualHeaderDesignConfig
-} from '../types/websiteDesign';
+} from '../types/platform';
 import {
   HEADER_DEVICE_VIEWPORTS,
   HEADER_ELEMENT_LIBRARY,
@@ -97,7 +97,7 @@ import {
 import { HeaderElementRenderer } from './HeaderElementRenderer';
 import { HeaderDesignerLayersPane } from './HeaderDesignerInspector';
 import { HeaderDesignerInspector } from './HeaderDesignerInspector';
-import { BlogCategory, DEFAULT_AI_BLOG_CATEGORIES } from '../types/blog';
+import { BlogCategory, DEFAULT_AI_BLOG_CATEGORIES } from '../types/platform';
 import { subscribeToBlogCategories } from '../services/blogService';
 import {
   isSafeHeaderBackgroundUrl,

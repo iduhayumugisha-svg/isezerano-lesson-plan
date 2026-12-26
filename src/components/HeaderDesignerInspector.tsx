@@ -36,7 +36,7 @@ import {
   HeaderMenuLinkEntry,
   MobileHeaderLayoutMode,
   VisualHeaderDesignConfig
-} from '../types/websiteDesign';
+} from '../types/platform';
 import {
   HEADER_ICON_OPTIONS,
   HeaderAlignDirection,

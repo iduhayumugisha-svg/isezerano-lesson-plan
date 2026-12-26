@@ -6,7 +6,7 @@ import { WebsiteFooter, WhatsAppFloatingButton } from './components/WebsiteFoote
 import { HomeView } from './views/HomeView';
 import { AdSlot } from './components/AdSlot';
 import { GlobalAdScripts } from './components/GlobalAdScripts';
-import { MonetagVignetteBanner } from './components/MonetagVignetteBanner';
+import { MonetagVignetteBanner } from './components/GlobalAdScripts';
 
 // Code-split Secondary Public Views & Modals
 const BlogView = lazy(() => import('./views/BlogView').then((m) => ({ default: m.BlogView })));
@@ -34,14 +34,14 @@ import {
   setDisallowedArticleBrandingUrls,
   setDisallowedArticleSiteDescriptions
 } from './utils/authorAndViewUtils';
-import { BlogCategory, BlogPost, DEFAULT_AI_BLOG_CATEGORIES } from './types/blog';
+import { BlogCategory, BlogPost, DEFAULT_AI_BLOG_CATEGORIES } from './types/platform';
 import {
   subscribeToBlogPosts,
   subscribeToBlogCategories,
   mergeCategoriesForDisplay
 } from './services/blogService';
 import { subscribeToApprovedCommentCounts } from './services/commentService';
-import { scrollMainContentToTop } from './utils/websiteDesignUtils';
+import { scrollMainContentToTop } from './utils/appearanceUtils';
 
 export type AppPage = WebsitePage;
 
@@ -248,9 +248,11 @@ function AppContent() {
     };
   }, []);
 
-  // Track SPA navigation in Google Analytics 4 and hydrate Auth SDK only when visiting Admin
+  // Track SPA navigation in Google Analytics 4 and hydrate Auth SDK only when visiting Admin.
+  // Lesson Preparation ('create' / 'saved') uses its own independent counter inside LessonPreparationWorkspace.
   useEffect(() => {
-    trackPageView(currentPage);
+    const isLessonPrep = currentPage === 'create' || currentPage === 'saved';
+    trackPageView(currentPage, undefined, isLessonPrep ? { skipNewsroomCounter: true } : undefined);
     if (currentPage === 'admin') {
       void ensureAuthSession();
     }

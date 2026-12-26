@@ -12,7 +12,7 @@ import {
   BlogImageUploadResult,
   BlogPost,
   DEFAULT_AI_BLOG_CATEGORIES
-} from '../types/blog';
+} from '../types/platform';
 import { isValidDateString } from '../utils/authorAndViewUtils';
 import {
   estimateUtf8Bytes,

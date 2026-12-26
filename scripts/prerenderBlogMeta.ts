@@ -4,8 +4,8 @@ import process from 'node:process';
 import { Buffer } from 'node:buffer';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
-import type { BlogPost } from '../src/types/blog.ts';
-import type { WebsiteBrandingSettings } from '../src/types/websiteDesign.ts';
+import type { BlogPost } from '../src/types/platform';
+import type { WebsiteBrandingSettings } from '../src/types/platform';
 import {
   DEFAULT_PUBLIC_ORIGIN,
   NEUTRAL_ARTICLE_FALLBACK_FILENAME,

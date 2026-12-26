@@ -36,13 +36,13 @@ import {
   DEFAULT_WEBSITE_FOOTER_SETTINGS,
   DEFAULT_WEBSITE_LAYOUT_WIDTHS,
   DEFAULT_PAGE_COLUMN_LAYOUTS
-} from '../types/websiteDesign';
-import { normalizeWhatsAppSettings, validateAndNormalizeWhatsAppNumber } from '../utils/whatsappUtils';
+} from '../types/platform';
+import { normalizeWhatsAppSettings, validateAndNormalizeWhatsAppNumber } from '../utils/authorAndViewUtils';
 import {
   normalizeCategoryNavSettings,
   normalizeFooterSettings,
   normalizeHomepageSections
-} from '../utils/websiteDesignUtils';
+} from '../utils/appearanceUtils';
 import { normalizeAuthorProfiles } from '../utils/authorAndViewUtils';
 import {
   normalizePageColumnLayoutConfig,

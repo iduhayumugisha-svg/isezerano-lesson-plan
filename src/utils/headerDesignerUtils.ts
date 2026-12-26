@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react';
-import { sanitizeHexColor } from './whatsappUtils';
+import { sanitizeHexColor } from './authorAndViewUtils';
 import { sanitizeSafeColumnUrl } from './layoutBuilderUtils';
 import type {
   HeaderCanvasBreakpointConfig,
@@ -15,7 +15,7 @@ import type {
   MobileHeaderLayoutMode,
   VisualHeaderDesignConfig,
   WebsiteDesignSettings
-} from '../types/websiteDesign';
+} from '../types/platform';
 
 export type HeaderResizeHandle = 'n' | 's' | 'e' | 'w' | 'nw' | 'ne' | 'sw' | 'se';
 export type HeaderAlignDirection = 'left' | 'center' | 'right' | 'top' | 'middle' | 'bottom';

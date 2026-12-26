@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { PlusCircle, FolderClock, ArrowLeft, Search, Trash2, Edit3, Printer, Copy, BookOpen, AlertTriangle, FolderOpen } from 'lucide-react';
+import { PlusCircle, FolderClock, ArrowLeft, Search, Trash2, Edit3, Printer, Copy, BookOpen, AlertTriangle, FolderOpen, Eye } from 'lucide-react';
 import {
   getSavedLessonPlans,
   saveLessonPlanLocal,
@@ -9,7 +9,19 @@ import {
 } from '../services/lessonPlanStorageService';
 import { CreateLessonPlanView } from './CreateLessonPlanView';
 import { PrintLessonPlanModal } from '../components/PrintLessonPlanModal';
-import { useLanguage } from '../i18n/LanguageContext';
+import { LessonPlanAdSlot } from '../components/LessonPlanAdSlot';
+import { LessonPlanInPagePushPlacement } from '../components/LessonPlanAdSlot';
+import {
+  getCachedLessonPlanSummarySync,
+  subscribeToLessonPlanStats,
+  trackLessonPlanVisit
+} from '../services/lessonPlanAnalyticsService';
+import { lessonPlanTranslations } from '../i18n/LanguageContext';
+import {
+  LessonPlanLanguage,
+  localizeEducationLevel,
+  localizeTermLabel
+} from '../services/lessonPlanTranslationService';
 import { useAuth } from '../context/AuthContext';
 import type { WebsitePage } from '../components/WebsiteHeader';
 
@@ -22,14 +34,18 @@ export const LessonPreparationWorkspace: React.FC<LessonPreparationWorkspaceProp
   mode,
   onNavigate
 }) => {
-  const { t } = useLanguage();
-  const { user } = useAuth();
+  const { user, isAdmin } = useAuth();
 
   const [lessonPlans, setLessonPlans] = useState<LessonPlan[]>(() =>
     getSavedLessonPlans(user?.uid)
   );
   const [editingPlan, setEditingPlan] = useState<LessonPlan | null>(null);
   const [printingPlan, setPrintingPlan] = useState<LessonPlan | null>(null);
+  const [lessonLanguage, setLessonLanguage] = useState<LessonPlanLanguage>('en');
+  const [totalWorkspaceViews, setTotalWorkspaceViews] = useState<number>(
+    () => getCachedLessonPlanSummarySync().totalViews
+  );
+  const t = lessonPlanTranslations[lessonLanguage] || lessonPlanTranslations.en;
 
   const refreshData = useCallback(() => {
     setLessonPlans(getSavedLessonPlans(user?.uid));
@@ -38,6 +54,19 @@ export const LessonPreparationWorkspace: React.FC<LessonPreparationWorkspaceProp
   useEffect(() => {
     refreshData();
   }, [refreshData]);
+
+  // Subscribe to independent Lesson Preparation view count (read-only)
+  useEffect(() => {
+    const unsub = subscribeToLessonPlanStats((stats) => {
+      setTotalWorkspaceViews(stats.totalViews);
+    });
+    return unsub;
+  }, []);
+
+  // Count one genuine visit per 30-min session (excludes bots, admin previews, re-renders, StrictMode)
+  useEffect(() => {
+    void trackLessonPlanVisit({ isAdmin, page: mode });
+  }, [isAdmin, mode]);
 
   const handleSaveLessonPlan = async (
     plan: LessonPlan
@@ -75,12 +104,16 @@ export const LessonPreparationWorkspace: React.FC<LessonPreparationWorkspaceProp
   };
 
   const handleEditPlan = (plan: LessonPlan) => {
+    const planLang: LessonPlanLanguage =
+      plan.language === 'rw' || plan.language === 'fr' ? plan.language : 'en';
+    setLessonLanguage(planLang);
     setEditingPlan(plan);
     onNavigate('create');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleCreateNew = () => {
+    setLessonLanguage('en');
     setEditingPlan(null);
     onNavigate('create');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -101,7 +134,7 @@ export const LessonPreparationWorkspace: React.FC<LessonPreparationWorkspaceProp
             className="px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all inline-flex items-center space-x-1.5 shrink-0 text-slate-700 hover:text-slate-900 hover:bg-slate-100 cursor-pointer border border-slate-200"
           >
             <ArrowLeft className="w-4 h-4 text-teal-700" />
-            <span>{t.navHome || 'Home'}</span>
+            <span>{lessonLanguage === 'rw' ? 'Ahabanza' : lessonLanguage === 'fr' ? 'Accueil' : 'Home'}</span>
           </button>
 
           {/* Tab 1: Create Lesson Plan */}
@@ -144,12 +177,32 @@ export const LessonPreparationWorkspace: React.FC<LessonPreparationWorkspaceProp
           </button>
         </div>
 
-        {/* Status info */}
-        <div className="hidden lg:flex items-center space-x-2 text-xs font-semibold text-slate-500 pr-2">
-          <span className="w-2 h-2 rounded-full bg-teal-600 animate-pulse" />
-          <span>Rwanda CBC 8-Column Official Generator</span>
+        {/* Status & Total Views (independent from news article views) */}
+        <div className="flex items-center justify-end gap-2.5 sm:gap-3 pr-1 sm:pr-2">
+          <span
+            data-testid="lesson-plan-total-views"
+            title="Total Lesson Preparation visits (tracked separately from news articles)"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-bold text-slate-700 tabular-nums shrink-0"
+          >
+            <Eye className="w-3.5 h-3.5 text-teal-700 shrink-0" aria-hidden="true" />
+            <span>{totalWorkspaceViews.toLocaleString()}</span>
+            <span className="font-medium text-slate-500">
+              {totalWorkspaceViews === 1 ? 'view' : 'views'}
+            </span>
+          </span>
+
+          <div className="hidden lg:flex items-center space-x-2 text-xs font-semibold text-slate-500">
+            <span className="w-2 h-2 rounded-full bg-teal-600 animate-pulse" />
+            <span>Rwanda CBC 8-Column Official Generator</span>
+          </div>
         </div>
       </div>
+
+      {/* Dedicated Monetag In-Page Push Placement (Zone 12322744 — Lesson Preparation ONLY; hidden on print/export) */}
+      <LessonPlanInPagePushPlacement className="mb-4" />
+
+      {/* Non-intrusive Top Ad Placement (collapses cleanly when disabled/unconfigured; hidden on print/export) */}
+      <LessonPlanAdSlot placement="top" className="mb-5" />
 
       {/* Sub-View 1: Main Create Lesson Plan View */}
       {mode === 'create' && (
@@ -158,6 +211,7 @@ export const LessonPreparationWorkspace: React.FC<LessonPreparationWorkspaceProp
           onSavePlan={handleSaveLessonPlan}
           onPrintPreview={handlePrintPlan}
           onCancelOrNew={handleCreateNew}
+          onLanguageChange={setLessonLanguage}
         />
       )}
 
@@ -165,6 +219,7 @@ export const LessonPreparationWorkspace: React.FC<LessonPreparationWorkspaceProp
       {mode === 'saved' && (
         <SavedLessonPlansView
           lessonPlans={lessonPlans}
+          workspaceLanguage={lessonLanguage}
           onEditPlan={handleEditPlan}
           onDeletePlan={handleDeleteLessonPlan}
           onDuplicatePlan={handleDuplicateLessonPlan}
@@ -188,6 +243,7 @@ export const LessonPreparationWorkspace: React.FC<LessonPreparationWorkspaceProp
 
 interface SavedLessonPlansViewProps {
   lessonPlans: LessonPlan[];
+  workspaceLanguage?: LessonPlanLanguage;
   onEditPlan: (plan: LessonPlan) => void;
   onDeletePlan: (id: string) => void;
   onDuplicatePlan: (id: string) => void;
@@ -197,13 +253,14 @@ interface SavedLessonPlansViewProps {
 
 export const SavedLessonPlansView: React.FC<SavedLessonPlansViewProps> = ({
   lessonPlans,
+  workspaceLanguage = 'en',
   onEditPlan,
   onDeletePlan,
   onDuplicatePlan,
   onPrintPlan,
   onCreateNew
 }) => {
-  const { t } = useLanguage();
+  const t = lessonPlanTranslations[workspaceLanguage] || lessonPlanTranslations.en;
   const [searchTerm, setSearchTerm] = useState('');
   const [levelFilter, setLevelFilter] = useState<'ALL' | 'Primary' | 'Secondary'>('ALL');
   const [selectedSubject, setSelectedSubject] = useState<string>('ALL');
@@ -421,7 +478,16 @@ export const SavedLessonPlansView: React.FC<SavedLessonPlansViewProps> = ({
                           : 'bg-slate-100 text-slate-700'
                       }`}
                     >
-                      {plan.educationLevel || 'CBC'} {plan.classGrade && `• ${plan.classGrade}`}
+                      {plan.educationLevel
+                        ? localizeEducationLevel(plan.educationLevel, workspaceLanguage)
+                        : 'CBC'}{' '}
+                      {plan.classGrade && `• ${plan.classGrade}`}
+                    </span>
+                    <span
+                      data-testid="saved-plan-lang-badge"
+                      className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-teal-50 text-teal-800 border border-teal-200 uppercase"
+                    >
+                      {(plan.language === 'rw' || plan.language === 'fr' ? plan.language : 'en').toUpperCase()}
                     </span>
                     {plan.schoolName && (
                       <span className="text-[11px] font-semibold bg-slate-100 text-slate-700 px-2 py-0.5 rounded border border-slate-200">
@@ -473,14 +539,18 @@ export const SavedLessonPlansView: React.FC<SavedLessonPlansViewProps> = ({
                 <div>
                   <span className="text-slate-400 block text-[10px] uppercase font-semibold">{t.termCol}</span>
                   <span className="font-medium text-slate-800 truncate block">
-                    {plan.term || '—'}
+                    {plan.term ? localizeTermLabel(plan.term, workspaceLanguage) : '—'}
                   </span>
                 </div>
 
                 <div>
                   <span className="text-slate-400 block text-[10px] uppercase font-semibold">{t.tableStagesCount}</span>
                   <span className="font-medium text-emerald-700">
-                    {plan.stages.length} stage{plan.stages.length !== 1 ? 's' : ''}
+                    {workspaceLanguage === 'rw'
+                      ? 'Ibyiciro 3'
+                      : workspaceLanguage === 'fr'
+                        ? '3 étapes'
+                        : '3 stages'}
                   </span>
                 </div>
               </div>

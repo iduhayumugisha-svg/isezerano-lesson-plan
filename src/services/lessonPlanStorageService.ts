@@ -1,4 +1,6 @@
-import { getFirebaseAuth } from '../config/firebase';
+import {
+  getFirebaseAuth
+} from '../config/firebase';
 
 // ==================== LESSON PLAN TYPES ====================
 export type EducationLevel = 'Primary' | 'Secondary';
@@ -34,13 +36,16 @@ export interface StudentsIdentification {
   numberOfGirls: string;
 }
 
+export type FixedStageKey = 'introduction' | 'development' | 'conclusion';
+
 export interface LessonStage {
   id: string;
-  stageName: string; // e.g. "Intangiriro / Introduction", "Isomo nyirizina", "Umusuzo w'isomo"
-  duration: string;  // e.g. "5 min", "30 min"
+  stageKey?: FixedStageKey;
+  stageName: string; // Fixed 3 stages: "Introduction", "Development", "Conclusion"
+  duration: string;  // e.g. "5 min", "30 min", "5 min"
   teacherActivities: string; // "Ibikorwa by'umwarimu"
   learnerActivities: string; // "Ibikorwa by'umunyeshuri"
-  competencesAndCrossCutting?: string; // "Ubushobozi Rusange n'Insanganyamatsiko Zambukiranya Amasomo + Ibisobanuro Bigufi"
+  competencesAndCrossCutting?: string; // Legacy preserved field; 4th column is now auto-populated
   materials?: string;
   assessment?: string;
 }
@@ -125,8 +130,14 @@ export interface LessonPlan {
   prerequisiteKnowledge?: string;
   lessonIntroduction?: string;
 
-  // Main Stages Table (Table 3 in official format: Igihe kuri buri cyiciro | Ibikorwa by'umwarimu | Ibikorwa by'umunyeshuri | Ubushobozi Rusange n'Insanganyamatsiko)
+  // Main Stages Table (Fixed 3 stages: Introduction | Development | Conclusion)
+  activitiesDescription?: string; // Optional summary displayed under Description of Teaching and Learning Activities
   stages: LessonStage[];
+
+  // Non-destructive legacy preservation when migrating older multi-stage/manual-CBC lessons
+  legacyStagesArchive?: LessonStage[];
+  legacyCompetencesArchive?: string;
+  migratedFromLegacyStages?: boolean;
 
   // Evaluation & Reflection (Bottom row: Isuzuma mwarimu yikora)
   teacherSelfEvaluation: string; // Isuzuma mwarimu yikora
@@ -137,6 +148,14 @@ export interface LessonPlan {
   remedialActivities?: string;
   extensionActivities?: string;
   nextLessonPreparation?: string;
+
+  // Language & curriculum relationship metadata (optional for backward compatibility)
+  language?: 'en' | 'rw' | 'fr';
+  sourceLanguage?: 'en' | 'rw' | 'fr';
+  curriculumUnitId?: string;
+  curriculumLessonId?: string;
+  sourceUnitTitle?: string;
+  sourceLessonTitle?: string;
 
   status?: 'draft' | 'completed';
 }
@@ -223,10 +242,274 @@ export const CBC_CROSS_CUTTING_ISSUES = [
 export const CBC_RECOMMENDED_STAGES = [
   'Introduction',
   'Development',
-  'Practice',
-  'Application',
   'Conclusion'
 ];
+
+export const FIXED_THREE_STAGE_KEYS: readonly FixedStageKey[] = [
+  'introduction',
+  'development',
+  'conclusion'
+];
+
+export const getFixedStageLabel = (
+  stageKey: FixedStageKey,
+  lang: 'en' | 'rw' | 'fr' | 'bi' = 'en'
+): string => {
+  if (stageKey === 'introduction') {
+    if (lang === 'rw') return 'Intangiriro';
+    if (lang === 'fr') return 'Introduction';
+    if (lang === 'bi') return 'Introduction / Intangiriro';
+    return 'Introduction';
+  }
+  if (stageKey === 'development') {
+    if (lang === 'rw') return 'Isomo nyirizina';
+    if (lang === 'fr') return 'Développement';
+    if (lang === 'bi') return 'Development / Isomo nyirizina';
+    return 'Development';
+  }
+  if (lang === 'rw') return 'Umusuzo';
+  if (lang === 'fr') return 'Conclusion';
+  if (lang === 'bi') return 'Conclusion / Umusuzo';
+  return 'Conclusion';
+};
+
+export const createDefaultThreeStages = (
+  lang: 'en' | 'rw' | 'fr' = 'en',
+  totalDuration?: string
+): LessonStage[] => {
+  const durationNum = totalDuration ? parseInt(totalDuration.replace(/\D/g, ''), 10) || 40 : 40;
+  const introTime = Math.max(5, Math.round(durationNum * 0.125));
+  const concTime = Math.max(5, Math.round(durationNum * 0.125));
+  const devTime = Math.max(15, durationNum - introTime - concTime);
+
+  return [
+    {
+      id: 'stage-introduction',
+      stageKey: 'introduction',
+      stageName: getFixedStageLabel('introduction', lang),
+      duration: `${introTime} min`,
+      teacherActivities: '',
+      learnerActivities: ''
+    },
+    {
+      id: 'stage-development',
+      stageKey: 'development',
+      stageName: getFixedStageLabel('development', lang),
+      duration: `${devTime} min`,
+      teacherActivities: '',
+      learnerActivities: ''
+    },
+    {
+      id: 'stage-conclusion',
+      stageKey: 'conclusion',
+      stageName: getFixedStageLabel('conclusion', lang),
+      duration: `${concTime} min`,
+      teacherActivities: '',
+      learnerActivities: ''
+    }
+  ];
+};
+
+const classifyLegacyStageKey = (
+  stage: Partial<LessonStage>,
+  idx: number,
+  total: number
+): FixedStageKey => {
+  if (
+    stage.stageKey === 'introduction' ||
+    stage.stageKey === 'development' ||
+    stage.stageKey === 'conclusion'
+  ) {
+    return stage.stageKey;
+  }
+  const name = (stage.stageName || '').toLowerCase();
+  if (/intro|intangiriro|warm[- ]?up|starter|hook/.test(name)) return 'introduction';
+  if (/conclu|umusuzo|umwanzuro|summary|wrap[- ]?up|eval|isuzuma|closing|plenary/.test(name)) {
+    return 'conclusion';
+  }
+  if (/develop|isomo nyirizina|d[ée]velop|body|main|practice|applic|activity|exploration/.test(name)) {
+    return 'development';
+  }
+  if (total === 3) {
+    return FIXED_THREE_STAGE_KEYS[idx];
+  }
+  if (idx === 0) return 'introduction';
+  if (idx === total - 1 && total > 1) return 'conclusion';
+  return 'development';
+};
+
+const appendLabeledText = (existing: string, label: string | undefined, next: string | undefined): string => {
+  const cleanNext = (next || '').trim();
+  if (!cleanNext) return existing;
+  const formatted = label ? `${label}:\n${cleanNext}` : cleanNext;
+  return existing ? `${existing}\n\n${formatted}` : formatted;
+};
+
+const parseMinutes = (raw?: string): number => {
+  if (!raw) return 0;
+  const m = raw.match(/\d+/);
+  return m ? parseInt(m[0], 10) : 0;
+};
+
+export interface StageMigrationResult {
+  stages: LessonStage[];
+  migrated: boolean;
+  legacyStagesArchive?: LessonStage[];
+  legacyCompetencesArchive?: string;
+}
+
+/**
+ * Safely maps any lesson's stages array (0, 1, 2, 3, or 4+ legacy stages) into
+ * EXACTLY 3 fixed stages: Introduction, Development, Conclusion.
+ * Never silently discards teacher-entered activities or legacy CBC notes.
+ */
+export const normalizeStagesToThreeStages = (
+  rawStages: LessonStage[] | undefined | null,
+  lang: 'en' | 'rw' | 'fr' = 'en',
+  totalDuration?: string,
+  existingArchive?: LessonStage[],
+  existingCbcArchive?: string
+): StageMigrationResult => {
+  const base = createDefaultThreeStages(lang, totalDuration);
+  const input = Array.isArray(rawStages) ? rawStages : [];
+
+  if (input.length === 0) {
+    return {
+      stages: base,
+      migrated: false,
+      legacyStagesArchive: existingArchive,
+      legacyCompetencesArchive: existingCbcArchive
+    };
+  }
+
+  const buckets: Record<FixedStageKey, LessonStage[]> = {
+    introduction: [],
+    development: [],
+    conclusion: []
+  };
+
+  const legacyCbcNotes: string[] = [];
+
+  input.forEach((stage, idx) => {
+    const key = classifyLegacyStageKey(stage, idx, input.length);
+    buckets[key].push(stage);
+    const oldCbc = (stage.competencesAndCrossCutting || '').trim();
+    if (oldCbc) {
+      const label = stage.stageName?.trim() || getFixedStageLabel(key, lang);
+      legacyCbcNotes.push(`[${label}] ${oldCbc}`);
+    }
+  });
+
+  const isAlreadyCanonicalThree =
+    input.length === 3 &&
+    buckets.introduction.length === 1 &&
+    buckets.development.length === 1 &&
+    buckets.conclusion.length === 1;
+
+  const needsArchive = !isAlreadyCanonicalThree;
+
+  const mergedStages: LessonStage[] = FIXED_THREE_STAGE_KEYS.map((key, idx) => {
+    const group = buckets[key];
+    const fallback = base[idx];
+
+    if (group.length === 0) {
+      return fallback;
+    }
+
+    if (group.length === 1) {
+      const single = group[0];
+      return {
+        id: single.id || fallback.id,
+        stageKey: key,
+        stageName: getFixedStageLabel(key, lang),
+        duration: (single.duration || '').trim() || fallback.duration,
+        teacherActivities: single.teacherActivities || '',
+        learnerActivities: single.learnerActivities || '',
+        materials: single.materials,
+        assessment: single.assessment
+      };
+    }
+
+    // Multiple legacy stages mapped into one fixed stage (e.g. Practice + Application -> Development)
+    let teacherText = '';
+    let learnerText = '';
+    let totalMins = 0;
+    const durationParts: string[] = [];
+    const materialsParts: string[] = [];
+    const assessmentParts: string[] = [];
+
+    for (const s of group) {
+      const sectionLabel = (s.stageName || '').trim() || undefined;
+      teacherText = appendLabeledText(teacherText, sectionLabel, s.teacherActivities);
+      learnerText = appendLabeledText(learnerText, sectionLabel, s.learnerActivities);
+      const mins = parseMinutes(s.duration);
+      if (mins > 0) {
+        totalMins += mins;
+      } else if (s.duration?.trim()) {
+        durationParts.push(s.duration.trim());
+      }
+      if (s.materials?.trim()) materialsParts.push(s.materials.trim());
+      if (s.assessment?.trim()) assessmentParts.push(s.assessment.trim());
+    }
+
+    const mergedDuration =
+      totalMins > 0
+        ? `${totalMins} min`
+        : durationParts.length > 0
+          ? durationParts.join(' + ')
+          : fallback.duration;
+
+    return {
+      id: group[0].id || fallback.id,
+      stageKey: key,
+      stageName: getFixedStageLabel(key, lang),
+      duration: mergedDuration,
+      teacherActivities: teacherText,
+      learnerActivities: learnerText,
+      materials: materialsParts.length > 0 ? Array.from(new Set(materialsParts)).join('; ') : undefined,
+      assessment: assessmentParts.length > 0 ? Array.from(new Set(assessmentParts)).join('; ') : undefined
+    };
+  });
+
+  const combinedCbcArchive =
+    existingCbcArchive ||
+    (legacyCbcNotes.length > 0 ? legacyCbcNotes.join('\n\n') : undefined);
+
+  return {
+    stages: mergedStages,
+    migrated: needsArchive || Boolean(existingArchive && existingArchive.length > 0),
+    legacyStagesArchive:
+      existingArchive && existingArchive.length > 0
+        ? existingArchive
+        : needsArchive
+          ? input.map((s) => ({ ...s }))
+          : undefined,
+    legacyCompetencesArchive: combinedCbcArchive
+  };
+};
+
+/**
+ * Ensures any loaded LessonPlan object always exposes the fixed 3-stage structure
+ * while non-destructively preserving any legacy multi-stage or manual CBC data.
+ */
+export const normalizeLessonPlanStages = (plan: LessonPlan): LessonPlan => {
+  const lang: 'en' | 'rw' | 'fr' =
+    plan.language === 'rw' || plan.language === 'fr' ? plan.language : 'en';
+  const result = normalizeStagesToThreeStages(
+    plan.stages,
+    lang,
+    plan.duration,
+    plan.legacyStagesArchive,
+    plan.legacyCompetencesArchive
+  );
+  return {
+    ...plan,
+    stages: result.stages,
+    legacyStagesArchive: result.legacyStagesArchive,
+    legacyCompetencesArchive: result.legacyCompetencesArchive,
+    migratedFromLegacyStages: plan.migratedFromLegacyStages || result.migrated || undefined
+  };
+};
 
 export const RWANDA_TERMS = ['Term 1', 'Term 2', 'Term 3'];
 
@@ -647,11 +930,13 @@ export function generateCbcLessonPlanOutline(options: GenerateOptions): Partial<
     evaluation = `The vast majority of learners achieved the lesson objectives by successfully completing the tasks on ${topicOrTitle}. Follow-up remedial support will be provided during the practice session.`;
   }
 
-  // Construct 3 official CBC Learning Stages (Table 3)
+  // Construct EXACTLY 3 fixed CBC Learning Stages: Introduction, Development, Conclusion
+  // Note: Generic Competences & Cross-Cutting Issues are populated automatically in the shared 4th column.
   const stages: LessonStage[] = [
     {
-      id: `stage-${Date.now()}-1`,
-      stageName: isKinyarwanda ? 'Intangiriro (Introduction)' : isFrench ? 'Introduction' : 'Introduction',
+      id: `stage-introduction-${Date.now()}`,
+      stageKey: 'introduction',
+      stageName: getFixedStageLabel('introduction', isKinyarwanda ? 'rw' : isFrench ? 'fr' : 'en'),
       duration: `${introTime} min`,
       teacherActivities: isKinyarwanda
         ? `• Gusuhuza abanyeshuri no kugenzura isuku n'ubwitabire.\n• Kubaza ibibazo byibutsa isomo ryashize rihuye n'iri ry'uyu munsi.\n• Gutangiza ikiganiro gishishikaza abanyeshuri kuri ${topicOrTitle} no gutangaza intego z'isomo.`
@@ -663,17 +948,13 @@ export function generateCbcLessonPlanOutline(options: GenerateOptions): Partial<
         : isFrench
         ? `• Écouter attentivement et répondre aux questions de révision.\n• Exprimer leurs idées préalables et noter le titre de la leçon dans leurs cahiers.`
         : `• Listen attentively and actively respond to introductory review questions.\n• Brainstorm initial ideas about the topic and write down the lesson title in their notebooks.`,
-      competencesAndCrossCutting: isKinyarwanda
-        ? `a) Ubushobozi rusange: Itumanaho, gutekereza byimbitse.\nb) Insanganyamatsiko: Uburinganire (guhaza amahirwe angana abahungu n'abakobwa).`
-        : isFrench
-        ? `a) Compétences génériques : Communication, Pensée critique.\nb) Thèmes transversaux : Égalité des genres (participation équitable).`
-        : `a) Generic Competences: Communication skills, Critical thinking.\nb) Cross-Cutting Issues: Gender Education (equitable questions for boys and girls).`,
       materials: 'Chalkboard, realia',
       assessment: 'Oral questions & diagnostic check'
     },
     {
-      id: `stage-${Date.now()}-2`,
-      stageName: isKinyarwanda ? 'Isomo nyirizina (Lesson Development)' : isFrench ? 'Développement de la leçon' : 'Lesson Development',
+      id: `stage-development-${Date.now()}`,
+      stageKey: 'development',
+      stageName: getFixedStageLabel('development', isKinyarwanda ? 'rw' : isFrench ? 'fr' : 'en'),
       duration: `${devTime} min`,
       teacherActivities: isKinyarwanda
         ? `• Gushyira abanyeshuri mu matsinda akwiriye kandi adaheza.\n• Guha buri tsinda umukoro n'ibikoresho byo gukoresha kuri ${topicOrTitle}.\n• Kuzenguruka mu matsinda afasha abafite ibibazo no gutanga amabwiriza asobanutse.\n• Guha amatsinda umwanya wo kugaragaza ibyo bagezeho ku kibaho.`
@@ -685,17 +966,13 @@ export function generateCbcLessonPlanOutline(options: GenerateOptions): Partial<
         : isFrench
         ? `• Travailler en coopération, échanger des arguments et résoudre les exercices proposés.\n• Noter les synthèses et présenter les conclusions au tableau.\n• Échanger avec les autres groupes et poser des questions de clarification.`
         : `• Collaborate within groups, discuss observations, and solve the assigned tasks.\n• Record synthesis notes and present solutions on the chalkboard.\n• Engage in constructive peer discussion and formulate clarifying questions.`,
-      competencesAndCrossCutting: isKinyarwanda
-        ? `a) Ubushobozi rusange: Gukorera hamwe, gushakashatsi no gukemura ibibazo, kurema no guhanga udushya.\nb) Insanganyamatsiko: Uburezi budaheza, imibanire myiza n'amahoro.`
-        : isFrench
-        ? `a) Compétences génériques : Coopération, Résolution de problèmes, Créativité.\nb) Thèmes transversaux : Éducation inclusive, Paix et valeurs.`
-        : `a) Generic Competences: Cooperation and interpersonal skills, Problem-solving and research, Creativity and innovation.\nb) Cross-Cutting Issues: Inclusive Education (peer support), Peace and Values Education (mutual respect).`,
       materials: 'Student Book, charts, worksheets',
       assessment: 'Observation of group work, presentation evaluation'
     },
     {
-      id: `stage-${Date.now()}-3`,
-      stageName: isKinyarwanda ? 'Umusuzo w\'isomo (Conclusion & Evaluation)' : isFrench ? 'Conclusion et Évaluation' : 'Conclusion & Evaluation',
+      id: `stage-conclusion-${Date.now()}`,
+      stageKey: 'conclusion',
+      stageName: getFixedStageLabel('conclusion', isKinyarwanda ? 'rw' : isFrench ? 'fr' : 'en'),
       duration: `${concTime} min`,
       teacherActivities: isKinyarwanda
         ? `• Guhuza imyanzuro n'abanyeshuri no gutanga incamake y'ingenzi kuri ${topicOrTitle}.\n• Gutanga isuzuma rigufi (exit ticket / imyitozo ngiro).\n• Gutanga umukoro wo gukorera mu rugo no gushima abanyeshuri bose bitwaye neza.`
@@ -707,11 +984,6 @@ export function generateCbcLessonPlanOutline(options: GenerateOptions): Partial<
         : isFrench
         ? `• Résumer les points essentiels avec leurs propres mots.\n• Compléter individuellement l'évaluation formative.\n• Noter les devoirs dans le journal de classe.`
         : `• Summarize key learning points in their own words.\n• Individually answer the formative assessment questions.\n• Record homework tasks and learning goals for the next session.`,
-      competencesAndCrossCutting: isKinyarwanda
-        ? `a) Ubushobozi rusange: Kwiga ubuzima bwose (Lifelong learning), gukoresha neza igihe.\nb) Insanganyamatsiko: Umuco w'ubuziranenge (Standardisation culture).`
-        : isFrench
-        ? `a) Compétences génériques : Apprentissage tout au long de la vie.\nb) Thèmes transversaux : Culture de la normalisation.`
-        : `a) Generic Competences: Lifelong learning, Self-evaluation.\nb) Cross-Cutting Issues: Standardisation Culture (accuracy in recording results).`,
       materials: 'Chalkboard, notebooks',
       assessment: 'Formative exit questions & homework'
     }
@@ -813,8 +1085,8 @@ export const createEmptyLessonPlan = (
     prerequisiteKnowledge: '',
     lessonIntroduction: '',
 
-    // Starts with ZERO lesson rows as strictly mandated
-    stages: [],
+    // Starts with the 3 fixed CBC teaching stages: Introduction, Development, Conclusion
+    stages: createDefaultThreeStages('en', '40 min'),
 
     // Evaluation & Reflection
     teacherSelfEvaluation: '',
@@ -825,6 +1097,7 @@ export const createEmptyLessonPlan = (
     remedialActivities: '',
     extensionActivities: '',
     nextLessonPreparation: '',
+    language: 'en',
     status: 'draft'
   };
 };
@@ -890,13 +1163,13 @@ export const getSavedLessonPlans = (userUid?: string): LessonPlan[] => {
           );
           if (userPlans.length > 0) {
             localStorage.setItem(key, JSON.stringify(userPlans));
-            return userPlans;
+            return userPlans.map((p: LessonPlan) => normalizeLessonPlanStages(p));
           }
         }
       }
     }
 
-    return parsed;
+    return parsed.map((p: LessonPlan) => normalizeLessonPlanStages(p));
   } catch {
     return [];
   }
@@ -953,15 +1226,16 @@ export const deleteLessonPlanLocal = (id: string, userUid?: string): boolean => 
 export const duplicateLessonPlanLocal = (id: string, userUid?: string): LessonPlan | null => {
   const source = getLessonPlanById(id, userUid);
   if (!source) return null;
+  const normalizedSource = normalizeLessonPlanStages(source);
   const duplicated: LessonPlan = {
-    ...source,
+    ...normalizedSource,
     id: `rw-lp-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
-    lessonTitle: `${source.lessonTitle} (Copy)`,
+    lessonTitle: `${normalizedSource.lessonTitle} (Copy)`,
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
-    stages: source.stages.map((s) => ({
+    stages: normalizedSource.stages.map((s, idx) => ({
       ...s,
-      id: `stage-${Date.now()}-${Math.random().toString(36).substring(2, 5)}`
+      id: `stage-${s.stageKey || idx}-${Date.now()}-${Math.random().toString(36).substring(2, 5)}`
     }))
   };
   saveLessonPlanLocal(duplicated, userUid);
@@ -1643,6 +1917,144 @@ export const buildP4EnglishCurriculumUnits = (actorEmail = 'twizerefelix90@gmail
   });
 };
 
+/**
+ * Verified user-supplied official curriculum: Primary -> P1 -> Ikinyarwanda P1 (9 Units, 30 Lessons, 0 invented items).
+ * Uses deterministic IDs so importing more than once never creates duplicates.
+ * Exact titles, casing, apostrophes, and order preserved verbatim. No page numbers, no invented assessments.
+ */
+const IKINYARWANDA_P1_RAW_UNITS: ReadonlyArray<{
+  unitNo: number;
+  unitNumber: string;
+  unitTitle: string;
+  lessons: ReadonlyArray<string>;
+}> = [
+  {
+    unitNo: 1,
+    unitNumber: 'Umutwe wa mbere',
+    unitTitle: 'Umuco n’indangagaciro',
+    lessons: ['Inyajwi i I', 'Inyajwi u U']
+  },
+  {
+    unitNo: 2,
+    unitNumber: 'Umutwe wa kabiri',
+    unitTitle: 'Isuku',
+    lessons: [
+      'Inyajwi o O',
+      'Inyajwi a A',
+      'Inyajwi e E',
+      'Ingombajwi r R',
+      'Ingombajwi k K',
+      'Ingombajwi b B'
+    ]
+  },
+  {
+    unitNo: 3,
+    unitNumber: 'Umutwe wa gatatu',
+    unitTitle: 'Umuryango',
+    lessons: ['Ingombajwi n N', 'Ingombajwi m M']
+  },
+  {
+    unitNo: 4,
+    unitNumber: 'Umutwe wa kane',
+    unitTitle: 'Ibidukikije',
+    lessons: [
+      'Ingombajwi g G',
+      'Ingombajwi y Y',
+      'Ingombajwi t T',
+      'Ingombajwi z Z'
+    ]
+  },
+  {
+    unitNo: 5,
+    unitNumber: 'Umutwe wa gatanu',
+    unitTitle: 'Uburenganzira bw’umwana',
+    lessons: ['Ingombajwi h H', 'Ingombajwi s S', 'Ingombajwi v V']
+  },
+  {
+    unitNo: 6,
+    unitNumber: 'Umutwe wa gatandatu',
+    unitTitle: 'Kwirinda no gukumira ihohoterwa',
+    lessons: ['Ingombajwi w W', 'Ingombajwi c C', 'Ingombajwi d D']
+  },
+  {
+    unitNo: 7,
+    unitNumber: 'Umutwe wa karindwi',
+    unitTitle: 'Inyamaswa zo mu rugo',
+    lessons: [
+      'Ingombajwi f F',
+      'Ingombajwi j J',
+      'Ingombajwi p P',
+      'Ingombajwi l L'
+    ]
+  },
+  {
+    unitNo: 8,
+    unitNumber: 'Umutwe wa munani',
+    unitTitle: 'Indyo yuzuye',
+    lessons: [
+      'Igihekane nd Nd',
+      'Igihekane ng Ng',
+      'Igihekane ny Ny',
+      'Igihekane sh Sh'
+    ]
+  },
+  {
+    unitNo: 9,
+    unitNumber: 'Umutwe wa kenda',
+    unitTitle: 'Kuzigama',
+    lessons: ['Igihekane kw Kw', 'Igihekane mb Mb']
+  }
+];
+
+export const buildIkinyarwandaP1CurriculumUnits = (
+  actorEmail = 'twizerefelix90@gmail.com'
+): CurriculumUnit[] => {
+  const baselineCreatedAt = '2026-12-26T04:20:00.000Z';
+  return IKINYARWANDA_P1_RAW_UNITS.map((u, idx) => {
+    const unitId = `u-primary-p1-ikinyarwanda-unit-${u.unitNo}`;
+    const lessons: CurriculumLesson[] = u.lessons.map((title, lIdx) => ({
+      id: `l-p1-rw-u${u.unitNo}-${lIdx + 1}`,
+      lessonNumber: '',
+      lessonTitle: title,
+      order: lIdx,
+      entryType: 'lesson'
+    }));
+    return normalizeCurriculumUnit(
+      {
+        id: unitId,
+        educationLevel: 'Primary',
+        classGrade: 'P1',
+        subject: 'Ikinyarwanda P1',
+        academicYear: '',
+        term: '',
+        unitNumber: u.unitNumber,
+        unitTitle: u.unitTitle,
+        keyUnitCompetence: '',
+        order: idx,
+        lessons,
+        createdAt: baselineCreatedAt
+      },
+      actorEmail,
+      baselineCreatedAt
+    );
+  });
+};
+
+export const buildAllBaselineCurriculumUnits = (
+  actorEmail = 'twizerefelix90@gmail.com'
+): CurriculumUnit[] =>
+  sortCurriculumUnits([
+    ...buildP4EnglishCurriculumUnits(actorEmail),
+    ...buildIkinyarwandaP1CurriculumUnits(actorEmail)
+  ]);
+
+const hasIkinyarwandaP1 = (units: CurriculumUnit[]): boolean =>
+  units.some(
+    (u) =>
+      u.classGrade.trim().toUpperCase() === 'P1' &&
+      u.subject.trim().toLowerCase() === 'ikinyarwanda p1'
+  );
+
 export interface CurriculumSnapshot {
   taxonomy: CurriculumTaxonomy;
   units: CurriculumUnit[];
@@ -1654,11 +2066,11 @@ const getBaselineCurriculumTaxonomy = (): CurriculumTaxonomy =>
   normalizeCurriculumTaxonomy(
     {
       levels: ['Primary'],
-      classes: ['P4'],
-      subjects: ['English'],
+      classes: ['P1', 'P4'],
+      subjects: ['English', 'Ikinyarwanda P1'],
       academicYears: [],
       terms: [],
-      updatedAt: '2026-12-21T06:30:00.000Z',
+      updatedAt: '2026-12-26T04:20:00.000Z',
       updatedBy: 'twizerefelix90@gmail.com'
     },
     'twizerefelix90@gmail.com'
@@ -1671,7 +2083,7 @@ export const loadCurriculumSnapshot = async (): Promise<CurriculumSnapshot> => {
     if (!db) {
       return {
         taxonomy: getBaselineCurriculumTaxonomy(),
-        units: sortCurriculumUnits(buildP4EnglishCurriculumUnits()),
+        units: buildAllBaselineCurriculumUnits(),
         source: 'baseline',
         firestoreError: 'Firestore is not initialized.'
       };
@@ -1694,9 +2106,9 @@ export const loadCurriculumSnapshot = async (): Promise<CurriculumSnapshot> => {
     });
 
     if (items.length === 0) {
-      // Firestore is reachable & empty — display the verified user-supplied P4 English baseline
+      // Firestore is reachable & empty — display verified baselines (P4 English + Ikinyarwanda P1)
       // until the administrator persists/imports units to Firestore.
-      const baseUnits = sortCurriculumUnits(buildP4EnglishCurriculumUnits());
+      const baseUnits = buildAllBaselineCurriculumUnits();
       const baseTax = taxSnap.exists()
         ? mergeUnitsIntoTaxonomy(
             normalizeCurriculumTaxonomy(taxSnap.data() as Partial<CurriculumTaxonomy>),
@@ -1706,20 +2118,30 @@ export const loadCurriculumSnapshot = async (): Promise<CurriculumSnapshot> => {
       return { taxonomy: baseTax, units: baseUnits, source: 'baseline' };
     }
 
-    const liveTax = taxSnap.exists()
+    const baseTaxFromSnap = taxSnap.exists()
       ? normalizeCurriculumTaxonomy(taxSnap.data() as Partial<CurriculumTaxonomy>)
       : mergeUnitsIntoTaxonomy(createEmptyCurriculumTaxonomy(), items);
+
+    if (!hasIkinyarwandaP1(items)) {
+      const rwP1Units = buildIkinyarwandaP1CurriculumUnits();
+      return {
+        taxonomy: mergeUnitsIntoTaxonomy(baseTaxFromSnap, rwP1Units),
+        units: sortCurriculumUnits([...items, ...rwP1Units]),
+        source: 'firestore'
+      };
+    }
+
     return {
-      taxonomy: liveTax,
+      taxonomy: baseTaxFromSnap,
       units: sortCurriculumUnits(items),
       source: 'firestore'
     };
   } catch (err: any) {
     const message = err?.message || 'Unable to read curriculum from Firestore.';
-    console.warn('Could not load live curriculum from Firestore (using verified P4 English baseline):', err);
+    console.warn('Could not load live curriculum from Firestore (using verified baselines):', err);
     return {
       taxonomy: getBaselineCurriculumTaxonomy(),
-      units: sortCurriculumUnits(buildP4EnglishCurriculumUnits()),
+      units: buildAllBaselineCurriculumUnits(),
       source: 'baseline',
       firestoreError: message
     };
@@ -1836,3 +2258,472 @@ export const bulkImportCurriculumUnits = async (
   return { importedCount: units.length, taxonomy: nextTaxonomy };
 };
 
+// --- Merged from src/services/activityBankService.ts ---
+
+/**
+ * General Teaching and Learning Activities Bank Service
+ *
+ * Provides reusable, numbered (1, 2, 3...) teaching & learning activity presets
+ * grouped into the 3 fixed CBC stages (Introduction, Development, Conclusion).
+ * Teacher-created/edited presets persist in localStorage without affecting
+ * Firestore rules or existing saved Lesson Plans.
+ */
+
+
+export type ActivityBankStageKey = FixedStageKey; // 'introduction' | 'development' | 'conclusion'
+
+export const ACTIVITY_BANK_STAGE_ORDER: ReadonlyArray<ActivityBankStageKey> = [
+  'introduction',
+  'development',
+  'conclusion'
+];
+
+export const ACTIVITY_BANK_STORAGE_KEY = 'isezerano_general_activities_bank_v1';
+
+export interface ActivityBankStageData {
+  timing: string;
+  teacherSteps: string[];
+  learnerSteps: string[];
+}
+
+export interface ActivityBankEntry {
+  id: string;
+  title: string;
+  description: string;
+  isBuiltIn?: boolean;
+  createdAt: string;
+  updatedAt: string;
+  stages: Record<ActivityBankStageKey, ActivityBankStageData>;
+}
+
+export interface ActivityBankStageSelection {
+  includeTiming: boolean;
+  teacherIndices: number[];
+  learnerIndices: number[];
+}
+
+export interface ActivityBankSelection {
+  includeDescription: boolean;
+  stages: Record<ActivityBankStageKey, ActivityBankStageSelection>;
+}
+
+export interface StorageLike {
+  getItem: (key: string) => string | null;
+  setItem: (key: string, value: string) => void;
+}
+
+const getDefaultStorage = (): StorageLike | null => {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      return window.localStorage;
+    }
+  } catch {
+    // Ignore storage access errors (private mode / SSR)
+  }
+  return null;
+};
+
+/**
+ * Strips leading step numbering or bullet markers (e.g. "1. ", "2) ", "- ", "• ")
+ * so renumbering never produces duplicated prefixes like "1. 1. ".
+ */
+export const stripLeadingStepPrefix = (line: string): string =>
+  String(line ?? '')
+    .trim()
+    .replace(/^(?:\d+[.)]\s*|[-*•]\s*)+/, '')
+    .trim();
+
+/**
+ * Splits multiline activity text into clean unnumbered step strings.
+ */
+export const parseNumberedSteps = (text: string): string[] => {
+  if (!text) return [];
+  return String(text)
+    .split(/\r?\n/)
+    .map((line) => stripLeadingStepPrefix(line))
+    .filter((line) => line.length > 0);
+};
+
+/**
+ * Formats steps with strict sequential numbering starting at 1 ("1. ...\n2. ...").
+ */
+export const formatNumberedSteps = (steps: ReadonlyArray<string>): string => {
+  const cleaned = steps.map((s) => stripLeadingStepPrefix(s)).filter((s) => s.length > 0);
+  return cleaned.map((step, idx) => `${idx + 1}. ${step}`).join('\n');
+};
+
+/**
+ * Re-numbers existing multiline activity text cleanly starting at 1.
+ */
+export const renumberActivityText = (text: string): string => formatNumberedSteps(parseNumberedSteps(text));
+
+/**
+ * Creates a deep clone of an ActivityBankEntry.
+ */
+export const cloneActivityBankEntry = (entry: ActivityBankEntry): ActivityBankEntry => ({
+  ...entry,
+  stages: {
+    introduction: {
+      timing: entry.stages.introduction.timing,
+      teacherSteps: [...entry.stages.introduction.teacherSteps],
+      learnerSteps: [...entry.stages.introduction.learnerSteps]
+    },
+    development: {
+      timing: entry.stages.development.timing,
+      teacherSteps: [...entry.stages.development.teacherSteps],
+      learnerSteps: [...entry.stages.development.learnerSteps]
+    },
+    conclusion: {
+      timing: entry.stages.conclusion.timing,
+      teacherSteps: [...entry.stages.conclusion.teacherSteps],
+      learnerSteps: [...entry.stages.conclusion.learnerSteps]
+    }
+  }
+});
+
+/**
+ * Verified default sample activity set supplied verbatim by the user.
+ */
+export const SAMPLE_SUBJECTS_TIMETABLE_ENTRY: ActivityBankEntry = {
+  id: 'builtin-subjects-timetable-group',
+  title: 'School Subjects & Daily Timetable (Sample)',
+  description:
+    'Learners practice naming school subjects and describing their daily class timetables through interactive group activities.',
+  isBuiltIn: true,
+  createdAt: '2026-12-26T04:40:00.000Z',
+  updatedAt: '2026-12-26T04:40:00.000Z',
+  stages: {
+    introduction: {
+      timing: '5 min',
+      teacherSteps: [
+        'The teacher greets the class and asks them to name their favorite school activities.',
+        'The teacher displays a flashcard of a school subject to spark interest.'
+      ],
+      learnerSteps: [
+        'The learners greet the teacher and name their favorite school activities in turns.',
+        'The learners look at the flashcard and guess the school subject shown.'
+      ]
+    },
+    development: {
+      timing: '30 min',
+      teacherSteps: [
+        'The teacher presents a large school timetable chart on the chalkboard for observation.',
+        'The teacher pronounces the names of various school subjects clearly for pronunciation practice.',
+        'The teacher asks questions about when specific subjects are taught during the week.',
+        'The teacher assigns a pair work activity to practice asking about subject timetables.'
+      ],
+      learnerSteps: [
+        'The learners observe the school timetable chart and identify the different days listed.',
+        'The learners repeat the names of the school subjects aloud after the teacher.',
+        'The learners answer the questions by reading the correct times from the timetable.',
+        'The learners work in pairs to ask and answer questions about their timetables.'
+      ]
+    },
+    conclusion: {
+      timing: '5 min',
+      teacherSteps: [
+        'The teacher asks individual learners to state their favorite subject and its time.',
+        'The teacher assigns homework requiring learners to write down their daily class timetable.'
+      ],
+      learnerSteps: [
+        'The learners state their favorite school subjects and their corresponding scheduled times.',
+        'The learners copy the homework assignment into their notebooks before leaving the class.'
+      ]
+    }
+  }
+};
+
+export const getBuiltInActivityBankEntries = (): ActivityBankEntry[] => [
+  cloneActivityBankEntry(SAMPLE_SUBJECTS_TIMETABLE_ENTRY)
+];
+
+const normalizeStageData = (raw: Partial<ActivityBankStageData> | undefined, fallbackTiming: string): ActivityBankStageData => ({
+  timing: typeof raw?.timing === 'string' ? raw.timing.trim() : fallbackTiming,
+  teacherSteps: Array.isArray(raw?.teacherSteps)
+    ? raw.teacherSteps.map((s) => stripLeadingStepPrefix(String(s))).filter(Boolean)
+    : [],
+  learnerSteps: Array.isArray(raw?.learnerSteps)
+    ? raw.learnerSteps.map((s) => stripLeadingStepPrefix(String(s))).filter(Boolean)
+    : []
+});
+
+const normalizeEntry = (raw: unknown): ActivityBankEntry | null => {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Partial<ActivityBankEntry>;
+  const id = typeof r.id === 'string' && r.id.trim() ? r.id.trim() : '';
+  const title = typeof r.title === 'string' && r.title.trim() ? r.title.trim() : '';
+  if (!id || !title) return null;
+  const now = new Date().toISOString();
+  return {
+    id,
+    title,
+    description: typeof r.description === 'string' ? r.description.trim() : '',
+    isBuiltIn: Boolean(r.isBuiltIn),
+    createdAt: typeof r.createdAt === 'string' && r.createdAt ? r.createdAt : now,
+    updatedAt: typeof r.updatedAt === 'string' && r.updatedAt ? r.updatedAt : now,
+    stages: {
+      introduction: normalizeStageData(r.stages?.introduction, '5 min'),
+      development: normalizeStageData(r.stages?.development, '30 min'),
+      conclusion: normalizeStageData(r.stages?.conclusion, '5 min')
+    }
+  };
+};
+
+/**
+ * Loads all activity bank entries (built-ins merged with any persisted custom/edited entries).
+ */
+export const loadActivityBankEntries = (storage: StorageLike | null = getDefaultStorage()): ActivityBankEntry[] => {
+  const builtIns = getBuiltInActivityBankEntries();
+  if (!storage) return builtIns;
+  try {
+    const rawJson = storage.getItem(ACTIVITY_BANK_STORAGE_KEY);
+    if (!rawJson) return builtIns;
+    const parsed = JSON.parse(rawJson);
+    if (!Array.isArray(parsed)) return builtIns;
+    const storedMap = new Map<string, ActivityBankEntry>();
+    const customList: ActivityBankEntry[] = [];
+    for (const item of parsed) {
+      const normalized = normalizeEntry(item);
+      if (!normalized) continue;
+      if (builtIns.some((b) => b.id === normalized.id)) {
+        storedMap.set(normalized.id, { ...normalized, isBuiltIn: true });
+      } else {
+        customList.push({ ...normalized, isBuiltIn: false });
+      }
+    }
+    const mergedBuiltIns = builtIns.map((b) => storedMap.get(b.id) || b);
+    return [...mergedBuiltIns, ...customList];
+  } catch {
+    return builtIns;
+  }
+};
+
+const persistActivityBankEntries = (
+  entries: ReadonlyArray<ActivityBankEntry>,
+  storage: StorageLike | null = getDefaultStorage()
+): void => {
+  if (!storage) return;
+  try {
+    storage.setItem(ACTIVITY_BANK_STORAGE_KEY, JSON.stringify(entries));
+  } catch {
+    // Ignore quota errors cleanly
+  }
+};
+
+/**
+ * Saves a new or updated ActivityBankEntry persistently.
+ */
+export const saveActivityBankEntry = (
+  entry: ActivityBankEntry,
+  storage: StorageLike | null = getDefaultStorage()
+): ActivityBankEntry[] => {
+  const normalized = normalizeEntry({
+    ...entry,
+    updatedAt: new Date().toISOString()
+  });
+  if (!normalized) return loadActivityBankEntries(storage);
+  const current = loadActivityBankEntries(storage);
+  const exists = current.some((e) => e.id === normalized.id);
+  const next = exists
+    ? current.map((e) => (e.id === normalized.id ? normalized : e))
+    : [...current, normalized];
+  persistActivityBankEntries(next, storage);
+  return next;
+};
+
+/**
+ * Deletes a custom ActivityBankEntry permanently (or resets a built-in entry back to its default).
+ */
+export const deleteActivityBankEntry = (
+  entryId: string,
+  storage: StorageLike | null = getDefaultStorage()
+): ActivityBankEntry[] => {
+  const builtInDefault = getBuiltInActivityBankEntries().find((b) => b.id === entryId);
+  const current = loadActivityBankEntries(storage);
+  const next = builtInDefault
+    ? current.map((e) => (e.id === entryId ? builtInDefault : e))
+    : current.filter((e) => e.id !== entryId);
+  persistActivityBankEntries(next, storage);
+  return next;
+};
+
+/**
+ * Creates a blank custom ActivityBankEntry ready for editing.
+ */
+export const createBlankActivityBankEntry = (title = 'New Custom Activity Set'): ActivityBankEntry => {
+  const now = new Date().toISOString();
+  return {
+    id: `custom-act-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    title,
+    description: '',
+    isBuiltIn: false,
+    createdAt: now,
+    updatedAt: now,
+    stages: {
+      introduction: { timing: '5 min', teacherSteps: [''], learnerSteps: [''] },
+      development: { timing: '30 min', teacherSteps: [''], learnerSteps: [''] },
+      conclusion: { timing: '5 min', teacherSteps: [''], learnerSteps: [''] }
+    }
+  };
+};
+
+/**
+ * Builds an ActivityBankEntry directly from a LessonPlan's current 3 stages & description.
+ */
+export const createEntryFromLessonPlan = (plan: LessonPlan, title?: string): ActivityBankEntry => {
+  const normalized = normalizeLessonPlanStages(plan);
+  const getStage = (key: ActivityBankStageKey) =>
+    normalized.stages.find((s) => s.stageKey === key) ||
+    normalized.stages[key === 'introduction' ? 0 : key === 'development' ? 1 : 2];
+  const now = new Date().toISOString();
+  const safeTitle =
+    (title || '').trim() ||
+    (plan.lessonTitle || '').trim() ||
+    (plan.unitTopic || plan.unitTitle || '').trim() ||
+    'Saved Lesson Plan Activities';
+  return {
+    id: `custom-act-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    title: safeTitle,
+    description: (plan.activitiesDescription || '').trim(),
+    isBuiltIn: false,
+    createdAt: now,
+    updatedAt: now,
+    stages: {
+      introduction: {
+        timing: getStage('introduction')?.duration || '5 min',
+        teacherSteps: parseNumberedSteps(getStage('introduction')?.teacherActivities || ''),
+        learnerSteps: parseNumberedSteps(getStage('introduction')?.learnerActivities || '')
+      },
+      development: {
+        timing: getStage('development')?.duration || '30 min',
+        teacherSteps: parseNumberedSteps(getStage('development')?.teacherActivities || ''),
+        learnerSteps: parseNumberedSteps(getStage('development')?.learnerActivities || '')
+      },
+      conclusion: {
+        timing: getStage('conclusion')?.duration || '5 min',
+        teacherSteps: parseNumberedSteps(getStage('conclusion')?.teacherActivities || ''),
+        learnerSteps: parseNumberedSteps(getStage('conclusion')?.learnerActivities || '')
+      }
+    }
+  };
+};
+
+/**
+ * Builds a selection covering description, timings, and every step in an entry.
+ */
+export const buildFullActivitySelection = (entry: ActivityBankEntry): ActivityBankSelection => ({
+  includeDescription: Boolean(entry.description.trim()),
+  stages: {
+    introduction: {
+      includeTiming: Boolean(entry.stages.introduction.timing.trim()),
+      teacherIndices: entry.stages.introduction.teacherSteps.map((_, i) => i),
+      learnerIndices: entry.stages.introduction.learnerSteps.map((_, i) => i)
+    },
+    development: {
+      includeTiming: Boolean(entry.stages.development.timing.trim()),
+      teacherIndices: entry.stages.development.teacherSteps.map((_, i) => i),
+      learnerIndices: entry.stages.development.learnerSteps.map((_, i) => i)
+    },
+    conclusion: {
+      includeTiming: Boolean(entry.stages.conclusion.timing.trim()),
+      teacherIndices: entry.stages.conclusion.teacherSteps.map((_, i) => i),
+      learnerIndices: entry.stages.conclusion.learnerSteps.map((_, i) => i)
+    }
+  }
+});
+
+/**
+ * Builds an empty selection (nothing checked).
+ */
+export const buildEmptyActivitySelection = (): ActivityBankSelection => ({
+  includeDescription: false,
+  stages: {
+    introduction: { includeTiming: false, teacherIndices: [], learnerIndices: [] },
+    development: { includeTiming: false, teacherIndices: [], learnerIndices: [] },
+    conclusion: { includeTiming: false, teacherIndices: [], learnerIndices: [] }
+  }
+});
+
+/**
+ * Counts how many individual steps are currently selected.
+ */
+export const countSelectedActivitySteps = (selection: ActivityBankSelection): number =>
+  ACTIVITY_BANK_STAGE_ORDER.reduce(
+    (sum, k) => sum + selection.stages[k].teacherIndices.length + selection.stages[k].learnerIndices.length,
+    0
+  );
+
+/**
+ * Applies selected activities from an ActivityBankEntry into an existing LessonPlan.
+ * - `mode: 'replace'`: replaces each stage's selected role list with cleanly numbered steps starting at 1.
+ * - `mode: 'append'`: appends selected steps after existing ones and renumbers 1, 2, 3... sequentially.
+ * - Leaves all other LessonPlan metadata untouched.
+ */
+export const applyActivityBankEntryToLessonPlan = (
+  plan: LessonPlan,
+  entry: ActivityBankEntry,
+  selection: ActivityBankSelection,
+  mode: 'replace' | 'append' = 'replace',
+  language: 'en' | 'rw' | 'fr' = 'en'
+): LessonPlan => {
+  const normalized = normalizeLessonPlanStages(plan);
+  const nextStages = normalized.stages.map((stage, idx) => {
+    const stageKey: ActivityBankStageKey =
+      stage.stageKey || (idx === 0 ? 'introduction' : idx === 1 ? 'development' : 'conclusion');
+    const stageData = entry.stages[stageKey];
+    const stageSel = selection.stages[stageKey];
+
+    const pickedTeacher = stageSel.teacherIndices
+      .slice()
+      .sort((a, b) => a - b)
+      .map((i) => stageData.teacherSteps[i])
+      .filter((s): s is string => Boolean(s && s.trim()));
+
+    const pickedLearner = stageSel.learnerIndices
+      .slice()
+      .sort((a, b) => a - b)
+      .map((i) => stageData.learnerSteps[i])
+      .filter((s): s is string => Boolean(s && s.trim()));
+
+    const nextDuration = stageSel.includeTiming && stageData.timing.trim() ? stageData.timing.trim() : stage.duration;
+
+    const nextTeacher =
+      pickedTeacher.length > 0
+        ? formatNumberedSteps(
+            mode === 'append'
+              ? [...parseNumberedSteps(stage.teacherActivities), ...pickedTeacher]
+              : pickedTeacher
+          )
+        : stage.teacherActivities;
+
+    const nextLearner =
+      pickedLearner.length > 0
+        ? formatNumberedSteps(
+            mode === 'append'
+              ? [...parseNumberedSteps(stage.learnerActivities), ...pickedLearner]
+              : pickedLearner
+          )
+        : stage.learnerActivities;
+
+    return {
+      ...stage,
+      stageKey,
+      stageName: stage.stageName || getFixedStageLabel(stageKey, language),
+      duration: nextDuration,
+      teacherActivities: nextTeacher,
+      learnerActivities: nextLearner
+    };
+  });
+
+  const nextDescription = selection.includeDescription
+    ? mode === 'append' && (normalized.activitiesDescription || '').trim() && entry.description.trim()
+      ? `${(normalized.activitiesDescription || '').trim()}\n${entry.description.trim()}`
+      : entry.description.trim()
+    : normalized.activitiesDescription;
+
+  return {
+    ...normalized,
+    activitiesDescription: nextDescription,
+    stages: nextStages
+  };
+};

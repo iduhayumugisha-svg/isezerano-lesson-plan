@@ -56,7 +56,7 @@ import {
   parseMonetagScriptSnippet,
   validateInArticleSlotConfig,
   validateInPagePushConfig
-} from '../utils/inArticleAdUtils';
+} from '../utils/articleAdInjector';
 
 export type InArticleSectionFilter = 'all' | 'in_article' | 'in_page_push' | 'advanced_global';
 

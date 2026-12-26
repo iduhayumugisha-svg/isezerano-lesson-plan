@@ -7,7 +7,7 @@ import {
   FileText,
   Loader2
 } from 'lucide-react';
-import { BlogCategory, BlogPost, DEFAULT_AI_BLOG_CATEGORIES } from '../types/blog';
+import { BlogCategory, BlogPost, DEFAULT_AI_BLOG_CATEGORIES } from '../types/platform';
 import { AdsSettings } from '../types/platform';
 import {
   subscribeToBlogPosts,
@@ -33,7 +33,7 @@ import {
 import { formatPublicationDate } from '../utils/authorAndViewUtils';
 import { ArticleThumbnailImage, ArticleShareButton } from '../components/ArticleShareButton';
 import { ArticleCommentsSection } from '../components/ArticleCommentsSection';
-import { InArticleAdSlot } from '../components/InArticleAdSlot';
+import { InArticleAdSlot } from '../components/AdSlot';
 import { buildArticleRenderSegments } from '../utils/articleAdInjector';
 import {
   extractFirstImageFromContent,
@@ -46,10 +46,10 @@ import {
   resolveAllNewsLabel,
   resolveCategoryNavItemStyle,
   scrollMainContentToTop
-} from '../utils/websiteDesignUtils';
+} from '../utils/appearanceUtils';
 import { DynamicPageColumns } from '../components/DynamicPageColumns';
-import { AuthorAvatarBadge } from '../components/AuthorAvatarBadge';
-import { ArticleViewCount } from '../components/AuthorAvatarBadge';
+import { AuthorAvatarBadge } from '../components/ArticleShareButton';
+import { ArticleViewCount } from '../components/ArticleShareButton';
 import { tryClaimArticleView } from '../utils/authorAndViewUtils';
 
 interface BlogViewProps {

@@ -100,6 +100,8 @@ export interface LessonPlanTranslations {
   secondaryRadio: string;
   schoolNameLabel: string;
   schoolNamePlaceholder: string;
+  teacherNameLabel: string;
+  teacherNamePlaceholder: string;
   countryLabel: string;
   countryPlaceholder: string;
   numberOfBoysLabel: string;
@@ -318,6 +320,8 @@ export const lessonPlanTranslations: Record<Language, LessonPlanTranslations> = 
     secondaryRadio: 'Secondary (S1–S6)',
     schoolNameLabel: 'School Name',
     schoolNamePlaceholder: 'Enter school name (e.g., GS GITUMBA)',
+    teacherNameLabel: "Teacher's Name",
+    teacherNamePlaceholder: "Enter teacher's full name",
     countryLabel: 'Country',
     countryPlaceholder: 'e.g. Rwanda',
     numberOfBoysLabel: 'Number of Boys',
@@ -357,8 +361,8 @@ export const lessonPlanTranslations: Record<Language, LessonPlanTranslations> = 
     referencesLabel: 'References / Sources',
     referencesPlaceholder: "e.g., Curriculum syllabus, REB, Teacher's guide and student's book...",
 
-    mainTableTitle: "Main Lesson Plan Stages Table (Imbata y'Ibikorwa by'Isomo)",
-    mainTableSubtext: 'Exact REB/MINEDUC format: Stage & Time | Teacher Activities | Learner Activities | Generic Competences & Cross-Cutting Issues',
+    mainTableTitle: "Teaching and Learning Activities (3 Fixed Stages)",
+    mainTableSubtext: 'Official 4-column format: Timing for each stage | Teacher\'s Activity | Learners\' Activity | Automatic Generic Competences & Cross-Cutting Issues (merged)',
     addStageBtn: '+ Add Stage',
     quickAddLabel: 'Add standard stage:',
     addIntroStage: '+ Introduction (5 min)',
@@ -378,10 +382,10 @@ export const lessonPlanTranslations: Record<Language, LessonPlanTranslations> = 
     teacherActPlaceholder: 'Teacher guides learners to...',
     learnerActPlaceholder: 'Learners listen, discuss, write, calculate...',
     competencesPlaceholder: 'a) Generic Competences:\n• Communication\n• Teamwork\nb) Cross-Cutting Issues:\n• Gender Education\n• Inclusive Education...',
-    stagesCountSummary: '{count} stage(s) in table',
+    stagesCountSummary: '3 fixed stages (Introduction, Development, Conclusion)',
     addAnotherStageBtn: '+ Add Another Stage',
     editorTitleDefault: 'New Lesson Plan',
-    editorSubtext: 'Rwanda CBC Format • {stages} Stage(s) Configured',
+    editorSubtext: 'Rwanda CBC Format • 3 Fixed Stages & Automatic Competences',
     storageTitle: 'Database & Storage Status',
     storageDescription: 'Lesson plans and student identification details are stored persistently in your browser database or synced to Firebase Firestore.',
 
@@ -529,6 +533,8 @@ export const lessonPlanTranslations: Record<Language, LessonPlanTranslations> = 
     secondaryRadio: 'Ayisumbuye (S1–S6)',
     schoolNameLabel: "Izina ry'Ishuri",
     schoolNamePlaceholder: "Injiza izina ry'ishuri (urugero: GS GITUMBA)",
+    teacherNameLabel: 'Izina rya Mwarimu',
+    teacherNamePlaceholder: 'Andika amazina yuzuye ya mwarimu',
     countryLabel: 'Igihugu',
     countryPlaceholder: "urugero: Rwanda",
     numberOfBoysLabel: "Umubare w'Abahungu",
@@ -568,8 +574,8 @@ export const lessonPlanTranslations: Record<Language, LessonPlanTranslations> = 
     referencesLabel: "Ibitabo byifashishijwe (Inkamoko)",
     referencesPlaceholder: "urugero: Integanyanyigisho, REB, Igitabo cy'umwarimu n'icy'umunyeshuri...",
 
-    mainTableTitle: "Imbata y'Ibikorwa by'Isomo (Imbonerahamwe)",
-    mainTableSubtext: "Imiterere ya REB/MINEDUC: Igihe kuri buri cyiciro | Ibikorwa by'umwarimu | Ibikorwa by'umunyeshuri | Ubushobozi Rusange n'Insanganyamatsiko",
+    mainTableTitle: "Ibikorwa byo Kwigisha no Kwiga (Ibyiciro 3 Bihoraho)",
+    mainTableSubtext: "Imiterere y'inkingi 4: Igihe kuri buri cyiciro | Ibikorwa by'umwarimu | Ibikorwa by'abanyeshuri | Ubushobozi Rusange n'Insanganyamatsiko (byikora)",
     addStageBtn: '+ Ongeraho Icyiciro',
     quickAddLabel: 'Hitamo Icyiciro Gisanzwe:',
     addIntroStage: '+ Intangiriro (5 min)',
@@ -589,10 +595,10 @@ export const lessonPlanTranslations: Record<Language, LessonPlanTranslations> = 
     teacherActPlaceholder: 'Mwarimu ayobora abanyeshuri...',
     learnerActPlaceholder: 'Abanyeshuri baratega amatwi, baraganira, barandika...',
     competencesPlaceholder: "a) Ubushobozi rusange:\n• Itumanaho\n• Gukorera hamwe\nb) Insanganyamatsiko zambukiranya:\n• Uburinganire\n• Uburezi budaheza...",
-    stagesCountSummary: 'Ibyiciro {count} biri mu mbonerahamwe',
+    stagesCountSummary: 'Ibyiciro 3 bihoraho (Intangiriro, Isomo nyirizina, Umusuzo)',
     addAnotherStageBtn: '+ Ongeraho Ikindi Cyiciro',
     editorTitleDefault: 'Iteganyanyigisho Rishya',
-    editorSubtext: "Imbata y'Isomo CBC • Ibyiciro {stages} Byateguwe",
+    editorSubtext: "Imbata y'Isomo CBC • Ibyiciro 3 Bihoraho & Ubushobozi Bwikora",
     storageTitle: "Ububiko n'Imimerere y'Amakuru",
     storageDescription: "Amasomo n'imyirondoro y'abanyeshuri bibitswe neza muri mudasobwa yawe cyangwa bishobora guhuzwa na Firebase Firestore.",
 
@@ -740,6 +746,8 @@ export const lessonPlanTranslations: Record<Language, LessonPlanTranslations> = 
     secondaryRadio: 'Secondaire (S1–S6)',
     schoolNameLabel: "Nom de l'École",
     schoolNamePlaceholder: "Entrez le nom de l'école (ex: GS GITUMBA)",
+    teacherNameLabel: "Nom de l'Enseignant(e)",
+    teacherNamePlaceholder: "Entrez le nom complet de l'enseignant(e)",
     countryLabel: 'Pays',
     countryPlaceholder: 'ex: Rwanda',
     numberOfBoysLabel: 'Nombre de Garçons',
@@ -779,8 +787,8 @@ export const lessonPlanTranslations: Record<Language, LessonPlanTranslations> = 
     referencesLabel: 'Références / Sources',
     referencesPlaceholder: "ex: Programme officiel, REB, Guide de l'enseignant et manuel de l'élève...",
 
-    mainTableTitle: 'Tableau des Étapes de la Leçon (Imbata y’Ibikorwa by’Isomo)',
-    mainTableSubtext: "Format REB/MINEDUC : Étape et Durée | Activités de l'enseignant | Activités de l'apprenant | Compétences génériques & Thèmes transversaux",
+    mainTableTitle: "Activités d'Enseignement et d'Apprentissage (3 Étapes Fixes)",
+    mainTableSubtext: "Format à 4 colonnes : Durée de chaque étape | Activités de l'enseignant | Activités des apprenants | Compétences génériques & Thèmes transversaux (automatique)",
     addStageBtn: '+ Ajouter une Étape',
     quickAddLabel: 'Ajouter une étape standard :',
     addIntroStage: '+ Introduction (5 min)',
@@ -800,10 +808,10 @@ export const lessonPlanTranslations: Record<Language, LessonPlanTranslations> = 
     teacherActPlaceholder: "L'enseignant guide les apprenants à...",
     learnerActPlaceholder: 'Les apprenants écoutent, discutent, écrivent, calculent...',
     competencesPlaceholder: "a) Compétences génériques :\n• Communication\n• Travail d'équipe\nb) Thèmes transversaux :\n• Égalité des genres\n• Éducation inclusive...",
-    stagesCountSummary: '{count} étape(s) dans le tableau',
+    stagesCountSummary: '3 étapes fixes (Introduction, Développement, Conclusion)',
     addAnotherStageBtn: '+ Ajouter une Autre Étape',
     editorTitleDefault: 'Nouvelle Fiche Pédagogique',
-    editorSubtext: 'Format CBC Rwanda • {stages} Étape(s) configurée(s)',
+    editorSubtext: 'Format CBC Rwanda • 3 Étapes Fixes & Compétences Automatiques',
     storageTitle: 'État du Stockage & Base de Données',
     storageDescription: "Les fiches de cours et l'identification des apprenants sont stockées dans votre navigateur ou synchronisées avec Firebase Firestore.",
 

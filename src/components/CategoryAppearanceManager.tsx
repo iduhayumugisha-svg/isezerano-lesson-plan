@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useWebsiteDesign } from '../context/WebsiteDesignContext';
-import { BlogCategory, DEFAULT_AI_BLOG_CATEGORIES } from '../types/blog';
+import { BlogCategory, DEFAULT_AI_BLOG_CATEGORIES } from '../types/platform';
 import { subscribeToBlogCategories, mergeCategoriesForDisplay } from '../services/blogService';
 import {
   CATEGORY_FONT_SIZE_MAX,
@@ -29,7 +29,7 @@ import {
   normalizeCategoryNavSettings,
   resolveAllNewsLabel,
   resolveCategoryNavItemStyle
-} from '../utils/websiteDesignUtils';
+} from '../utils/appearanceUtils';
 
 const TEXT_SWATCHES = ['#0f172a', '#334155', '#0f766e', '#1d4ed8', '#991b1b', '#7c2d12', '#ffffff'];
 const BG_SWATCHES = ['transparent', '#f1f5f9', '#f0fdfa', '#ccfbf1', '#e0f2fe', '#fef3c7', '#0f766e', '#0f172a'];

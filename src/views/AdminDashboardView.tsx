@@ -1,6 +1,23 @@
-import { normalizeFooterSettings, resolveInheritedFooterCopyright, resolveInheritedFooterIntro } from '../utils/websiteDesignUtils';
-import { DEFAULT_WEBSITE_BRANDING, DEFAULT_WEBSITE_FOOTER_SETTINGS, WebsiteBrandingSettings, WebsiteFooterSettings } from '../types/websiteDesign';
-import React, { useState, useEffect } from 'react';
+import {
+  normalizeFooterSettings,
+  resolveInheritedFooterCopyright,
+  resolveInheritedFooterIntro
+} from '../utils/appearanceUtils';
+import {
+  DEFAULT_WEBSITE_BRANDING,
+  DEFAULT_WEBSITE_FOOTER_SETTINGS,
+  WebsiteBrandingSettings,
+  WebsiteFooterSettings,
+  SaasNavPage,
+  AdsSettings,
+  DEFAULT_LESSON_PLAN_ADS_SETTINGS,
+  VERIFIED_MONETAG_PRESETS
+} from '../types/platform';
+import React, {
+  useState,
+  useEffect,
+  useCallback
+} from 'react';
 import {
   ShieldCheck,
   ShieldAlert,
@@ -29,29 +46,74 @@ import {
   CheckCircle2,
   Loader2,
   RotateCcw,
-  Save
+  Save,
+  CalendarDays,
+  CalendarRange,
+  Users
 } from 'lucide-react';
-import { SaasNavPage } from '../types/platform';
-import { useAuth } from '../context/AuthContext';
-import { WebsiteDesignManager } from '../components/WebsiteDesignManager';
-import { ColorAppearanceManager } from '../components/ColorAppearanceManager';
-import { WebsitePagesManager } from '../components/WebsitePagesManager';
-import { AdsManager } from '../components/AdsManager';
-import { AdminNotificationManager } from '../components/AdminNotificationManager';
-import { AdminBlogManager } from '../components/AdminBlogManager';
-import { AdminWhatsAppSettings } from '../components/AdminWhatsAppSettings';
-import { AdminLayoutBuilder } from '../components/AdminLayoutBuilder';
-import { VisualHeaderDesigner } from '../components/VisualHeaderDesigner';
-import { AdminCurriculumManager } from '../components/AdminCurriculumManager';
-import { useWebsiteDesign
+import {
+  useAuth
+} from '../context/AuthContext';
+import {
+  WebsiteDesignManager
+} from '../components/WebsiteDesignManager';
+import {
+  ColorAppearanceManager
+} from '../components/ColorAppearanceManager';
+import {
+  WebsitePagesManager
+} from '../components/WebsitePagesManager';
+import {
+  AdsManager
+} from '../components/AdsManager';
+import {
+  AdminNotificationManager
+} from '../components/AdminNotificationManager';
+import {
+  AdminBlogManager
+} from '../components/AdminBlogManager';
+import {
+  AdminWhatsAppSettings
+} from '../components/AdminWhatsAppSettings';
+import {
+  AdminLayoutBuilder
+} from '../components/AdminLayoutBuilder';
+import {
+  VisualHeaderDesigner
+} from '../components/VisualHeaderDesigner';
+import {
+  AdminCurriculumManager
+} from '../components/AdminCurriculumManager';
+import {
+  AdminLessonPlanTemplateDesigner
+} from '../components/AdminLessonPlanTemplateDesigner';
+import {
+  useWebsiteDesign
 } from '../context/WebsiteDesignContext';
-import { formatWhatsAppDisplayNumber } from '../utils/whatsappUtils';
+import {
+  formatWhatsAppDisplayNumber
+} from '../utils/authorAndViewUtils';
 import {
   getAnalyticsSummary,
   subscribeToSharedAnalytics,
   AnalyticsSummary,
   GA_MEASUREMENT_ID
 } from '../services/seoService';
+import {
+  LessonPlanAdminAnalytics,
+  loadLessonPlanAdminAnalytics
+} from '../services/lessonPlanAnalyticsService';
+import {
+  getAdsSettings,
+  getCachedAdsSettingsSync,
+  subscribeToAdsSettings
+} from '../services/siteSettingsService';
+import {
+  AdRuntimeEntry,
+  isLessonPlanAdSlotRenderable,
+  normalizeLessonPlanInPagePushConfig,
+  subscribeToAdRuntimeStatus
+} from '../utils/articleAdInjector';
 
 interface AdminDashboardViewProps {
   onNavigate: (page: SaasNavPage) => void;
@@ -62,6 +124,7 @@ type AdminTab =
   | 'pages'
   | 'blog'
   | 'curriculum'
+  | 'templateDesigner'
   | 'design'
   | 'appearance'
   | 'headerDesigner'
@@ -254,6 +317,27 @@ promoteToAdmin('twizerefelix90@gmail.com');`;
             }`}
           >
             Levels, Units &amp; Lessons
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('templateDesigner')}
+          data-testid="admin-tab-template-designer"
+          className={`flex items-center space-x-2 px-4 py-2.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+            activeTab === 'templateDesigner'
+              ? 'bg-teal-700 text-white shadow-sm ring-2 ring-teal-400/30'
+              : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+          }`}
+        >
+          <Columns className="w-4 h-4 text-teal-300" />
+          <span>Lesson Plan Template Designer</span>
+          <span
+            className={`text-[10px] px-2 py-0.5 rounded-full font-extrabold ${
+              activeTab === 'templateDesigner' ? 'bg-teal-800 text-teal-100' : 'bg-teal-100 text-teal-800'
+            }`}
+          >
+            Tables, Borders &amp; Labels
           </span>
         </button>
 
@@ -482,6 +566,9 @@ promoteToAdmin('twizerefelix90@gmail.com');`;
 
       {/* ================= TAB: ADMIN CURRICULUM MANAGEMENT ================= */}
       {activeTab === 'curriculum' && <AdminCurriculumManager />}
+
+      {/* ================= TAB: LESSON PLAN TEMPLATE DESIGNER ================= */}
+      {activeTab === 'templateDesigner' && <AdminLessonPlanTemplateDesigner />}
 
       {/* ================= TAB: WEBSITE PAGES MANAGEMENT (About, Contact, Privacy, Terms) ================= */}
       {activeTab === 'pages' && <WebsitePagesManager />}
@@ -766,6 +853,9 @@ promoteToAdmin('twizerefelix90@gmail.com');`;
               </div>
             </div>
           </div>
+
+          {/* Dedicated Independent Lesson Preparation Analytics */}
+          <LessonPlanAnalyticsSection />
         </div>
       )}
 
@@ -1321,5 +1411,317 @@ export const AdminFooterSettings: React.FC = () => {
         </div>
       </form>
     </div>
+  );
+};
+
+// --- Merged from src/components/LessonPlanAnalyticsSection.tsx ---
+
+export const LessonPlanAnalyticsSection: React.FC = () => {
+  const [data, setData] = useState<LessonPlanAdminAnalytics | null>(null);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [adsSettings, setAdsSettings] = useState<AdsSettings>(() => getCachedAdsSettingsSync());
+  const [ippRuntime, setIppRuntime] = useState<AdRuntimeEntry | undefined>(undefined);
+
+  const refresh = useCallback(async () => {
+    setIsLoading(true);
+    try {
+      const next = await loadLessonPlanAdminAnalytics();
+      setData(next);
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+    let active = true;
+    getAdsSettings()
+      .then((fresh) => {
+        if (active) setAdsSettings(fresh);
+      })
+      .catch(() => {});
+    const unsub = subscribeToAdsSettings((fresh) => {
+      if (active) setAdsSettings(fresh);
+    });
+    const unsubRuntime = subscribeToAdRuntimeStatus((snapshot) => {
+      if (active) setIppRuntime(snapshot.lessonPlanInPagePush);
+    });
+    return () => {
+      active = false;
+      unsub();
+      unsubRuntime();
+    };
+  }, [refresh]);
+
+  const topSlot = adsSettings.lessonPlanAds?.top ?? DEFAULT_LESSON_PLAN_ADS_SETTINGS.top;
+  const bottomSlot = adsSettings.lessonPlanAds?.bottom ?? DEFAULT_LESSON_PLAN_ADS_SETTINGS.bottom;
+  const lessonPlanIpp = normalizeLessonPlanInPagePushConfig(adsSettings.lessonPlanAds?.inPagePush);
+  const topActive = Boolean(adsSettings.masterEnabled && isLessonPlanAdSlotRenderable(topSlot));
+  const bottomActive = Boolean(adsSettings.masterEnabled && isLessonPlanAdSlotRenderable(bottomSlot));
+  const lpIppActive = Boolean(adsSettings.masterEnabled && lessonPlanIpp.enabled);
+
+  const lpIppScriptNote = (() => {
+    if (!adsSettings.masterEnabled) return 'Paused (Master Ads Switch OFF)';
+    if (!lessonPlanIpp.enabled) return 'Disabled';
+    switch (ippRuntime?.scriptStatus) {
+      case 'loaded':
+        return 'Script loaded (verify impressions in Monetag)';
+      case 'loading':
+        return 'Loading script...';
+      case 'error':
+        return 'Script failed / blocked';
+      case 'suppressed_preview':
+        return 'Paused on preview host (live domain active)';
+      case 'suppressed_admin':
+        return 'Paused in /admin';
+      case 'suppressed_device':
+        return 'Hidden on current viewport';
+      default:
+        return 'Ready on /create & /saved (Global off)';
+    }
+  })();
+
+  const maxDailyViews = Math.max(
+    1,
+    ...(data?.dailyRows.slice(0, 14).map((r) => r.views) || [1])
+  );
+
+  return (
+    <section
+      data-testid="lesson-plan-analytics-section"
+      className="space-y-6 pt-4 border-t-2 border-dashed border-slate-200"
+    >
+      {/* Header Banner */}
+      <div className="bg-gradient-to-r from-emerald-950 via-slate-900 to-teal-950 rounded-2xl p-6 text-white shadow-sm border border-emerald-800/40">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-300">
+              <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Independent Lesson Preparation Analytics</span>
+            </div>
+            <h3 className="text-xl sm:text-2xl font-bold tracking-tight">
+              Lesson Preparation Traffic &amp; Ad Status
+            </h3>
+            <p className="text-xs sm:text-sm text-slate-300 max-w-2xl">
+              Tracked separately from ordinary news article views using 30-minute session deduplication, bot filtering, and admin preview exclusion. No personal data is collected.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <span
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border ${
+                data?.dataSource === 'firestore'
+                  ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/40'
+                  : 'bg-amber-500/20 text-amber-200 border-amber-400/40'
+              }`}
+            >
+              {data?.dataSource === 'firestore' ? 'Cloud Firestore' : 'Local Cache'}
+            </span>
+            <button
+              type="button"
+              onClick={() => void refresh()}
+              disabled={isLoading}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold text-white cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
+              <span>Refresh</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {data?.error && (
+        <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2">
+          <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
+          <span>{data.error}</span>
+        </div>
+      )}
+
+      {/* KPI Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs space-y-2">
+          <div className="flex items-center justify-between text-slate-500">
+            <span className="text-[11px] font-bold uppercase tracking-wider">Total Lesson Prep Views</span>
+            <Eye className="w-4 h-4 text-emerald-600" aria-hidden="true" />
+          </div>
+          <p className="text-3xl font-extrabold text-slate-900 tabular-nums">
+            {(data?.summary.totalViews || 0).toLocaleString()}
+          </p>
+          <p className="text-[11px] text-slate-500">Separate from newsroom views</p>
+        </div>
+
+        <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs space-y-2">
+          <div className="flex items-center justify-between text-slate-500">
+            <span className="text-[11px] font-bold uppercase tracking-wider">Est. Unique Visitors</span>
+            <Users className="w-4 h-4 text-teal-600" aria-hidden="true" />
+          </div>
+          <p className="text-3xl font-extrabold text-slate-900 tabular-nums">
+            {(data?.summary.uniqueVisitors || 0).toLocaleString()}
+          </p>
+          <p className="text-[11px] text-slate-500">Anonymous browser-based (zero PII)</p>
+        </div>
+
+        <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs space-y-2">
+          <div className="flex items-center justify-between text-slate-500">
+            <span className="text-[11px] font-bold uppercase tracking-wider">Today&apos;s Views</span>
+            <CalendarDays className="w-4 h-4 text-sky-600" aria-hidden="true" />
+          </div>
+          <p className="text-3xl font-extrabold text-slate-900 tabular-nums">
+            {(data?.todayViews || 0).toLocaleString()}
+          </p>
+          <p className="text-[11px] text-slate-500">
+            {data?.todayDateKey || '—'} · {(data?.todayUniqueVisitors || 0).toLocaleString()} est. unique
+          </p>
+        </div>
+
+        <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs space-y-2">
+          <div className="flex items-center justify-between text-slate-500">
+            <span className="text-[11px] font-bold uppercase tracking-wider">This Month&apos;s Views</span>
+            <CalendarRange className="w-4 h-4 text-indigo-600" aria-hidden="true" />
+          </div>
+          <p className="text-3xl font-extrabold text-slate-900 tabular-nums">
+            {(data?.thisMonthViews || 0).toLocaleString()}
+          </p>
+          <p className="text-[11px] text-slate-500">{data?.currentMonthKey || '—'}</p>
+        </div>
+      </div>
+
+      {/* Daily Views & Monthly Rollups */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {/* Daily Breakdown */}
+        <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
+            <h4 className="text-sm font-bold text-slate-900">Daily Views Breakdown</h4>
+            <span className="text-[11px] font-mono text-slate-500">Africa/Kigali</span>
+          </div>
+          {!data || data.dailyRows.length === 0 ? (
+            <div className="p-6 text-center text-xs text-slate-500">
+              No Lesson Preparation visits recorded yet.
+            </div>
+          ) : (
+            <div className="p-4 space-y-2.5 max-h-80 overflow-y-auto">
+              {data.dailyRows.slice(0, 30).map((row) => {
+                const pct = Math.max(4, Math.round((row.views / maxDailyViews) * 100));
+                return (
+                  <div key={row.dateKey} className="space-y-1">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-mono font-semibold text-slate-800">{row.dateKey}</span>
+                      <span className="text-slate-600 tabular-nums">
+                        <strong className="text-slate-900">{row.views.toLocaleString()}</strong> views ·{' '}
+                        {row.uniqueVisitors.toLocaleString()} est. unique
+                      </span>
+                    </div>
+                    <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-emerald-600 rounded-full transition-all"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Monthly Breakdown */}
+        <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
+            <h4 className="text-sm font-bold text-slate-900">Monthly Views Rollup</h4>
+            <span className="text-[11px] text-slate-500">Daily uniques summed</span>
+          </div>
+          {!data || data.monthlyRollups.length === 0 ? (
+            <div className="p-6 text-center text-xs text-slate-500">
+              No monthly totals yet.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead className="bg-slate-50 text-slate-600 font-bold uppercase text-[10px]">
+                  <tr>
+                    <th className="text-left px-4 py-2.5">Month</th>
+                    <th className="text-right px-4 py-2.5">Views</th>
+                    <th className="text-right px-4 py-2.5">Daily Uniques</th>
+                    <th className="text-right px-4 py-2.5">Active Days</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {data.monthlyRollups.map((m) => (
+                    <tr key={m.monthKey}>
+                      <td className="px-4 py-2.5 font-semibold text-slate-900">{m.label}</td>
+                      <td className="px-4 py-2.5 text-right font-bold tabular-nums text-emerald-700">
+                        {m.views.toLocaleString()}
+                      </td>
+                      <td className="px-4 py-2.5 text-right tabular-nums text-slate-700">
+                        {m.uniqueVisitors.toLocaleString()}
+                      </td>
+                      <td className="px-4 py-2.5 text-right tabular-nums text-slate-500">
+                        {m.activeDays}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Ad Placement Status & Honest Monetag Reporting Notice */}
+      <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-5 space-y-4">
+        <div className="flex items-center gap-2">
+          <ShieldCheck className="w-4 h-4 text-emerald-700" aria-hidden="true" />
+          <h4 className="text-sm font-bold text-slate-900">
+            Lesson Preparation Ad Placement Status
+          </h4>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-0.5">
+            <span className="font-bold text-slate-800 block">Top Banner Slot</span>
+            <span className={topActive ? 'text-emerald-700 font-bold' : 'text-slate-500 font-semibold'}>
+              {topActive ? 'Active' : topSlot.enabled ? 'Enabled · Needs zone/creative' : 'Disabled'}
+            </span>
+          </div>
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-0.5">
+            <span className="font-bold text-slate-800 block">Bottom Banner Slot</span>
+            <span className={bottomActive ? 'text-emerald-700 font-bold' : 'text-slate-500 font-semibold'}>
+              {bottomActive ? 'Active' : bottomSlot.enabled ? 'Enabled · Needs zone/creative' : 'Disabled'}
+            </span>
+          </div>
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-0.5">
+            <span className="font-bold text-slate-800 block">OnClick / Popunder</span>
+            <span className="text-emerald-700 font-bold">Blocked on Lesson Prep</span>
+          </div>
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-0.5">
+            <span className="font-bold text-slate-800 block">
+              Lesson Prep In-Page Push ({lessonPlanIpp.zoneId || VERIFIED_MONETAG_PRESETS.inPagePush.zoneId})
+            </span>
+            <span className={lpIppActive ? 'text-emerald-700 font-bold block' : 'text-slate-600 font-semibold block'}>
+              {lpIppActive ? 'Active (Lesson Prep Only)' : !adsSettings.masterEnabled ? 'Paused (Master Off)' : 'Disabled'}
+            </span>
+            <span className="text-[11px] text-slate-500 block">{lpIppScriptNote}</span>
+          </div>
+        </div>
+
+        <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <p className="font-bold">Monetag Impressions &amp; Earnings Note</p>
+            <p className="text-[11px] text-amber-900 leading-relaxed">
+              These numbers are <strong>Lesson Preparation page views</strong> — they are <strong>NOT Monetag ad impressions or revenue</strong>. No authorized Monetag reporting API is connected to this app. Check actual impressions, CPM, and earnings directly in your Monetag publisher dashboard.
+            </p>
+          </div>
+          <a
+            href="https://publishers.monetag.com/"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-amber-900 hover:bg-amber-800 text-white text-xs font-bold shrink-0 self-start sm:self-center"
+          >
+            <span>Open Monetag Dashboard</span>
+            <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+          </a>
+        </div>
+      </div>
+    </section>
   );
 };

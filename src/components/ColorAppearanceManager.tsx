@@ -32,7 +32,7 @@ import {
   HeaderBackgroundSize,
   LayoutSpacingDensity,
   WebsiteColorSettings
-} from '../types/websiteDesign';
+} from '../types/platform';
 import {
   APPEARANCE_THEME_PRESETS,
   BORDER_RADIUS_MAP,

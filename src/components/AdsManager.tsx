@@ -1,4 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, {
+  useEffect,
+  useMemo,
+  useState
+} from 'react';
 import {
   Activity,
   AlertCircle,
@@ -24,7 +28,10 @@ import {
   Tablet,
   ToggleLeft,
   ToggleRight,
-  Wrench
+  Wrench,
+  LayoutGrid,
+  BookOpenCheck,
+  ExternalLink
 } from 'lucide-react';
 import {
   ADS_DISPLAY_LIMITS,
@@ -33,25 +40,39 @@ import {
   AdsSettings,
   DEFAULT_ADS_DISPLAY_SETTINGS,
   DEFAULT_ADS_SETTINGS,
+  DEFAULT_LESSON_PLAN_IN_PAGE_PUSH_CONFIG,
   GlobalAdScriptConfig,
   HomepageInFeedAdSlotConfig,
   HomepageInFeedAdSlotKey,
   IN_PAGE_PUSH_POLICY_VERSION,
   InArticleAdSlotConfig,
   InArticleAdSlotKey,
+  LessonPlanAdSlotConfig,
+  LessonPlanAdSlotKey,
+  LessonPlanInPagePushConfig,
   MonetagInPagePushConfig,
   MonetagOnclickConfig,
   MonetagVignetteConfig,
   VERIFIED_MONETAG_PRESETS,
-  normalizeAdsDisplaySettings
+  normalizeAdsDisplaySettings,
+  AdProviderId,
+  DEFAULT_HOMEPAGE_IN_FEED_SLOT_POSITIONS,
+  HOMEPAGE_IN_FEED_POSITION_LIMITS,
+  HomepageInFeedAdsSettings,
+  LESSON_PLAN_AD_HEIGHT_LIMITS,
+  LessonPlanAdFormat,
+  LessonPlanAdsSettings
 } from '../types/platform';
 import {
   getAdsSettings,
   saveAdsSettings
 } from '../services/siteSettingsService';
-import { useAuth } from '../context/AuthContext';
-import { InArticleAdManagerSection } from './InArticleAdManagerSection';
-import { HomepageInFeedAdManagerSection } from './HomepageInFeedAdManagerSection';
+import {
+  useAuth
+} from '../context/AuthContext';
+import {
+  InArticleAdManagerSection
+} from './InArticleAdManagerSection';
 import {
   AdRuntimeEntry,
   AdRuntimePlacementKey,
@@ -69,14 +90,24 @@ import {
   normalizeInArticleAdSlotConfig,
   normalizeInArticleAdsSettings,
   normalizeInPagePushAdConfig,
+  normalizeLessonPlanAdSlotConfig,
+  normalizeLessonPlanAdsSettings,
   normalizeOnclickAdConfig,
   normalizeStandardAdSlotConfig,
   normalizeVignetteAdConfig,
   parseMonetagScriptSnippet,
   shouldExecuteThirdPartyAdScripts,
   subscribeToAdRuntimeStatus,
-  validateVignetteConfig
-} from '../utils/inArticleAdUtils';
+  validateVignetteConfig,
+  AD_DISCLOSURE_LABEL_OPTIONS,
+  AD_PROVIDER_OPTIONS,
+  clampHomepageInFeedPosition,
+  getProviderDisplayName,
+  INCOMPATIBLE_CONTAINER_SCRIPT_PATTERN,
+  clampLessonPlanAdHeight,
+  isLessonPlanAdSlotRenderable,
+  isSafeDirectLinkUrl
+} from '../utils/articleAdInjector';
 
 export const AdsManager: React.FC = () => {
   const { user } = useAuth();
@@ -144,6 +175,7 @@ export const AdsManager: React.FC = () => {
         onclickAd: normalizeOnclickAdConfig(data.onclickAd),
         inArticleAds: safeInArticle,
         homepageInFeedAds: normalizeHomepageInFeedAdsSettings(data.homepageInFeedAds),
+        lessonPlanAds: normalizeLessonPlanAdsSettings(data.lessonPlanAds),
         globalScripts: normalizeGlobalAdScriptConfig(data.globalScripts),
         displaySettings: normalizeAdsDisplaySettings(data.displaySettings)
       });
@@ -167,6 +199,7 @@ export const AdsManager: React.FC = () => {
       onclickAd: normalizeOnclickAdConfig(sourceSettings.onclickAd),
       inArticleAds: safeInArticle,
       homepageInFeedAds: normalizeHomepageInFeedAdsSettings(sourceSettings.homepageInFeedAds),
+      lessonPlanAds: normalizeLessonPlanAdsSettings(sourceSettings.lessonPlanAds),
       globalScripts: normalizeGlobalAdScriptConfig(sourceSettings.globalScripts),
       displaySettings: normalizeAdsDisplaySettings(sourceSettings.displaySettings)
     };
@@ -213,6 +246,14 @@ export const AdsManager: React.FC = () => {
     settings.homepageInFeedAds,
     false
   );
+  const currentLessonPlanAdsBase = normalizeLessonPlanAdsSettings(settings.lessonPlanAds, false);
+  const currentLessonPlanAds = {
+    ...currentLessonPlanAdsBase,
+    inPagePush: {
+      ...DEFAULT_LESSON_PLAN_IN_PAGE_PUSH_CONFIG,
+      ...(settings.lessonPlanAds?.inPagePush || {})
+    }
+  };
   const currentGlobalScripts = normalizeGlobalAdScriptConfig(settings.globalScripts, false);
 
   const updateAboveFooter = (patch: Partial<AdSlotConfig>) => {
@@ -303,6 +344,52 @@ export const AdsManager: React.FC = () => {
         homepageInFeedAds: {
           ...normalized,
           [slotKey]: updatedSlot
+        }
+      };
+    });
+  };
+
+  const updateLessonPlanSlot = (
+    slotKey: LessonPlanAdSlotKey,
+    patch: Partial<LessonPlanAdSlotConfig>
+  ) => {
+    setHasUnsavedChanges(true);
+    setSettings((prev) => {
+      const normalized = normalizeLessonPlanAdsSettings(prev.lessonPlanAds, false);
+      const updatedSlot = normalizeLessonPlanAdSlotConfig(
+        slotKey,
+        {
+          ...normalized[slotKey],
+          ...patch
+        },
+        false
+      );
+      return {
+        ...prev,
+        lessonPlanAds: {
+          ...normalized,
+          [slotKey]: updatedSlot
+        }
+      };
+    });
+  };
+
+  const updateLessonPlanInPagePush = (patch: Partial<LessonPlanInPagePushConfig>) => {
+    setHasUnsavedChanges(true);
+    setSettings((prev) => {
+      const normalized = normalizeLessonPlanAdsSettings(prev.lessonPlanAds, false);
+      const currentDraft: LessonPlanInPagePushConfig = {
+        ...DEFAULT_LESSON_PLAN_IN_PAGE_PUSH_CONFIG,
+        ...(prev.lessonPlanAds?.inPagePush || {})
+      };
+      return {
+        ...prev,
+        lessonPlanAds: {
+          ...normalized,
+          inPagePush: {
+            ...currentDraft,
+            ...patch
+          }
         }
       };
     });
@@ -1234,7 +1321,7 @@ export const AdsManager: React.FC = () => {
               Additional Placements, Site Verification &amp; Layout Sizing (Optional)
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
-              Expand to adjust Footer Banner, Homepage In-Feed slots, Onclick opt-in, site ownership &lt;meta name=&quot;monetag&quot;&gt; verification tags, or container sizing.
+              Expand to adjust Lesson Preparation Ads (In-Page Push 12322744), Footer Banner, Homepage In-Feed slots, Onclick opt-in, site ownership &lt;meta name=&quot;monetag&quot;&gt; verification tags, or container sizing.
             </p>
           </div>
           <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-bold text-slate-700 shrink-0">
@@ -1512,6 +1599,26 @@ export const AdsManager: React.FC = () => {
                     ? 'Homepage In-Feed Ad Slot 2'
                     : 'Homepage In-Feed Ad Slot 3'
                 )
+              }
+            />
+
+            {/* Lesson Preparation Ads (In-Page Push 12322744 + Non-Intrusive Display Slots) */}
+            <LessonPlanAdManagerSection
+              lessonPlanAds={currentLessonPlanAds}
+              masterEnabled={settings.masterEnabled}
+              runtimeEntry={runtimeTelemetry.lessonPlanInPagePush}
+              isSaving={isSaving}
+              onUpdateSlot={updateLessonPlanSlot}
+              onSaveSlot={(slotKey) =>
+                persistCurrentSettingsSection(
+                  slotKey === 'top'
+                    ? 'Lesson Preparation Top Ad Slot'
+                    : 'Lesson Preparation Bottom Ad Slot'
+                )
+              }
+              onUpdateInPagePush={updateLessonPlanInPagePush}
+              onSaveInPagePush={() =>
+                persistCurrentSettingsSection('Lesson Preparation In-Page Push')
               }
             />
 
@@ -1941,6 +2048,1316 @@ const DisplayNumericControl: React.FC<DisplayNumericControlProps> = ({
             {unit}
           </span>
         </div>
+      </div>
+    </div>
+  );
+};
+
+// --- Merged from src/components/HomepageInFeedAdManagerSection.tsx ---
+
+interface HomepageInFeedAdManagerSectionProps {
+  homepageInFeedAds: HomepageInFeedAdsSettings;
+  isSaving: boolean;
+  onUpdateSlot: (
+    slotKey: HomepageInFeedAdSlotKey,
+    patch: Partial<HomepageInFeedAdSlotConfig>
+  ) => void;
+  onSaveSlot: (slotKey: HomepageInFeedAdSlotKey) => Promise<void> | void;
+}
+
+const SLOT_METADATA: ReadonlyArray<{
+  key: HomepageInFeedAdSlotKey;
+  title: string;
+  description: string;
+}> = [
+  {
+    key: 'slot1',
+    title: '5. Homepage In-Feed Ad Slot 1',
+    description:
+      'Placed cleanly between published article cards near the top of your Homepage feed (default: after article 4).'
+  },
+  {
+    key: 'slot2',
+    title: '6. Homepage In-Feed Ad Slot 2',
+    description:
+      'Independent middle feed placement positioned between article cards on desktop and mobile (default: after article 8).'
+  },
+  {
+    key: 'slot3',
+    title: '7. Homepage In-Feed Ad Slot 3',
+    description:
+      'Deep homepage feed slot appearing further down between article cards (default: after article 12).'
+  }
+];
+
+export const HomepageInFeedAdManagerSection: React.FC<HomepageInFeedAdManagerSectionProps> = ({
+  homepageInFeedAds,
+  isSaving,
+  onUpdateSlot,
+  onSaveSlot
+}) => {
+  return (
+    <div data-testid="ads-homepage-in-feed-section" className="space-y-6">
+      {/* Dedicated Section Header */}
+      <div className="bg-gradient-to-r from-teal-950 via-slate-900 to-slate-800 p-6 rounded-2xl text-white shadow-sm border border-slate-700/60">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="space-y-1.5">
+            <div className="inline-flex items-center space-x-2 px-2.5 py-1 rounded-md bg-teal-500/20 text-teal-200 text-xs font-semibold border border-teal-400/30">
+              <LayoutGrid className="w-3.5 h-3.5 text-teal-300" aria-hidden="true" />
+              <span>HOMEPAGE IN-FEED ADS</span>
+            </div>
+            <h3 className="text-lg sm:text-xl font-bold tracking-tight text-white">
+              HOMEPAGE IN-FEED ADS
+            </h3>
+            <p className="text-xs sm:text-sm text-slate-300 max-w-3xl leading-relaxed">
+              Manage three independent advertising containers displayed cleanly between article cards on the public Homepage and Category feeds across Desktop and Mobile. Completely independent from Header Ads, Below-Post Ads, and In-Article Slots 1–3, and collapses cleanly when disabled or empty.
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2 text-xs text-slate-200 bg-white/5 border border-white/10 rounded-xl px-3.5 py-2.5 shrink-0">
+            <Monitor className="w-4 h-4 text-teal-300" aria-hidden="true" />
+            <Smartphone className="w-4 h-4 text-teal-300" aria-hidden="true" />
+            <span className="font-semibold">3 Independent Feed Positions</span>
+          </div>
+        </div>
+      </div>
+
+      {/* Independent Cards for Slot 1, Slot 2, Slot 3 */}
+      {SLOT_METADATA.map((meta) => (
+        <HomepageInFeedSlotCard
+          key={meta.key}
+          slotKey={meta.key}
+          slot={homepageInFeedAds[meta.key]}
+          title={meta.title}
+          description={meta.description}
+          defaultPosition={DEFAULT_HOMEPAGE_IN_FEED_SLOT_POSITIONS[meta.key]}
+          isSaving={isSaving}
+          onChange={(patch) => onUpdateSlot(meta.key, patch)}
+          onSave={() => onSaveSlot(meta.key)}
+        />
+      ))}
+    </div>
+  );
+};
+
+interface HomepageInFeedSlotCardProps {
+  slotKey: HomepageInFeedAdSlotKey;
+  slot: HomepageInFeedAdSlotConfig;
+  title: string;
+  description: string;
+  defaultPosition: number;
+  isSaving: boolean;
+  onChange: (patch: Partial<HomepageInFeedAdSlotConfig>) => void;
+  onSave: () => Promise<void> | void;
+}
+
+const HomepageInFeedSlotCard: React.FC<HomepageInFeedSlotCardProps> = ({
+  slotKey,
+  slot,
+  title,
+  description,
+  defaultPosition,
+  isSaving,
+  onChange,
+  onSave
+}) => {
+  const [showPreview, setShowPreview] = useState(true);
+  const analysis = useMemo(() => analyzeAdCodeSnippet(slot.code), [slot.code]);
+  const providerDisplay = getProviderDisplayName(slot.provider, slot.providerLabel);
+  const hasSlotCodeReady = hasRenderableAdCode(slot.code);
+  const isSlotReadyOnFeed = slot.enabled && hasSlotCodeReady;
+  const needsSlotCode = slot.enabled && !hasSlotCodeReady;
+
+  return (
+    <div
+      data-testid={`ads-homepage-in-feed-${slotKey}-card`}
+      className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-5"
+    >
+      {/* Card Header + Enable Switch */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
+        <div>
+          <div className="inline-flex items-center gap-1.5 text-[11px] font-bold text-teal-700 uppercase tracking-wider">
+            <LayoutGrid className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Homepage Feed Placement · After Article {slot.afterPost}</span>
+          </div>
+          <h4 className="text-base font-bold text-slate-900 mt-0.5 flex items-center gap-2 flex-wrap">
+            <span>{title}</span>
+            <span
+              className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
+                isSlotReadyOnFeed
+                  ? 'bg-emerald-100 text-emerald-800'
+                  : needsSlotCode
+                  ? 'bg-amber-100 text-amber-900'
+                  : 'bg-slate-100 text-slate-600'
+              }`}
+            >
+              {isSlotReadyOnFeed
+                ? 'ACTIVE ON HOMEPAGE'
+                : needsSlotCode
+                ? 'ENABLED · NEEDS AD CODE'
+                : 'DISABLED'}
+            </span>
+          </h4>
+          <p className="text-xs text-slate-500 mt-0.5">{description}</p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => onChange({ enabled: !slot.enabled })}
+          data-testid={`ads-homepage-in-feed-${slotKey}-enable-toggle`}
+          className={`px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center space-x-1.5 transition-all cursor-pointer self-start sm:self-center shrink-0 ${
+            slot.enabled
+              ? 'bg-emerald-600 text-white shadow-2xs'
+              : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
+          }`}
+        >
+          {slot.enabled ? (
+            <>
+              <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Slot Enabled</span>
+            </>
+          ) : (
+            <>
+              <ToggleLeft className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Slot Disabled</span>
+            </>
+          )}
+        </button>
+      </div>
+
+      {needsSlotCode && (
+        <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2">
+          <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
+          <span>
+            This slot is switched <strong>ON</strong>, but its advertising code box is currently empty. The homepage hides empty slots cleanly until you paste your {providerDisplay} HTML/script code below and click <strong>Save</strong>.
+          </span>
+        </div>
+      )}
+
+      {/* Controls Grid: Provider, After Article #, Device Targeting, Disclosure Label */}
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+        {/* Provider Selector */}
+        <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+          <label
+            htmlFor={`ads-home-${slotKey}-provider`}
+            className="block text-xs font-bold text-slate-800"
+          >
+            Ad Provider / Network
+          </label>
+          <select
+            id={`ads-home-${slotKey}-provider`}
+            data-testid={`ads-homepage-in-feed-${slotKey}-provider`}
+            value={slot.provider}
+            onChange={(e) => onChange({ provider: e.target.value as AdProviderId })}
+            className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white font-semibold text-slate-800 focus:ring-2 focus:ring-teal-500"
+          >
+            {AD_PROVIDER_OPTIONS.map((opt) => (
+              <option key={opt.id} value={opt.id}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+
+          {slot.provider === 'other' && (
+            <input
+              type="text"
+              maxLength={40}
+              value={slot.providerLabel || ''}
+              onChange={(e) => onChange({ providerLabel: e.target.value })}
+              placeholder="Network name (e.g. AdSense)"
+              aria-label={`Custom provider label for homepage ${slotKey}`}
+              className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-teal-500"
+            />
+          )}
+        </div>
+
+        {/* Feed Article Position */}
+        <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <label
+              htmlFor={`ads-home-${slotKey}-position`}
+              className="block text-xs font-bold text-slate-800"
+            >
+              Insert After Article #
+            </label>
+            <span className="text-[10px] font-mono text-slate-500">
+              Default: {defaultPosition}
+            </span>
+          </div>
+          <input
+            id={`ads-home-${slotKey}-position`}
+            data-testid={`ads-homepage-in-feed-${slotKey}-position`}
+            type="number"
+            min={HOMEPAGE_IN_FEED_POSITION_LIMITS.min}
+            max={HOMEPAGE_IN_FEED_POSITION_LIMITS.max}
+            value={slot.afterPost}
+            onChange={(e) =>
+              onChange({
+                afterPost: clampHomepageInFeedPosition(e.target.value, defaultPosition)
+              })
+            }
+            className="w-full px-3 py-2 text-xs sm:text-sm font-bold border border-slate-300 rounded-lg bg-white text-slate-900 focus:ring-2 focus:ring-teal-500"
+          />
+          <p className="text-[11px] text-slate-500 leading-snug">
+            Renders cleanly after article card {slot.afterPost} when at least {slot.afterPost} published stories appear in the feed.
+          </p>
+        </div>
+
+        {/* Device Targeting */}
+        <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+          <span className="block text-xs font-bold text-slate-800">Device Visibility</span>
+          <div className="space-y-1.5 pt-0.5">
+            <label className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-slate-700 cursor-pointer">
+              <span className="inline-flex items-center gap-1.5">
+                <Monitor className="w-3.5 h-3.5 text-teal-700" aria-hidden="true" />
+                <span>Desktop</span>
+              </span>
+              <input
+                type="checkbox"
+                checked={slot.desktopEnabled}
+                data-testid={`ads-homepage-in-feed-${slotKey}-desktop`}
+                onChange={(e) => onChange({ desktopEnabled: e.target.checked })}
+                className="w-3.5 h-3.5 rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+              />
+            </label>
+
+            <label className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-slate-700 cursor-pointer">
+              <span className="inline-flex items-center gap-1.5">
+                <Smartphone className="w-3.5 h-3.5 text-teal-700" aria-hidden="true" />
+                <span>Mobile</span>
+              </span>
+              <input
+                type="checkbox"
+                checked={slot.mobileEnabled}
+                data-testid={`ads-homepage-in-feed-${slotKey}-mobile`}
+                onChange={(e) => onChange({ mobileEnabled: e.target.checked })}
+                className="w-3.5 h-3.5 rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+              />
+            </label>
+          </div>
+        </div>
+
+        {/* Disclosure Label */}
+        <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+          <label
+            htmlFor={`ads-home-${slotKey}-label`}
+            className="block text-xs font-bold text-slate-800"
+          >
+            Disclosure Label
+          </label>
+          <input
+            id={`ads-home-${slotKey}-label`}
+            data-testid={`ads-homepage-in-feed-${slotKey}-label`}
+            type="text"
+            maxLength={40}
+            value={slot.label || ''}
+            onChange={(e) => onChange({ label: e.target.value })}
+            placeholder="Advertisement"
+            className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-teal-500"
+          />
+          <div className="flex flex-wrap gap-1.5">
+            {AD_DISCLOSURE_LABEL_OPTIONS.map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                onClick={() => onChange({ label: preset })}
+                className={`px-2 py-0.5 rounded text-[11px] font-semibold border cursor-pointer transition-colors ${
+                  slot.label === preset
+                    ? 'bg-teal-700 text-white border-teal-700'
+                    : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                }`}
+              >
+                {preset}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Ad Code Input */}
+      <div className="space-y-3 p-4 bg-slate-50 rounded-xl border border-slate-200">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <label
+            htmlFor={`ads-home-${slotKey}-code`}
+            className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-800"
+          >
+            <Code className="w-3.5 h-3.5 text-teal-700" aria-hidden="true" />
+            <span>Advertising Code ({providerDisplay})</span>
+          </label>
+          <span className="text-[11px] font-mono text-slate-500">
+            HTML / JS Embed / Native Banner
+          </span>
+        </div>
+
+        <textarea
+          id={`ads-home-${slotKey}-code`}
+          data-testid={`ads-homepage-in-feed-${slotKey}-code`}
+          rows={4}
+          value={slot.code}
+          onChange={(e) => onChange({ code: e.target.value })}
+          placeholder={`<!-- Paste ${providerDisplay} native banner or homepage in-feed script snippet here (OnClick/Popunder tags are blocked automatically) -->`}
+          className="w-full p-3 font-mono text-xs border border-slate-300 rounded-lg bg-slate-900 text-teal-300 focus:ring-2 focus:ring-teal-500"
+        />
+
+        {analysis.isLikelyGlobalScript && (
+          <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-900 flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
+            <span>
+              This snippet looks like a global site-wide/head tag. Consider placing site-wide tags in the <strong>Global Site-Wide Ad &amp; Verification Scripts</strong> panel above instead of repeating them in the feed.
+            </span>
+          </div>
+        )}
+
+        {(analysis.hasIntrusivePopunder ||
+          analysis.hasUnsafeUrls ||
+          analysis.hasBareJavaScript) && (
+          <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-[11px] text-rose-800 flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" aria-hidden="true" />
+            <span>{analysis.warnings[0]}</span>
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <button
+            type="button"
+            onClick={() => setShowPreview((prev) => !prev)}
+            className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 hover:text-teal-800 cursor-pointer"
+          >
+            <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>{showPreview ? 'Hide Placement Preview' : 'Show Placement Preview'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onSave}
+            disabled={isSaving}
+            data-testid={`ads-homepage-in-feed-${slotKey}-save`}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold bg-teal-700 hover:bg-teal-600 text-white shadow-xs cursor-pointer transition-colors disabled:opacity-50"
+          >
+            <Save className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>
+              Save {slotKey === 'slot1' ? 'Feed Slot 1' : slotKey === 'slot2' ? 'Feed Slot 2' : 'Feed Slot 3'}
+            </span>
+          </button>
+        </div>
+      </div>
+
+      {/* Placement Live Wireframe Preview */}
+      {showPreview && (
+        <div
+          data-testid={`ads-homepage-in-feed-${slotKey}-preview`}
+          className="rounded-xl border border-slate-200 bg-slate-100/80 p-4 space-y-2.5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-slate-800">
+            <span className="inline-flex items-center gap-1.5">
+              <LayoutGrid className="w-3.5 h-3.5 text-teal-700" aria-hidden="true" />
+              <span>Homepage Article Feed Placement Preview</span>
+            </span>
+            <span className="text-[11px] font-mono font-normal text-slate-500">
+              After Article {slot.afterPost} · {providerDisplay} ·{' '}
+              {formatDeviceVisibilitySummary(slot.mobileEnabled, slot.desktopEnabled)}
+            </span>
+          </div>
+
+          <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3 text-xs text-slate-600">
+            <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-600">
+              <strong className="text-slate-800">Article Card #{slot.afterPost}:</strong> Headline, summary &amp; thumbnail card renders cleanly above this slot.
+            </div>
+
+            {isSlotReadyOnFeed ? (
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2">
+                <div className="flex items-center justify-between pb-1 border-b border-slate-200 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                  <span className="inline-flex items-center gap-1">
+                    <Sparkles className="w-3 h-3 text-amber-500" aria-hidden="true" />
+                    <span>{slot.label?.trim() || 'Advertisement'}</span>
+                  </span>
+                  <span className="bg-slate-200 text-slate-700 px-1.5 py-0.5 rounded font-mono text-[9px]">
+                    AD · {providerDisplay}
+                  </span>
+                </div>
+                <div className="py-3 px-2 rounded-lg bg-white border border-dashed border-slate-300 text-center text-[11px] text-slate-600">
+                  Configured {providerDisplay} feed snippet ready ({slot.code.trim().length} chars ·{' '}
+                  {formatDeviceVisibilitySummary(slot.mobileEnabled, slot.desktopEnabled)})
+                </div>
+              </div>
+            ) : (
+              <div className="py-2 px-3 rounded-lg bg-slate-50 border border-dashed border-slate-300 text-center text-[11px] text-slate-500">
+                Slot currently collapsed cleanly (enable slot and add code above to activate).
+              </div>
+            )}
+
+            <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-slate-600">
+              <strong className="text-slate-800">Article Card #{slot.afterPost + 1}:</strong> Next story card continues seamlessly below with zero overlap.
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+// --- Merged from src/components/LessonPlanAdManagerSection.tsx ---
+
+interface LessonPlanAdManagerSectionProps {
+  lessonPlanAds: LessonPlanAdsSettings;
+  masterEnabled: boolean;
+  runtimeEntry?: AdRuntimeEntry;
+  isSaving: boolean;
+  onUpdateSlot: (
+    slotKey: LessonPlanAdSlotKey,
+    patch: Partial<LessonPlanAdSlotConfig>
+  ) => void;
+  onSaveSlot: (slotKey: LessonPlanAdSlotKey) => Promise<void> | void;
+  onUpdateInPagePush: (patch: Partial<LessonPlanInPagePushConfig>) => void;
+  onSaveInPagePush: () => Promise<void> | void;
+}
+
+const SLOT_META: ReadonlyArray<{
+  key: LessonPlanAdSlotKey;
+  title: string;
+  locationLabel: string;
+  description: string;
+}> = [
+  {
+    key: 'top',
+    title: 'Lesson Preparation Ad Slot 1 — Top Banner',
+    locationLabel: 'Near Top of Workspace (Below Navigation Bar)',
+    description:
+      'Displayed neatly beneath the Lesson Preparation navigation bar and above the language selector & form. Never covers navigation, inputs, or tables.'
+  },
+  {
+    key: 'bottom',
+    title: 'Lesson Preparation Ad Slot 2 — Bottom Banner (Optional)',
+    locationLabel: 'After Form / Before Final Export & Save Controls',
+    description:
+      'Optional second non-intrusive display banner shown below the Teaching Stages & Self-Evaluation sections, just above the final Print/Preview/Save action bar.'
+  }
+];
+
+function getInPagePushRuntimeBadge(params: {
+  masterEnabled: boolean;
+  enabled: boolean;
+  runtimeEntry?: AdRuntimeEntry;
+}): { label: string; toneClass: string; detail: string } {
+  const { masterEnabled, enabled, runtimeEntry } = params;
+
+  if (!masterEnabled) {
+    return {
+      label: 'Paused (Master Ads Switch OFF)',
+      toneClass: 'bg-slate-100 text-slate-700 border-slate-200',
+      detail: 'Turn on the Master Ads Switch in Ads Management to allow Lesson Preparation In-Page Push to run.'
+    };
+  }
+  if (!enabled) {
+    return {
+      label: 'Disabled',
+      toneClass: 'bg-slate-100 text-slate-600 border-slate-200',
+      detail: 'Lesson Preparation In-Page Push is turned off by admin.'
+    };
+  }
+
+  switch (runtimeEntry?.scriptStatus) {
+    case 'loaded':
+      return {
+        label: 'Script Loaded — Impressions Tracked in Monetag',
+        toneClass: 'bg-emerald-100 text-emerald-900 border-emerald-200',
+        detail:
+          runtimeEntry.detail ||
+          'Monetag script loaded successfully. Script load alone does not confirm an ad impression or revenue.'
+      };
+    case 'loading':
+      return {
+        label: 'Loading Script...',
+        toneClass: 'bg-sky-100 text-sky-900 border-sky-200',
+        detail: runtimeEntry.detail || 'Fetching Monetag In-Page Push script...'
+      };
+    case 'error':
+      return {
+        label: 'Script Failed / Blocked',
+        toneClass: 'bg-rose-100 text-rose-900 border-rose-200',
+        detail:
+          runtimeEntry.detail ||
+          'Script failed to load (may be blocked by an ad blocker, browser privacy setting, or network error).'
+      };
+    case 'suppressed_preview':
+      return {
+        label: 'Paused on Preview/Localhost (Active on Live Domain)',
+        toneClass: 'bg-amber-100 text-amber-900 border-amber-200',
+        detail:
+          runtimeEntry.detail ||
+          'Third-party ad scripts pause on localhost/preview iframe hosts and execute automatically on the live production domain.'
+      };
+    case 'suppressed_admin':
+      return {
+        label: 'Paused in /admin',
+        toneClass: 'bg-slate-100 text-slate-700 border-slate-200',
+        detail: 'Ad scripts never run inside the Admin Dashboard.'
+      };
+    case 'suppressed_device':
+      return {
+        label: 'Hidden on Current Device',
+        toneClass: 'bg-amber-50 text-amber-800 border-amber-200',
+        detail: runtimeEntry.detail || 'Disabled for the active viewport width.'
+      };
+    case 'master_off':
+      return {
+        label: 'Paused (Master Ads Switch OFF)',
+        toneClass: 'bg-slate-100 text-slate-700 border-slate-200',
+        detail: 'Master Ads Switch is turned off.'
+      };
+    case 'disabled':
+      return {
+        label: 'Disabled',
+        toneClass: 'bg-slate-100 text-slate-600 border-slate-200',
+        detail: 'Disabled in Lesson Preparation Ads settings.'
+      };
+    default:
+      return {
+        label: 'Ready (Visit /create to Load)',
+        toneClass: 'bg-teal-50 text-teal-900 border-teal-200',
+        detail:
+          'Configured for Lesson Preparation (/create & /saved). Script executes when a visitor opens Lesson Preparation on the live domain.'
+      };
+  }
+}
+
+export const LessonPlanAdManagerSection: React.FC<LessonPlanAdManagerSectionProps> = ({
+  lessonPlanAds,
+  masterEnabled,
+  runtimeEntry,
+  isSaving,
+  onUpdateSlot,
+  onSaveSlot,
+  onUpdateInPagePush,
+  onSaveInPagePush
+}) => {
+  const inPagePushConfig = {
+    ...DEFAULT_LESSON_PLAN_IN_PAGE_PUSH_CONFIG,
+    ...(lessonPlanAds.inPagePush || {})
+  };
+  const runtimeBadge = getInPagePushRuntimeBadge({
+    masterEnabled,
+    enabled: inPagePushConfig.enabled,
+    runtimeEntry
+  });
+  const isBlockedZoneTyped =
+    inPagePushConfig.zoneId === VERIFIED_MONETAG_PRESETS.onclick.zoneId ||
+    inPagePushConfig.zoneId === VERIFIED_MONETAG_PRESETS.vignette.zoneId;
+  const isScriptUrlSafe = Boolean(
+    inPagePushConfig.scriptUrl &&
+      isSafeAdScriptUrl(inPagePushConfig.scriptUrl, { allowAuthorizedInPagePush: true })
+  );
+
+  return (
+    <div data-testid="ads-lesson-plan-section" className="space-y-6">
+      {/* Header Banner */}
+      <div className="bg-gradient-to-r from-emerald-950 via-slate-900 to-slate-800 p-6 rounded-2xl text-white shadow-sm border border-slate-700/60">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="space-y-1.5">
+            <div className="inline-flex items-center space-x-2 px-2.5 py-1 rounded-md bg-emerald-500/20 text-emerald-200 text-xs font-semibold border border-emerald-400/30">
+              <BookOpenCheck className="w-3.5 h-3.5 text-emerald-300" aria-hidden="true" />
+              <span>LESSON PREPARATION ADS</span>
+            </div>
+            <h3 className="text-lg sm:text-xl font-bold tracking-tight text-white">
+              Lesson Preparation Monetization (Restricted to /create &amp; /saved)
+            </h3>
+            <p className="text-xs sm:text-sm text-slate-300 max-w-3xl leading-relaxed">
+              Independent monetization controls for the Lesson Preparation workspace (<code className="font-mono text-emerald-200">/create</code> &amp; <code className="font-mono text-emerald-200">/saved</code>). Monetag In-Page Push (Zone <code className="font-mono text-emerald-200">{VERIFIED_MONETAG_PRESETS.inPagePush.zoneId}</code>) is isolated strictly to Lesson Preparation and cleaned up automatically when leaving. All placements are excluded from Print, PDF, and Word exports.
+            </p>
+          </div>
+          <div className="flex items-center gap-2 text-xs text-slate-200 bg-white/5 border border-white/10 rounded-xl px-3.5 py-2.5 shrink-0">
+            <ShieldCheck className="w-4 h-4 text-emerald-300" aria-hidden="true" />
+            <span className="font-semibold">Popunder &amp; OnClick Blocked</span>
+          </div>
+        </div>
+      </div>
+
+      {/* Dedicated Monetag In-Page Push — Lesson Preparation Only Card */}
+      <div
+        data-testid="ads-lesson-plan-in-page-push-card"
+        className="bg-white p-5 sm:p-6 rounded-2xl border-2 border-emerald-200 shadow-sm space-y-5"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 pb-4 border-b border-slate-100">
+          <div className="space-y-1">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-700 uppercase tracking-wider">
+              <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Dedicated Lesson Preparation Placement · Global Disabled</span>
+            </span>
+            <h4 className="text-base font-bold text-slate-900 flex items-center gap-2 flex-wrap">
+              <span>Monetag In-Page Push — Lesson Preparation Only</span>
+              <span
+                data-testid="ads-lesson-plan-in-page-push-zone-badge"
+                className="text-[10px] px-2 py-0.5 rounded-full font-mono font-bold bg-emerald-50 text-emerald-800 border border-emerald-200"
+              >
+                Zone {inPagePushConfig.zoneId || VERIFIED_MONETAG_PRESETS.inPagePush.zoneId}
+              </span>
+            </h4>
+            <p className="text-xs text-slate-500 max-w-2xl">
+              Placed directly beneath the Lesson Preparation workspace heading/navigation bar and before the lesson form. Never runs on Homepage, news articles, or Admin Dashboard, and is removed cleanly when navigating away.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => onUpdateInPagePush({ enabled: !inPagePushConfig.enabled })}
+            data-testid="ads-lesson-plan-in-page-push-toggle"
+            className={`px-3.5 py-2 rounded-lg text-xs font-bold inline-flex items-center space-x-1.5 transition-all cursor-pointer self-start shrink-0 ${
+              inPagePushConfig.enabled
+                ? 'bg-emerald-600 text-white shadow-2xs hover:bg-emerald-700'
+                : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
+            }`}
+          >
+            {inPagePushConfig.enabled ? (
+              <>
+                <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Enabled (Lesson Prep Only)</span>
+              </>
+            ) : (
+              <>
+                <ToggleLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Disabled</span>
+              </>
+            )}
+          </button>
+        </div>
+
+        {/* Truthful Live Script Status Panel */}
+        <div
+          data-testid="ads-lesson-plan-in-page-push-status"
+          className={`p-3.5 rounded-xl border text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${runtimeBadge.toneClass}`}
+        >
+          <div className="space-y-0.5">
+            <div className="inline-flex items-center gap-1.5 font-bold">
+              <Activity className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>Script Status: {runtimeBadge.label}</span>
+            </div>
+            <p className="text-[11px] opacity-90 leading-snug">{runtimeBadge.detail}</p>
+          </div>
+          <span className="text-[10px] font-mono px-2 py-1 rounded bg-white/70 border border-current/20 shrink-0 self-start sm:self-center">
+            {runtimeEntry?.updatedAt
+              ? `Updated ${new Date(runtimeEntry.updatedAt).toLocaleTimeString()}`
+              : 'Live telemetry'}
+          </span>
+        </div>
+
+        {/* Zone, Script URL, Device Visibility */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+            <label
+              htmlFor="ads-lp-ipp-zone-id"
+              className="block text-xs font-bold text-slate-800"
+            >
+              Monetag In-Page Push Zone ID
+            </label>
+            <input
+              id="ads-lp-ipp-zone-id"
+              type="text"
+              inputMode="numeric"
+              value={inPagePushConfig.zoneId}
+              onChange={(e) =>
+                onUpdateInPagePush({
+                  zoneId: e.target.value.replace(/\D/g, '').slice(0, 20)
+                })
+              }
+              placeholder={VERIFIED_MONETAG_PRESETS.inPagePush.zoneId}
+              className="w-full px-3 py-2 text-xs font-mono font-bold border border-slate-300 rounded-lg bg-white text-slate-900"
+            />
+            {isBlockedZoneTyped ? (
+              <p className="text-[11px] text-rose-700 font-semibold">
+                OnClick/Popunder (313598) and Vignette (12322670) zones are blocked here. Use In-Page Push Zone 12322744.
+              </p>
+            ) : (
+              <p className="text-[11px] text-slate-500">
+                Verified existing zone: <code className="font-mono font-semibold">{VERIFIED_MONETAG_PRESETS.inPagePush.zoneId}</code>
+              </p>
+            )}
+          </div>
+
+          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+            <label
+              htmlFor="ads-lp-ipp-script-url"
+              className="block text-xs font-bold text-slate-800"
+            >
+              Monetag Script URL (HTTPS)
+            </label>
+            <input
+              id="ads-lp-ipp-script-url"
+              type="url"
+              value={inPagePushConfig.scriptUrl}
+              onChange={(e) => onUpdateInPagePush({ scriptUrl: e.target.value.trim() })}
+              placeholder={VERIFIED_MONETAG_PRESETS.inPagePush.scriptUrl}
+              className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg bg-white text-slate-900"
+            />
+            {!isScriptUrlSafe ? (
+              <p className="text-[11px] text-rose-700 font-semibold">
+                Enter an authorized HTTPS Monetag In-Page Push script URL.
+              </p>
+            ) : (
+              <p className="text-[11px] text-slate-500">
+                Verified URL: <code className="font-mono">{VERIFIED_MONETAG_PRESETS.inPagePush.scriptUrl}</code>
+              </p>
+            )}
+          </div>
+
+          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+            <span className="block text-xs font-bold text-slate-800">Device Visibility</span>
+            <label className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-slate-700 cursor-pointer">
+              <span className="inline-flex items-center gap-1.5">
+                <Monitor className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
+                <span>Desktop / Tablet</span>
+              </span>
+              <input
+                type="checkbox"
+                checked={inPagePushConfig.desktopEnabled}
+                onChange={(e) => onUpdateInPagePush({ desktopEnabled: e.target.checked })}
+                className="w-3.5 h-3.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+              />
+            </label>
+            <label className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-slate-700 cursor-pointer">
+              <span className="inline-flex items-center gap-1.5">
+                <Smartphone className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
+                <span>Mobile Phones</span>
+              </span>
+              <input
+                type="checkbox"
+                checked={inPagePushConfig.mobileEnabled}
+                onChange={(e) => onUpdateInPagePush({ mobileEnabled: e.target.checked })}
+                className="w-3.5 h-3.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+              />
+            </label>
+          </div>
+        </div>
+
+        {/* Truthful Reporting Distinction */}
+        <p className="text-[11px] text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2.5 leading-relaxed">
+          <strong>Reporting Note:</strong> Loading <code className="font-mono">{VERIFIED_MONETAG_PRESETS.inPagePush.scriptUrl}</code> confirms script delivery only — it does <strong>not</strong> guarantee a served ad impression or earnings. Check verified impressions, fill rate, and revenue directly in your Monetag publisher dashboard.
+        </p>
+
+        {/* Actions */}
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <button
+            type="button"
+            onClick={() =>
+              onUpdateInPagePush({
+                zoneId: DEFAULT_LESSON_PLAN_IN_PAGE_PUSH_CONFIG.zoneId,
+                scriptUrl: DEFAULT_LESSON_PLAN_IN_PAGE_PUSH_CONFIG.scriptUrl,
+                desktopEnabled: true,
+                mobileEnabled: true,
+                label: DEFAULT_LESSON_PLAN_IN_PAGE_PUSH_CONFIG.label
+              })
+            }
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer transition-colors"
+          >
+            <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Reset to Verified Preset ({VERIFIED_MONETAG_PRESETS.inPagePush.zoneId})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onSaveInPagePush}
+            disabled={isSaving}
+            data-testid="ads-lesson-plan-in-page-push-save"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold bg-emerald-700 hover:bg-emerald-600 text-white shadow-xs cursor-pointer transition-colors disabled:opacity-50"
+          >
+            <Save className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Save In-Page Push Settings</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Transparent Monetag Zone Notice */}
+      <div className="p-4 sm:p-5 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-950 space-y-2.5">
+        <div className="flex items-start gap-2.5">
+          <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
+          <div className="space-y-1">
+            <p className="font-bold text-amber-950">
+              Zone Scope &amp; Optional Display Banner Slots
+            </p>
+            <p className="leading-relaxed text-amber-900">
+              <strong>In-Page Push (Zone {VERIFIED_MONETAG_PRESETS.inPagePush.zoneId})</strong> is configured strictly for Lesson Preparation (<code className="font-mono">/create</code> &amp; <code className="font-mono">/saved</code>) while global site-wide In-Page Push remains <strong>disabled</strong>. If you also want static or native display banners in Slot 1 / Slot 2 below, create a separate Monetag <strong>Display / Native Banner Zone</strong> and paste its Zone ID &amp; HTTPS snippet.
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 pt-1 text-[11px]">
+          <div className="bg-white/80 rounded-lg border border-amber-200/80 px-3 py-2">
+            <span className="font-bold text-slate-800 block">OnClick / Popunder ({VERIFIED_MONETAG_PRESETS.onclick.zoneId})</span>
+            <span className="text-rose-700 font-semibold">Blocked on Lesson Prep</span>
+          </div>
+          <div className="bg-white/80 rounded-lg border border-amber-200/80 px-3 py-2">
+            <span className="font-bold text-slate-800 block">In-Page Push ({VERIFIED_MONETAG_PRESETS.inPagePush.zoneId})</span>
+            <span className="text-emerald-700 font-semibold">Lesson Prep Only · Global Off</span>
+          </div>
+          <div className="bg-white/80 rounded-lg border border-amber-200/80 px-3 py-2">
+            <span className="font-bold text-slate-800 block">Vignette ({VERIFIED_MONETAG_PRESETS.vignette.zoneId})</span>
+            <span className="text-teal-700 font-semibold">Site-wide setting preserved</span>
+          </div>
+          <div className="bg-white/80 rounded-lg border border-amber-200/80 px-3 py-2">
+            <span className="font-bold text-slate-800 block">Direct Link ({VERIFIED_MONETAG_PRESETS.directLink.zoneId})</span>
+            <span className="text-amber-800 font-semibold">Optional manual card only</span>
+          </div>
+        </div>
+      </div>
+
+      {/* Independent Display Banner Slot Cards */}
+      {SLOT_META.map((meta) => (
+        <LessonPlanSlotCard
+          key={meta.key}
+          slotKey={meta.key}
+          slot={lessonPlanAds[meta.key]}
+          title={meta.title}
+          locationLabel={meta.locationLabel}
+          description={meta.description}
+          isSaving={isSaving}
+          onChange={(patch) => onUpdateSlot(meta.key, patch)}
+          onSave={() => onSaveSlot(meta.key)}
+        />
+      ))}
+    </div>
+  );
+};
+
+interface LessonPlanSlotCardProps {
+  slotKey: LessonPlanAdSlotKey;
+  slot: LessonPlanAdSlotConfig;
+  title: string;
+  locationLabel: string;
+  description: string;
+  isSaving: boolean;
+  onChange: (patch: Partial<LessonPlanAdSlotConfig>) => void;
+  onSave: () => Promise<void> | void;
+}
+
+const LessonPlanSlotCard: React.FC<LessonPlanSlotCardProps> = ({
+  slotKey,
+  slot,
+  title,
+  locationLabel,
+  description,
+  isSaving,
+  onChange,
+  onSave
+}) => {
+  const isReady = isLessonPlanAdSlotRenderable(slot);
+  const needsConfig = slot.enabled && !isReady;
+  const hasBlockedCodeInInput = useMemo(
+    () => Boolean(slot.code && INCOMPATIBLE_CONTAINER_SCRIPT_PATTERN.test(slot.code)),
+    [slot.code]
+  );
+
+  const directCard = slot.directLinkCard || {
+    directLinkUrl: '',
+    headline: '',
+    description: '',
+    thumbnailUrl: '',
+    ctaText: '',
+    disclosureLabel: 'Sponsored' as const
+  };
+
+  return (
+    <div
+      data-testid={`ads-lesson-plan-${slotKey}-card`}
+      className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200 shadow-sm space-y-5"
+    >
+      {/* Header + Enable Toggle */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
+        <div>
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-700 uppercase tracking-wider">
+            <BookOpenCheck className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>{locationLabel}</span>
+          </span>
+          <h4 className="text-base font-bold text-slate-900 mt-0.5 flex items-center gap-2 flex-wrap">
+            <span>{title}</span>
+            <span
+              className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
+                isReady
+                  ? 'bg-emerald-100 text-emerald-800'
+                  : needsConfig
+                  ? 'bg-amber-100 text-amber-900'
+                  : 'bg-slate-100 text-slate-600'
+              }`}
+            >
+              {isReady
+                ? 'READY / ACTIVE'
+                : needsConfig
+                ? 'ENABLED · NEEDS APPROVED ZONE / CREATIVE'
+                : 'DISABLED'}
+            </span>
+          </h4>
+          <p className="text-xs text-slate-500 mt-0.5">{description}</p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => onChange({ enabled: !slot.enabled })}
+          data-testid={`ads-lesson-plan-${slotKey}-enable-toggle`}
+          className={`px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center space-x-1.5 transition-all cursor-pointer self-start sm:self-center shrink-0 ${
+            slot.enabled
+              ? 'bg-emerald-600 text-white shadow-2xs'
+              : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
+          }`}
+        >
+          {slot.enabled ? (
+            <>
+              <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Slot Enabled</span>
+            </>
+          ) : (
+            <>
+              <ToggleLeft className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Slot Disabled</span>
+            </>
+          )}
+        </button>
+      </div>
+
+      {/* Format, Provider, Devices, Disclosure, Height */}
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+        {/* Format */}
+        <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+          <label
+            htmlFor={`ads-lp-${slotKey}-format`}
+            className="block text-xs font-bold text-slate-800"
+          >
+            Display Format
+          </label>
+          <select
+            id={`ads-lp-${slotKey}-format`}
+            value={slot.adFormat}
+            onChange={(e) => onChange({ adFormat: e.target.value as LessonPlanAdFormat })}
+            className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white font-semibold text-slate-800 focus:ring-2 focus:ring-emerald-500"
+          >
+            <option value="code">Monetag / HTML Display Banner Zone</option>
+            <option value="banner">Static Image Banner (No Scripts)</option>
+            <option value="direct_link">Sponsored Direct Link Card</option>
+          </select>
+
+          <label
+            htmlFor={`ads-lp-${slotKey}-provider`}
+            className="block text-[11px] font-bold text-slate-700 pt-1"
+          >
+            Provider
+          </label>
+          <select
+            id={`ads-lp-${slotKey}-provider`}
+            value={slot.provider}
+            onChange={(e) => onChange({ provider: e.target.value as AdProviderId })}
+            className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white text-slate-800"
+          >
+            {AD_PROVIDER_OPTIONS.map((opt) => (
+              <option key={opt.id} value={opt.id}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {/* Device Visibility */}
+        <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+          <span className="block text-xs font-bold text-slate-800">Device Visibility</span>
+          <label className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-slate-700 cursor-pointer">
+            <span className="inline-flex items-center gap-1.5">
+              <Monitor className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
+              <span>Desktop / Tablet</span>
+            </span>
+            <input
+              type="checkbox"
+              checked={slot.desktopEnabled}
+              onChange={(e) => onChange({ desktopEnabled: e.target.checked })}
+              className="w-3.5 h-3.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+            />
+          </label>
+          <label className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-slate-700 cursor-pointer">
+            <span className="inline-flex items-center gap-1.5">
+              <Smartphone className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
+              <span>Mobile Phones</span>
+            </span>
+            <input
+              type="checkbox"
+              checked={slot.mobileEnabled}
+              onChange={(e) => onChange({ mobileEnabled: e.target.checked })}
+              className="w-3.5 h-3.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+            />
+          </label>
+        </div>
+
+        {/* Disclosure Label */}
+        <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+          <label
+            htmlFor={`ads-lp-${slotKey}-label`}
+            className="block text-xs font-bold text-slate-800"
+          >
+            Disclosure Label
+          </label>
+          <input
+            id={`ads-lp-${slotKey}-label`}
+            type="text"
+            maxLength={40}
+            value={slot.label || ''}
+            onChange={(e) => onChange({ label: e.target.value })}
+            placeholder="Advertisement"
+            className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+          />
+          <div className="flex flex-wrap gap-1">
+            {AD_DISCLOSURE_LABEL_OPTIONS.map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                onClick={() => onChange({ label: preset })}
+                className={`px-2 py-0.5 rounded text-[11px] font-semibold border cursor-pointer ${
+                  slot.label === preset
+                    ? 'bg-emerald-700 text-white border-emerald-700'
+                    : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                }`}
+              >
+                {preset}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Reserved Height (CLS Prevention) */}
+        <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+          <label
+            htmlFor={`ads-lp-${slotKey}-height`}
+            className="block text-xs font-bold text-slate-800"
+          >
+            Reserved Min Height (px)
+          </label>
+          <input
+            id={`ads-lp-${slotKey}-height`}
+            type="number"
+            min={LESSON_PLAN_AD_HEIGHT_LIMITS.min}
+            max={LESSON_PLAN_AD_HEIGHT_LIMITS.max}
+            value={slot.minHeightPx ?? 90}
+            onChange={(e) =>
+              onChange({ minHeightPx: clampLessonPlanAdHeight(e.target.value, 90) })
+            }
+            className="w-full px-3 py-2 text-xs font-bold border border-slate-300 rounded-lg bg-white"
+          />
+          <p className="text-[11px] text-slate-500 leading-snug">
+            Prevents layout shifts while ad creatives load (50–250px).
+          </p>
+        </div>
+      </div>
+
+      {/* Format-specific inputs */}
+      {slot.adFormat === 'code' && (
+        <div className="space-y-3 p-4 bg-slate-50 rounded-xl border border-slate-200">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div>
+              <label
+                htmlFor={`ads-lp-${slotKey}-zone`}
+                className="block text-xs font-bold text-slate-800 mb-1"
+              >
+                Approved Monetag Display Zone ID
+              </label>
+              <input
+                id={`ads-lp-${slotKey}-zone`}
+                type="text"
+                inputMode="numeric"
+                value={slot.zoneId || ''}
+                onChange={(e) => onChange({ zoneId: e.target.value.replace(/\D/g, '').slice(0, 20) })}
+                placeholder="Paste your real display/native banner Zone ID"
+                className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg bg-white"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor={`ads-lp-${slotKey}-scripturl`}
+                className="block text-xs font-bold text-slate-800 mb-1"
+              >
+                Approved HTTPS Script URL (optional if HTML snippet pasted below)
+              </label>
+              <input
+                id={`ads-lp-${slotKey}-scripturl`}
+                type="url"
+                value={slot.scriptUrl || ''}
+                onChange={(e) => onChange({ scriptUrl: e.target.value.trim() })}
+                placeholder="https://..."
+                className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg bg-white"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label
+              htmlFor={`ads-lp-${slotKey}-code`}
+              className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-800 mb-1"
+            >
+              <Code className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
+              <span>Display / Native Banner HTML &amp; Script Snippet</span>
+            </label>
+            <textarea
+              id={`ads-lp-${slotKey}-code`}
+              rows={4}
+              value={slot.code}
+              onChange={(e) => onChange({ code: e.target.value })}
+              placeholder="<!-- Paste a real non-intrusive display/native banner snippet here. Popunder, OnClick, In-Page Push, and Vignette scripts are blocked automatically. -->"
+              className="w-full p-3 font-mono text-xs border border-slate-300 rounded-lg bg-slate-900 text-emerald-300"
+            />
+          </div>
+
+          {hasBlockedCodeInInput && (
+            <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-[11px] text-rose-800 flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>
+                Popunder, OnClick, In-Page Push, or Vignette overlay script detected. It will be stripped automatically when saved and rendered inside Lesson Preparation.
+              </span>
+            </div>
+          )}
+        </div>
+      )}
+
+      {slot.adFormat === 'banner' && (
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 p-4 bg-slate-50 rounded-xl border border-slate-200">
+          <div>
+            <label className="inline-flex items-center gap-1 text-xs font-bold text-slate-800 mb-1">
+              <ImageIcon className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
+              <span>Banner Image URL (HTTPS)</span>
+            </label>
+            <input
+              type="url"
+              value={slot.imageUrl || ''}
+              onChange={(e) => onChange({ imageUrl: e.target.value.trim() })}
+              placeholder="https://..."
+              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-bold text-slate-800 mb-1">
+              Destination Link URL (HTTPS)
+            </label>
+            <input
+              type="url"
+              value={slot.linkUrl || ''}
+              onChange={(e) => onChange({ linkUrl: e.target.value.trim() })}
+              placeholder="https://..."
+              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-bold text-slate-800 mb-1">Alt Text</label>
+            <input
+              type="text"
+              maxLength={120}
+              value={slot.altText || ''}
+              onChange={(e) => onChange({ altText: e.target.value })}
+              placeholder="Sponsor banner"
+              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+            />
+          </div>
+        </div>
+      )}
+
+      {slot.adFormat === 'direct_link' && (
+        <div className="space-y-3 p-4 bg-slate-50 rounded-xl border border-slate-200">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+            <span className="inline-flex items-center gap-1 font-semibold">
+              <ExternalLink className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
+              <span>Opens only when a visitor explicitly clicks the button (no popunder).</span>
+            </span>
+            <button
+              type="button"
+              onClick={() =>
+                onChange({
+                  directLinkCard: {
+                    ...directCard,
+                    directLinkUrl: VERIFIED_MONETAG_PRESETS.directLink.url
+                  }
+                })
+              }
+              className="text-emerald-700 hover:underline font-bold cursor-pointer"
+            >
+              Use existing Monetag Direct Link ({VERIFIED_MONETAG_PRESETS.directLink.zoneId})
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-bold text-slate-800 mb-1">
+                Direct Link URL (HTTPS)
+              </label>
+              <input
+                type="url"
+                value={directCard.directLinkUrl}
+                onChange={(e) =>
+                  onChange({
+                    directLinkCard: { ...directCard, directLinkUrl: e.target.value.trim() }
+                  })
+                }
+                placeholder="https://..."
+                className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg bg-white"
+              />
+              {directCard.directLinkUrl && !isSafeDirectLinkUrl(directCard.directLinkUrl) && (
+                <p className="text-[11px] text-rose-600 mt-1">
+                  Enter a valid HTTPS Direct Link URL (Popunder zone 313598 is blocked).
+                </p>
+              )}
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-800 mb-1">Headline</label>
+              <input
+                type="text"
+                maxLength={120}
+                value={directCard.headline}
+                onChange={(e) =>
+                  onChange({
+                    directLinkCard: { ...directCard, headline: e.target.value }
+                  })
+                }
+                placeholder="Sponsor headline"
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-800 mb-1">
+                Short Description (optional)
+              </label>
+              <input
+                type="text"
+                maxLength={240}
+                value={directCard.description || ''}
+                onChange={(e) =>
+                  onChange({
+                    directLinkCard: { ...directCard, description: e.target.value }
+                  })
+                }
+                placeholder="Brief sponsored message"
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-800 mb-1">Button Label</label>
+              <input
+                type="text"
+                maxLength={40}
+                value={directCard.ctaText}
+                onChange={(e) =>
+                  onChange({
+                    directLinkCard: { ...directCard, ctaText: e.target.value }
+                  })
+                }
+                placeholder="Learn More"
+                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Save Row */}
+      <div className="flex justify-end pt-1">
+        <button
+          type="button"
+          onClick={onSave}
+          disabled={isSaving}
+          data-testid={`ads-lesson-plan-${slotKey}-save`}
+          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold bg-emerald-700 hover:bg-emerald-600 text-white shadow-xs cursor-pointer transition-colors disabled:opacity-50"
+        >
+          <Save className="w-3.5 h-3.5" aria-hidden="true" />
+          <span>Save {slotKey === 'top' ? 'Top Slot' : 'Bottom Slot'}</span>
+        </button>
       </div>
     </div>
   );

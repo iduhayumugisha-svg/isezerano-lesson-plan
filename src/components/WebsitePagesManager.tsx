@@ -33,7 +33,7 @@ import {
   restorePageDefaults,
   DEFAULT_PAGES_CONTENT,
   hasStaticPageContent
-} from '../services/websitePagesService';
+} from '../services/siteSettingsService';
 import { useAuth } from '../context/AuthContext';
 import { RichTextEditor } from './RichTextEditor';
 import { StaticPageRichBody } from '../views/InfoPagesView';

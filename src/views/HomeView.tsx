@@ -10,7 +10,7 @@ import {
   Newspaper
 } from 'lucide-react';
 import { useWebsiteDesign } from '../context/WebsiteDesignContext';
-import { BlogCategory, BlogPost, DEFAULT_AI_BLOG_CATEGORIES } from '../types/blog';
+import { BlogCategory, BlogPost, DEFAULT_AI_BLOG_CATEGORIES } from '../types/platform';
 import {
   subscribeToBlogPosts,
   subscribeToBlogCategories,
@@ -25,7 +25,7 @@ import {
   setDisallowedArticleBrandingUrls,
   setDisallowedArticleSiteDescriptions
 } from '../utils/authorAndViewUtils';
-import { resolveAllNewsLabel, scrollMainContentToTop } from '../utils/websiteDesignUtils';
+import { resolveAllNewsLabel, scrollMainContentToTop } from '../utils/appearanceUtils';
 import { AdsSettings, DEFAULT_ADS_SETTINGS } from '../types/platform';
 import {
   getAdsSettings,
@@ -33,10 +33,10 @@ import {
   subscribeToAdsSettings
 } from '../services/siteSettingsService';
 import { buildHomepageAdPlan } from '../utils/articleAdInjector';
-import { HomepageInFeedAdSlot } from '../components/HomepageInFeedAdSlot';
+import { HomepageInFeedAdSlot } from '../components/AdSlot';
 import { DynamicPageColumns } from '../components/DynamicPageColumns';
-import { AuthorAvatarBadge } from '../components/AuthorAvatarBadge';
-import { ArticleViewCount } from '../components/AuthorAvatarBadge';
+import { AuthorAvatarBadge } from '../components/ArticleShareButton';
+import { ArticleViewCount } from '../components/ArticleShareButton';
 
 interface HomeViewProps {
   onNavigate: (page: any) => void;

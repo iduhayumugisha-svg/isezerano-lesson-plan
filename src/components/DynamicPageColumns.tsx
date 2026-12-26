@@ -4,18 +4,18 @@ import {
   DynamicPageColumn,
   LayoutBuilderPageId,
   PageColumnRow
-} from '../types/websiteDesign';
-import { BlogCategory, BlogPost } from '../types/blog';
+} from '../types/platform';
+import { BlogCategory, BlogPost } from '../types/platform';
 import { useWebsiteDesign } from '../context/WebsiteDesignContext';
 import { WebsitePage } from './WebsiteHeader';
 import {
   normalizePageColumnLayoutConfig,
   sanitizeSafeColumnUrl
 } from '../utils/layoutBuilderUtils';
-import { buildWhatsAppChatUrl, formatWhatsAppDisplayNumber } from '../utils/whatsappUtils';
+import { buildWhatsAppChatUrl, formatWhatsAppDisplayNumber } from '../utils/authorAndViewUtils';
 import { WhatsAppIconSvg } from './WebsiteFooter';
-import { AuthorAvatarBadge } from './AuthorAvatarBadge';
-import { ArticleViewCount } from './AuthorAvatarBadge';
+import { AuthorAvatarBadge } from './ArticleShareButton';
+import { ArticleViewCount } from './ArticleShareButton';
 
 interface DynamicPageColumnsProps {
   pageId: LayoutBuilderPageId;

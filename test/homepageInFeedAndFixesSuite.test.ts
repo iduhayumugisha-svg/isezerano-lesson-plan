@@ -32,7 +32,7 @@ import {
   normalizeStandardAdSlotConfig,
   sanitizeAdCodePayload,
   stripIntrusivePopunderAdCode
-} from '../src/utils/inArticleAdUtils';
+} from '../src/utils/articleAdInjector';
 import { buildHomepageAdPlan } from '../src/utils/articleAdInjector';
 import {
   GlobalAdScripts,
@@ -41,11 +41,11 @@ import {
 import {
   MonetagVignetteBanner,
   __resetMonetagVignetteCacheForTests
-} from '../src/components/MonetagVignetteBanner';
+} from '../src/components/GlobalAdScripts';
 import { AdSlot } from '../src/components/AdSlot';
-import { InArticleAdSlot } from '../src/components/InArticleAdSlot';
-import { HomepageInFeedAdSlot } from '../src/components/HomepageInFeedAdSlot';
-import { HomepageInFeedAdManagerSection } from '../src/components/HomepageInFeedAdManagerSection';
+import { InArticleAdSlot } from '../src/components/AdSlot';
+import { HomepageInFeedAdSlot } from '../src/components/AdSlot';
+import { HomepageInFeedAdManagerSection } from '../src/components/AdsManager';
 import {
   handleHeaderMediaRequest,
   __resetJwksCacheForTests
@@ -75,7 +75,7 @@ import {
 import { AuthProvider } from '../src/context/AuthContext';
 import { WebsiteDesignProvider } from '../src/context/WebsiteDesignContext';
 import { LanguageProvider } from '../src/i18n/LanguageContext';
-import { BlogPost, DEFAULT_AI_BLOG_CATEGORIES } from '../src/types/blog';
+import { BlogPost, DEFAULT_AI_BLOG_CATEGORIES } from '../src/types/platform';
 import { __resetAdsSettingsCacheForTests } from '../src/services/siteSettingsService';
 
 const EXACT_ONCLICK_POPUNDER =
