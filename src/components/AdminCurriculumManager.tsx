@@ -47,6 +47,7 @@ import {
   bulkImportCurriculumUnits,
   buildP4EnglishCurriculumUnits,
   buildIkinyarwandaP1CurriculumUnits,
+  buildIkinyarwandaP2CurriculumUnits,
   isCurriculumAssessment,
   makeCurriculumLessonId,
   makeCurriculumUnitId,
@@ -649,6 +650,24 @@ export const AdminCurriculumManager: React.FC = () => {
     }
   };
 
+  const handleSyncIkinyarwandaP2ToFirestore = async () => {
+    setSaving(true);
+    try {
+      const rwP2Units = buildIkinyarwandaP2CurriculumUnits(actorEmail || 'twizerefelix90@gmail.com');
+      const result = await bulkImportCurriculumUnits(rwP2Units, taxonomy, actorEmail || 'twizerefelix90@gmail.com');
+      setTaxonomy(result.taxonomy);
+      await loadCurriculum();
+      showToast('success', 'Synced Ikinyarwanda P2 REB 2023 (8 Units, 46 Lessons, 8 Assessments) to Firestore without duplicates.');
+    } catch (err: any) {
+      showToast(
+        'error',
+        `Could not write Ikinyarwanda P2 to Firestore yet: ${err?.message || 'Permission denied.'} Deploy firestore.rules first to persist live edits.`
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
     <div className="space-y-6" data-testid="admin-curriculum-manager">
       {/* Header Banner */}
@@ -742,6 +761,18 @@ export const AdminCurriculumManager: React.FC = () => {
 
           <button
             type="button"
+            disabled={saving}
+            onClick={() => void handleSyncIkinyarwandaP2ToFirestore()}
+            data-testid="curriculum-sync-ikinyarwanda-p2-btn"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-300 cursor-pointer disabled:opacity-50"
+            title="Idempotently saves REB Ikinyarwanda P2 Second Edition 2023 (8 Units, 46 Lessons, 8 Assessments) to Firestore using fixed IDs"
+          >
+            <Save className="w-3.5 h-3.5" />
+            <span>Sync Ikinyarwanda P2 (8 Units)</span>
+          </button>
+
+          <button
+            type="button"
             onClick={handleOpenNewUnit}
             data-testid="curriculum-add-unit-btn"
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm cursor-pointer"
@@ -759,8 +790,9 @@ export const AdminCurriculumManager: React.FC = () => {
           data-testid="curriculum-baseline-notice"
         >
           <span>
-            Showing verified baselines: <strong>Primary → P4 → English</strong> (10 Units, 43 Lessons, 10 Assessments) and{' '}
-            <strong>Primary → P1 → Ikinyarwanda P1</strong> (9 Units, 30 Lessons).
+            Showing verified baselines: <strong>Primary → P4 → English</strong> (10 Units, 43 Lessons, 10 Assessments),{' '}
+            <strong>Primary → P1 → Ikinyarwanda P1</strong> (9 Units, 30 Lessons), and{' '}
+            <strong>Primary → P2 → Ikinyarwanda</strong> (REB 2023: 8 Units, 46 Lessons, 8 Assessments).
             {firestoreNotice
               ? ' Live Firestore write/read requires deploying the updated firestore.rules first.'
               : ' Click the Sync buttons above to persist these records into Firestore.'}

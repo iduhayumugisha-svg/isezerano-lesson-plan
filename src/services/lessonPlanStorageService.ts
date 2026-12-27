@@ -867,8 +867,53 @@ export function generateCbcLessonPlanOutline(options: GenerateOptions): Partial<
   } = options;
 
   const topicOrTitle = (lessonTitle || unitTopic || subject || 'Lesson').trim();
-  const isKinyarwanda = language === 'rw' || subject.toLowerCase().includes('kinyarwanda');
-  const isFrench = language === 'fr' || subject.toLowerCase().includes('français') || subject.toLowerCase().includes('francais');
+  const subjectLower = subject.trim().toLowerCase();
+  const topicLower = topicOrTitle.toLowerCase();
+  const gradeUpper = classGrade.trim().toUpperCase();
+
+  // Subject language takes strict precedence so activities never mix two languages.
+  const lessonLang: 'rw' | 'en' | 'fr' =
+    subjectLower.includes('ikinyarwanda') || subjectLower.includes('kinyarwanda')
+      ? 'rw'
+      : subjectLower.includes('english') || subjectLower.includes('icyongereza')
+        ? 'en'
+        : subjectLower.includes('français') || subjectLower.includes('francais') || subjectLower.includes('french')
+          ? 'fr'
+          : language === 'rw'
+            ? 'rw'
+            : language === 'fr'
+              ? 'fr'
+              : 'en';
+
+  const isKinyarwanda = lessonLang === 'rw';
+  const isFrench = lessonLang === 'fr';
+  const isLowerPrimary = /^(P1|P2|P3)$/i.test(gradeUpper);
+  const isAssessmentTopic =
+    topicLower.includes('isuzuma') ||
+    topicLower.includes('end of unit assessment') ||
+    topicLower.includes('assessment') ||
+    topicLower.includes('évaluation');
+  const isMathSubject =
+    subjectLower.includes('math') ||
+    subjectLower.includes('imibare') ||
+    subjectLower.includes('mathématique');
+  const isScienceSubject =
+    subjectLower.includes('science') ||
+    subjectLower.includes('set') ||
+    subjectLower.includes('physics') ||
+    subjectLower.includes('chemistry') ||
+    subjectLower.includes('biology') ||
+    subjectLower.includes('siyansi');
+  const isRwPhonicsTopic =
+    isKinyarwanda &&
+    /(inyajwi|ingombajwi|igihekane)/i.test(topicOrTitle);
+
+  // Extract clean phonics sound label (e.g., "bw/Bw", "i I", "r R") if present
+  const phonicsMatch = topicOrTitle.match(/(?:inyajwi|ingombajwi|igihekane)\s+(.+)$/i);
+  const phonicsSound = phonicsMatch ? phonicsMatch[1].trim() : topicOrTitle;
+
+  const formatNumbered = (items: ReadonlyArray<string>): string =>
+    items.map((step, i) => `${i + 1}. ${step}`).join('\n');
 
   // Derive duration numbers
   const durationNum = parseInt(duration.replace(/\D/g, ''), 10) || 40;
@@ -898,94 +943,391 @@ export function generateCbcLessonPlanOutline(options: GenerateOptions): Partial<
   let specialNeeds = '';
   let evaluation = '';
 
-  if (isKinyarwanda) {
+  const isIkinyarwandaP2 = gradeUpper === 'P2' && isKinyarwanda;
+  const isIkinyarwandaP1 = gradeUpper === 'P1' && isKinyarwanda;
+
+  if (isIkinyarwandaP2) {
+    keyCompetence = `Gusoma, kwandika no gukoresha neza ${topicOrTitle} mu magambo no mu nteruro ngufi bijyanye n'ubuzima bwa buri munsi bwa P2. (Icyitegererezo gishobora guhindurwa n'umwarimu)`;
+    objectives =
+      `Abanyeshuri bazaba bashobora gutahura no kuvuga neza amajwi cyangwa imyitozo yerekeye ${topicOrTitle}.\n` +
+      `Abanyeshuri bazaba bashobora gusoma no kwandika neza imigemo, amagambo n'interuro ngufi birimo ${topicOrTitle}.\n` +
+      `Abanyeshuri bazaba bashobora kugaragaza ubwitange, gukorana n'abandi no kubahana mu matsinda.`;
+    materials = `Igitabo cy'umunyeshuri (Ikinyarwanda P2, REB 2023), amakarita y'imigemo n'amagambo, ibishushanyo, ikibaho, ingwa n'amakaye y'abanyeshuri.`;
+    references = `Ikinyarwanda – Igitabo cy'umunyeshuri, Umwaka wa kabiri w'amashuri abanza, Icapwa rya kabiri (REB, 2023).`;
+    specialNeeds = `Abanyeshuri bafite intege nke mu gusoma no kwandika bahabwa ubufasha bwihariye bwo kuvuga no kwandika imigemo buhoro buhoro bafashijwe n'umwarimu na bagenzi babo.`;
+    evaluation = `Isuzuma rya nyuma y'isomo ryerekanwa n'uburyo abanyeshuri basoma kandi bakandika amagambo n'interuro bijyanye na ${topicOrTitle}. Abafite ingorane bazahabwa imyitozo y'ubufasha.`;
+  } else if (isIkinyarwandaP1) {
+    keyCompetence = `Gutahura, gusoma no kwandika neza ${topicOrTitle} mu migemo no mu magambo y'ibanze ya P1.`;
+    objectives =
+      `Abanyeshuri bazaba bashobora kumenya isura n'ijwi rya ${topicOrTitle} no kubitandukanya n'andi majwi.\n` +
+      `Abanyeshuri bazaba bashobora gusoma no kwandika neza ${topicOrTitle} mu migemo n'amagambo magufi.\n` +
+      `Abanyeshuri bazaba bashobora kwitabira isomo neza, gushishikara no gufashanya na bagenzi babo.`;
+    materials = `Igitabo cy'umunyeshuri (Ikinyarwanda P1), amakarita y'inyuguti n'imigemo, ibishushanyo, ikibaho, ingwa n'amakaye.`;
+    references = `Integanyanyigisho y'Ikinyarwanda P1 (REB), Igitabo cy'umwarimu n'icy'umunyeshuri.`;
+    specialNeeds = `Abana bagifite imbogamizi mu kumenya amajwi n'inyuguti bahabwa amakarita manini, ubufasha bwa hafi no kwimenyereza mu matsinda mato.`;
+    evaluation = `Abanyeshuri bageze ku ntego basoma kandi bakandika ${topicOrTitle} neza. Abafite intege nke bazahabwa imyitozo yo gusubiramo.`;
+  } else if (isKinyarwanda) {
     keyCompetence = `Gushyira mu bikorwa ubumenyi n'ubushobozi bwerekeye ${topicOrTitle} mu buzima bwa buri munsi no gukemura ibibazo bijyanye nabyo.`;
-    objectives = `Ku mpera z'iri somo, umunyeshuri azaba ashobora:\n` +
-      `1. Ubumenyi: Gusobanura neza ibyerekeye ${topicOrTitle}.\n` +
-      `2. Ubumenyingiro: Kugaragaza, gusesengura no gukoresha ubumenyi bwa ${topicOrTitle} mu gukora imyitozo.\n` +
-      `3. Imyifatire n'indangagaciro: Kugaragaza umwete, ubufatanye no kubahana mu matsinda y'abanyeshuri.`;
-    materials = `Igitabo cy'umunyeshuri, ikibaho, ingwa, amafoto cyangwa ibishushanyo bisobanura ${topicOrTitle}, n'ibikoresho bifatika (realia).`;
+    objectives =
+      `Abanyeshuri bazaba bashobora gusobanura neza ibyerekeye ${topicOrTitle}.\n` +
+      `Abanyeshuri bazaba bashobora kugaragaza, gusesengura no gukoresha ubumenyi bwa ${topicOrTitle} mu gukora imyitozo.\n` +
+      `Abanyeshuri bazaba bashobora kugaragaza umwete, ubufatanye no kubahana mu matsinda y'abanyeshuri.`;
+    materials = `Igitabo cy'umunyeshuri, ikibaho, ingwa, amafoto cyangwa ibishushanyo bisobanura ${topicOrTitle}, n'ibikoresho bifatika.`;
     references = `Integanyanyigisho y'u Rwanda (REB / MINEDUC), Igitabo cy'umwarimu n'icy'umunyeshuri, n'inkoranyamagambo.`;
     specialNeeds = `Abanyeshuri bafite intege nke mu gusoma no kwandika barahabwa ubufasha bwite no kwegerezwa bagenzi babo babafasha mu matsinda.`;
-    evaluation = `Abanyeshuri hafi ya bose bageze ku ntego y'isomo. Bashoboye gusobanura neza ${topicOrTitle} no gukora imyitozo bahawe. Abanyeshuri bake bagize ingorane bazongera gufashwa mu myitozo yo gukomeza (remedial activities).`;
+    evaluation = `Abanyeshuri hafi ya bose bageze ku ntego y'isomo. Bashoboye gusobanura neza ${topicOrTitle} no gukora imyitozo bahawe. Abanyeshuri bake bagize ingorane bazongera gufashwa mu myitozo yo gukomeza.`;
   } else if (isFrench) {
-    keyCompetence = `Appliquer les compétences et concepts relatifs à "${topicOrTitle}" dans la résolution de problèmes du quotidien.`;
-    objectives = `À la fin de cette leçon, l'apprenant doit être capable de :\n` +
-      `1. Connaissances : Définir et expliquer clairement les notions de ${topicOrTitle}.\n` +
-      `2. Savoir-faire : Analyser et résoudre avec précision les activités liées à ${topicOrTitle}.\n` +
-      `3. Attitudes et valeurs : Faire preuve de collaboration, d'écoute active et de respect mutuel lors du travail en groupe.`;
+    keyCompetence = `Appliquer les compétences et concepts relatifs à « ${topicOrTitle} » dans la résolution de problèmes du quotidien.`;
+    objectives =
+      `Les apprenants seront capables de définir et d'expliquer clairement les notions liées à ${topicOrTitle}.\n` +
+      `Les apprenants seront capables d'analyser et de résoudre avec précision les activités liées à ${topicOrTitle}.\n` +
+      `Les apprenants seront capables de faire preuve de collaboration, d'écoute active et de respect mutuel lors du travail en groupe.`;
     materials = `Manuel de l'élève, tableau noir, craie, fiches pédagogiques illustrées, matériel concret.`;
     references = `Programme national CBC (REB / MINEDUC), Guide de l'enseignant et livre de l'élève.`;
     specialNeeds = `Les apprenants ayant des difficultés d'apprentissage bénéficient d'un soutien personnalisé et sont intégrés au sein de groupes hétérogènes.`;
     evaluation = `La majorité des apprenants ont atteint les objectifs pédagogiques. Ils ont participé activement aux activités sur ${topicOrTitle}. Une remédiation ciblée sera proposée aux élèves en difficulté.`;
   } else {
     keyCompetence = `Apply foundational concepts and skills related to "${topicOrTitle}" in practical situations and problem-solving scenarios.`;
-    objectives = `By the end of the lesson, learners will be able to:\n` +
-      `1. Knowledge & Understanding: Correctly define, describe, and explain key concepts of ${topicOrTitle}.\n` +
-      `2. Skills: Apply, analyze, and demonstrate the processes involved in ${topicOrTitle} through guided exercises.\n` +
-      `3. Attitudes & Values: Demonstrate curiosity, active collaboration, teamwork, and respect for diversity during pair and group activities.`;
+    objectives =
+      `Learners will be able to identify, describe, and explain the key concepts of ${topicOrTitle}.\n` +
+      `Learners will be able to apply and demonstrate the skills involved in ${topicOrTitle} through guided practice.\n` +
+      `Learners will be able to answer questions about ${topicOrTitle} accurately while collaborating respectfully with peers.`;
     materials = `Student's Book, chalkboard, chalk/markers, charts, illustrative diagrams, flashcards, and local concrete realia.`;
     references = `Rwanda Competence-Based Curriculum Syllabus (MINEDUC / REB), Teacher's Guide and Student's Textbooks.`;
     specialNeeds = `Learners with learning difficulties are assigned supportive peers in mixed-ability groups and receive scaffolded instructions from the teacher.`;
     evaluation = `The vast majority of learners achieved the lesson objectives by successfully completing the tasks on ${topicOrTitle}. Follow-up remedial support will be provided during the practice session.`;
   }
 
+  // Build stage-numbered activities (strictly single-language per subject, >= 8 distinct paired Development steps)
+  let introTeacher: string[];
+  let introLearner: string[];
+  let devTeacher: string[];
+  let devLearner: string[];
+  let concTeacher: string[];
+  let concLearner: string[];
+
+  if (isKinyarwanda) {
+    const sampleNote = isIkinyarwandaP2 ? ' (Icyitegererezo gishobora guhindurwa)' : '';
+    introTeacher = [
+      `Gusuhuza abanyeshuri no kugenzura isuku y'ishuri n'ubwitabire.`,
+      `Kubaza ibibazo byibutsa isomo riheruka bifitanye isano na ${topicOrTitle}.`,
+      `Kwerekana ishusho cyangwa ikarita igaragaza ${topicOrTitle} no gutangaza umutwe n'intego z'isomo.${sampleNote}`
+    ];
+    introLearner = [
+      `Gusubiza indamutso y'umwarimu no kwitegura gutangira isomo.`,
+      `Gusubiza mu magambo ibibazo byibutsa isomo ryashize.`,
+      `Kwitegereza ibikoresho byerekanwe no kuvuga icyo babona ku nsanganyamatsiko ya ${topicOrTitle}.`
+    ];
+
+    if (isAssessmentTopic) {
+      devTeacher = [
+        `Gusobanurira abanyeshuri intego n'amabwiriza y'isuzuma rya ${topicOrTitle}.`,
+        `Kwereka abanyeshuri uburyo bwo gukora buri mwitozo akoresheje urugero rumwe ku kibaho.`,
+        `Gutanga impapuro cyangwa kugaragaza ibibazo byo gusoma, kwandika no kumva byateguwe.`,
+        `Kubaza ibibazo bisuzuma ko buri munyeshuri yumvise neza amabwiriza mbere yo gutangira.`,
+        `Kugenzura ko abanyeshuri bose bakora ku giti cyabo nta kwigana no guha ubufasha abafite ibibazo byihariye.`,
+        `Gukusanya imyitozo yakozwe cyangwa gutoza abanyeshuri gusuzumirana ibisubizo mu matsinda.`,
+        `Gukosora ibibazo ku kibaho asobanura ibisubizo bikwiye kuri buri gice cy'isuzuma.`,
+        `Gutanga amanota, ibitekerezo byubaka no gutegura imyitozo y'ubufasha ku bagize ingorane.`
+      ];
+      devLearner = [
+        `Gutega amatwi amabwiriza y'isuzuma ryerekeye ${topicOrTitle}.`,
+        `Gukurikirana urugero umwarimu yerekanye ku kibaho no kumenya uko basubiza.`,
+        `Kwakira ibibazo by'isuzuma no kubisoma bitonze.`,
+        `Kubaza ikibazo cyo gusobanuza ahantu batasobanukiwe neza mbere yo gutangira.`,
+        `Gukora imyitozo yose ku giti cyabo bagaragaza ubumenyi bize mu mutwe.`,
+        `Gusangira cyangwa gusuzumana ibisubizo na bagenzi babo bakurikije amabwiriza.`,
+        `Gukurikirana ikosora ku kibaho no gukosora amakosa mu makaye yabo.`,
+        `Kwakira inama z'umwarimu no kwitoza ku bibazo byabagoye.`
+      ];
+    } else if (isRwPhonicsTopic) {
+      const levelPractice = isIkinyarwandaP1
+        ? `Gutoza abanyeshuri kwandika ${phonicsSound} mu kirere, ku meza no mu makaye bafata ikaramu neza.`
+        : `Gutoza abanyeshuri kwandika neza amagambo n'interuro ngufi birimo ${phonicsSound} mu makaye yabo.`;
+      devTeacher = [
+        `Kwereka abanyeshuri amakarita n'ishusho irimo ijwi ${phonicsSound} no kurivuga neza inshuro nyinshi.`,
+        `Kwandika ${phonicsSound} mu nyuguti nto n'inkuru ku kibaho asobanura uko gisomwa n'uko cyandikwa.`,
+        `Kwerekana uko ${phonicsSound} gihuza n'inyajwi cyangwa kigakora imigemo n'amagambo y'umwimerere.`,
+        `Kubaza abanyeshuri ibibazo bibafasha gutahura amagambo basanzwe bazi arimo ${phonicsSound}.`,
+        `Kwereka abanyeshuri uko bakora umwitozo wo gutandukanya no gusoma imigemo irimo ${phonicsSound}.`,
+        `Gushyira abanyeshuri mu matsinda cyangwa babiri babiri, abaha amakarita yo gukora no gusoma amagambo.`,
+        `${levelPractice} Kuzenguruka agenzura kandi afasha abafite intege nke.`,
+        `Gusaba abanyeshuri gusoma ibyo bakoze ku kibaho, gukosora amakosa no gutanga ibitekerezo bishimira umuhate wabo.`
+      ];
+      devLearner = [
+        `Kwitegereza ishusho n'amakarita no gutega amatwi uko umwarimu avuga ${phonicsSound}.`,
+        `Gusubiramo uko ${phonicsSound} kivugwa no kwitegereza imiterere y'inyuguti ku kibaho.`,
+        `Gusoma imigemo n'amagambo birimo ${phonicsSound} hamwe n'umwarimu mu ijwi riranguruye.`,
+        `Gusubiza ibibazo batanga ingero z'andi magambo bazi arimo ${phonicsSound}.`,
+        `Gukurikirana urugero rw'umwitozo no gutahura ${phonicsSound} mu magambo yatanzwe.`,
+        `Gufatanya mu matsinda cyangwa babiri babiri bapanga amakarita bagasoma amagambo arimo ${phonicsSound}.`,
+        `Kwandika ${phonicsSound}, imigemo n'amagambo cyangwa interuro mu makaye yabo bita ku mukono mwiza.`,
+        `Gusomera ishuri ibyo bagezeho, gusubiza ibibazo no gukosora aho bibeshye.`
+      ];
+    } else {
+      devTeacher = [
+        `Gutangiza ikiganiro cyaguye kigaragaza ingingo nyamukuru za ${topicOrTitle}.`,
+        `Gusobanura ibikubiye mu isomo akoresheje ingero zifatika zijyanye n'ubuzima bw'abanyeshuri.`,
+        `Kwereka abanyeshuri ibikoresho by'isomo, ibishushanyo cyangwa umwandiko ufite aho uhuriye na ${topicOrTitle}.`,
+        `Kubaza ibibazo biyobora abanyeshuri mu gusesengura no gusobanukirwa ${topicOrTitle}.`,
+        `Kwerekana ku kibaho uko umwitozo cyangwa igikorwa giteganyijwe gikorwa neza.`,
+        `Gushyira abanyeshuri mu matsinda mato adaheza no gutanga amabwiriza asobanutse kuri buri tsinda.`,
+        `Kuyobora abanyeshuri mu myitozo ngiro azenguruka mu matsinda afasha abakeneye ubufasha bwihariye.`,
+        `Kugenzura imyumvire y'abanyeshuri, gukosora ibisubizo ku kibaho no gutanga ibitekerezo byubaka.`
+      ];
+      devLearner = [
+        `Gutega amatwi bitonze no kwinjira mu kiganiro kuri ${topicOrTitle}.`,
+        `Gukurikirana ibisobanuro n'ingero zatanzwe no kubaza aho bidasobanutse.`,
+        `Kwitegereza ibikoresho, ibishushanyo cyangwa umwandiko werekanwe n'umwarimu.`,
+        `Gutekereza no gusubiza ibibazo biyobora isomo bakoresheje ubumenyi bafite.`,
+        `Kureba neza uko umwitozo ukorwa no kwandika ingero z'ingenzi mu makaye yabo.`,
+        `Kujya mu matsinda no gukorana na bagenzi babo kungurana ibitekerezo mu bwubahane.`,
+        `Gukora imyitozo ngiro bahawe no kugaragaza ibyo bagezeho ku mpapuro cyangwa ku kibaho.`,
+        `Gusangiza ishuri ibisubizo byabo, gusubiza ibibazo by'isuzuma no gukosora amakosa.`
+      ];
+    }
+
+    concTeacher = [
+      `Guhuza ibyavuye mu matsinda no gufasha abanyeshuri kuvuga incamake ya ${topicOrTitle}.`,
+      `Gutanga isuzuma rigufi ryo mu magambo cyangwa ryo kwandika risuzuma intego z'isomo.`,
+      `Gutanga umukoro wo mu rugo usobanutse no gushima abanyeshuri bose bitwaye neza.`
+    ];
+    concLearner = [
+      `Kuvuga mu magambo yabo ingingo z'ingenzi bize kuri ${topicOrTitle}.`,
+      `Gukora isuzuma rigufi ku giti cyabo bagaragaza ko basobanukiwe.`,
+      `Kwandika umukoro wo mu rugo mu makaye yabo no kwitegura gusoza isomo.`
+    ];
+  } else if (isFrench) {
+    introTeacher = [
+      `Saluer les élèves, vérifier la présence et assurer un climat de classe propice.`,
+      `Poser des questions de révision liant la leçon précédente à « ${topicOrTitle} ».`,
+      `Présenter un support visuel d'accroche et annoncer clairement le titre et les objectifs.`
+    ];
+    introLearner = [
+      `Répondre aux salutations et se préparer activement pour la leçon.`,
+      `Répondre oralement aux questions de révision posées par l'enseignant.`,
+      `Observer le support présenté et exprimer leurs idées initiales sur « ${topicOrTitle} ».`
+    ];
+    devTeacher = [
+      `Introduire et démontrer la notion principale de « ${topicOrTitle} » au tableau.`,
+      `Expliquer les règles et idées essentielles à l'aide d'exemples concrets et progressifs.`,
+      `Présenter les supports pédagogiques (manuel, cartes illustrées, schémas ou textes).`,
+      `Poser des questions de guidage pour vérifier la compréhension et stimuler la réflexion.`,
+      `Démontrer étape par étape comment réaliser l'exercice attendu.`,
+      `Organiser les élèves en binômes ou petits groupes hétérogènes avec des consignes claires.`,
+      `Accompagner la pratique en circulant dans les groupes et en soutenant les élèves en difficulté.`,
+      `Inviter les groupes à présenter leurs résultats, corriger collectivement et donner un feedback constructif.`
+    ];
+    devLearner = [
+      `Observer attentivement la démonstration initiale de « ${topicOrTitle} ».`,
+      `Écouter les explications, noter les exemples clés et poser des questions de clarification.`,
+      `Examiner les documents, images ou matériels distribués par l'enseignant.`,
+      `Réfléchir et répondre aux questions de guidage en mobilisant leurs connaissances.`,
+      `Suivre le modèle présenté pour comprendre les attentes de la tâche.`,
+      `Échanger des idées et coopérer avec leurs pairs en binômes ou en petits groupes.`,
+      `Réaliser les exercices pratiques dans leurs cahiers avec soin et exactitude.`,
+      `Présenter leurs réponses à la classe, comparer les résultats et corriger leurs erreurs.`
+    ];
+    concTeacher = [
+      `Synthétiser les points essentiels de « ${topicOrTitle} » avec la participation de la classe.`,
+      `Administrer une courte évaluation formative orale ou écrite.`,
+      `Donner un devoir à domicile pertinent et féliciter les apprenants pour leurs efforts.`
+    ];
+    concLearner = [
+      `Résumer les apprentissages essentiels avec leurs propres mots.`,
+      `Compléter individuellement la question ou l'exercice d'évaluation rapide.`,
+      `Noter le devoir à domicile dans leurs cahiers.`
+    ];
+  } else {
+    // Pure English (subject-tailored: Assessment, Math, Science, English Literacy, General)
+    introTeacher = [
+      `Greet learners warmly, check attendance, and ensure classroom readiness.`,
+      `Ask quick review questions connecting the previous lesson to "${topicOrTitle}".`,
+      `Display a visual prompt or ask an engaging opening question to introduce "${topicOrTitle}" and share the lesson objectives.`
+    ];
+    introLearner = [
+      `Respond to the greeting and get learning materials ready.`,
+      `Recall and answer review questions about the previous lesson.`,
+      `Observe the opening prompt and share prior ideas related to "${topicOrTitle}".`
+    ];
+
+    if (isAssessmentTopic) {
+      devTeacher = [
+        `Explain the purpose, timing, and clear instructions for the "${topicOrTitle}" tasks.`,
+        `Model one sample item on the chalkboard to show how responses should be structured.`,
+        `Distribute assessment papers or display the reading, writing, and comprehension questions clearly.`,
+        `Ask quick checking questions to ensure every learner understands the instructions before starting.`,
+        `Supervise learners working independently and provide quiet accommodations for learners with special needs.`,
+        `Collect completed work or guide structured peer-checking where appropriate.`,
+        `Review each question on the chalkboard, explaining correct answers and common misconceptions.`,
+        `Record performance notes, offer constructive feedback, and assign targeted follow-up support.`
+      ];
+      devLearner = [
+        `Listen carefully to the purpose and instructions for "${topicOrTitle}".`,
+        `Follow the sample demonstration on the chalkboard to see how to answer correctly.`,
+        `Read each assessment question calmly and carefully before writing.`,
+        `Ask clarifying questions about instructions if anything is unclear.`,
+        `Complete the assessment tasks independently to demonstrate unit mastery.`,
+        `Submit work or take part in guided peer-checking according to instructions.`,
+        `Follow the chalkboard review and correct any errors in their notebooks.`,
+        `Note teacher feedback and practise areas that need extra improvement.`
+      ];
+    } else if (isMathSubject) {
+      devTeacher = [
+        `Introduce the key mathematical concept and vocabulary for "${topicOrTitle}" using concrete objects or diagrams.`,
+        `Work through two step-by-step examples on the chalkboard, explaining the reasoning at each stage.`,
+        `Present number cards, charts, or visual aids demonstrating patterns and strategies for "${topicOrTitle}".`,
+        `Ask guiding questions to help learners identify the rule, operation, or problem-solving steps.`,
+        `Demonstrate how to check an answer for accuracy and avoid common calculation errors.`,
+        `Organize learners into mixed-ability pairs or small groups to solve real-life word problems.`,
+        `Circulate during guided practice, checking notebook work and scaffolding struggling learners.`,
+        `Invite learners to show their solutions on the chalkboard, compare methods, and give constructive feedback.`
+      ];
+      devLearner = [
+        `Observe the concrete objects or visual diagrams introducing "${topicOrTitle}".`,
+        `Follow the worked examples on the chalkboard and copy key steps into notebooks.`,
+        `Examine the charts or number cards to notice patterns and relationships.`,
+        `Answer guiding questions by explaining the rule or strategy in their own words.`,
+        `Practise checking sample solutions to spot and correct possible mistakes.`,
+        `Work in pairs or small groups to discuss and solve assigned word problems.`,
+        `Complete individual practice exercises accurately showing all working steps.`,
+        `Present solutions on the chalkboard, compare approaches with peers, and revise errors.`
+      ];
+    } else if (isScienceSubject) {
+      devTeacher = [
+        `Introduce "${topicOrTitle}" using a real-world phenomenon, specimen, or simple demonstration.`,
+        `Explain the key scientific terms, principles, and safety reminders using clear examples.`,
+        `Present charts, diagrams, or simple locally available materials for hands-on observation.`,
+        `Ask prediction and guiding questions encouraging learners to form simple hypotheses.`,
+        `Demonstrate the investigation or labelling procedure step by step.`,
+        `Organize learners into small cooperative groups to observe, test, or sort the materials.`,
+        `Move between groups to monitor safe handling, guide inquiry, and support learners recording results.`,
+        `Lead group presentations, clarify scientific conclusions, and provide accurate feedback.`
+      ];
+      devLearner = [
+        `Observe the demonstration or specimen carefully as "${topicOrTitle}" is introduced.`,
+        `Listen to explanations, note key scientific terms, and follow safety guidelines.`,
+        `Inspect the charts, diagrams, or hands-on materials provided to their table.`,
+        `Respond to prediction questions and share hypotheses with the class.`,
+        `Watch the step-by-step procedure to understand what to observe and record.`,
+        `Collaborate in small groups to carry out observations, sorting, or simple tests.`,
+        `Record observations, labelled drawings, or findings neatly in their notebooks.`,
+        `Present group conclusions, answer follow-up questions, and refine their notes from feedback.`
+      ];
+    } else if (subjectLower.includes('english') && isLowerPrimary) {
+      devTeacher = [
+        `Introduce the target vocabulary, sounds, or expressions for "${topicOrTitle}" using flashcards and clear pronunciation.`,
+        `Model correct speaking, reading, or sentence patterns through short, age-appropriate examples.`,
+        `Show pictures, word cards, or textbook illustrations connected to "${topicOrTitle}".`,
+        `Ask simple oral questions to check that learners understand the meaning of new words and pictures.`,
+        `Demonstrate how to read aloud or complete a short matching and writing activity on the board.`,
+        `Pair learners for interactive speaking, repetition, or picture-word matching practice.`,
+        `Guide small groups through hands-on reading or writing tasks while supporting slower learners.`,
+        `Call on volunteers to share answers, read aloud, and receive encouraging corrective feedback.`
+      ];
+      devLearner = [
+        `Look at the flashcards and listen carefully to the pronunciation of new words for "${topicOrTitle}".`,
+        `Repeat target sounds, words, and short sentences aloud after the teacher.`,
+        `Observe the pictures and textbook illustrations to connect words with meaning.`,
+        `Answer simple oral questions by pointing to pictures or naming objects.`,
+        `Watch the board demonstration to understand how to match, trace, or write the task.`,
+        `Practise speaking, repeating, and matching words with a partner in pairs.`,
+        `Complete short guided reading or writing exercises neatly in their notebooks.`,
+        `Share answers, read aloud for the class, and correct mistakes with teacher support.`
+      ];
+    } else {
+      devTeacher = [
+        `Introduce and demonstrate the main concept and key vocabulary for "${topicOrTitle}".`,
+        `Explain the topic step by step using clear, realistic examples suited to the learners' grade.`,
+        `Present teaching and learning materials such as textbooks, flashcards, charts, or visual prompts.`,
+        `Ask open-ended guiding questions to deepen comprehension and encourage active thinking.`,
+        `Model the expected reading, writing, speaking, or problem-solving task on the chalkboard.`,
+        `Organize learners into mixed-ability pairs or small groups with clearly defined roles.`,
+        `Circulate around the room to guide practical exercises, monitor participation, and support struggling learners.`,
+        `Invite learners or groups to present their findings, check understanding, and give constructive feedback.`
+      ];
+      devLearner = [
+        `Observe the demonstration and note the key ideas and vocabulary of "${topicOrTitle}".`,
+        `Listen actively to the teacher's examples and ask questions where clarification is needed.`,
+        `Examine the textbooks, charts, flashcards, or visual prompts presented.`,
+        `Respond thoughtfully to guiding questions using prior knowledge and evidence from the lesson.`,
+        `Follow the chalkboard model carefully to understand the steps of the expected task.`,
+        `Discuss ideas cooperatively and take turns during pair or small-group activities.`,
+        `Complete the assigned practical exercises independently or with group members.`,
+        `Present answers to the class, listen to peer feedback, and make corrections in their notebooks.`
+      ];
+    }
+
+    concTeacher = [
+      `Guide learners to summarize the key takeaways of "${topicOrTitle}" in their own words.`,
+      `Administer a brief formative exit check (oral questions or short written item) to verify objectives.`,
+      `Assign clear, manageable homework and commend learners for active participation.`
+    ];
+    concLearner = [
+      `Share a brief summary of what they learned about "${topicOrTitle}".`,
+      `Answer the quick formative check questions independently.`,
+      `Copy the homework task into their notebooks and tidy up materials.`
+    ];
+  }
+
   // Construct EXACTLY 3 fixed CBC Learning Stages: Introduction, Development, Conclusion
-  // Note: Generic Competences & Cross-Cutting Issues are populated automatically in the shared 4th column.
+  // Note: Teacher's Activities & Learners' Activities each start from number 1 within every stage.
   const stages: LessonStage[] = [
     {
       id: `stage-introduction-${Date.now()}`,
       stageKey: 'introduction',
-      stageName: getFixedStageLabel('introduction', isKinyarwanda ? 'rw' : isFrench ? 'fr' : 'en'),
+      stageName: getFixedStageLabel('introduction', lessonLang),
       duration: `${introTime} min`,
-      teacherActivities: isKinyarwanda
-        ? `• Gusuhuza abanyeshuri no kugenzura isuku n'ubwitabire.\n• Kubaza ibibazo byibutsa isomo ryashize rihuye n'iri ry'uyu munsi.\n• Gutangiza ikiganiro gishishikaza abanyeshuri kuri ${topicOrTitle} no gutangaza intego z'isomo.`
+      teacherActivities: formatNumbered(introTeacher),
+      learnerActivities: formatNumbered(introLearner),
+      materials: isKinyarwanda
+        ? isIkinyarwandaP2 || isIkinyarwandaP1
+          ? 'Amakarita, ibishushanyo, ikibaho'
+          : 'Ikibaho, ibishushanyo, ibikoresho bifatika'
         : isFrench
-        ? `• Saluer les élèves, vérifier la présence et organiser la classe.\n• Réviser les prérequis en posant des questions stimulantes sur les leçons antérieures.\n• Présenter l'accroche pédagogique et les objectifs de la leçon sur ${topicOrTitle}.`
-        : `• Greet learners, check attendance and classroom readiness.\n• Elicit prerequisite knowledge through targeted oral questions connecting to previous work.\n• Present an engaging hook or real-life question introducing "${topicOrTitle}" and clearly share the lesson objectives.`,
-      learnerActivities: isKinyarwanda
-        ? `• Gutega amatwi no gusubiza ibibazo by'umwarimu.\n• Kugaragaza ibyo basanzwe bazi ku isomo no kwandika umutwe w'isomo mu makaye.`
+          ? 'Tableau noir, cartes illustrées'
+          : 'Chalkboard, visual prompts, realia',
+      assessment: isKinyarwanda
+        ? 'Ibibazo byo mu magambo'
         : isFrench
-        ? `• Écouter attentivement et répondre aux questions de révision.\n• Exprimer leurs idées préalables et noter le titre de la leçon dans leurs cahiers.`
-        : `• Listen attentively and actively respond to introductory review questions.\n• Brainstorm initial ideas about the topic and write down the lesson title in their notebooks.`,
-      materials: 'Chalkboard, realia',
-      assessment: 'Oral questions & diagnostic check'
+          ? 'Questions orales diagnostiques'
+          : 'Oral questions & diagnostic check'
     },
     {
       id: `stage-development-${Date.now()}`,
       stageKey: 'development',
-      stageName: getFixedStageLabel('development', isKinyarwanda ? 'rw' : isFrench ? 'fr' : 'en'),
+      stageName: getFixedStageLabel('development', lessonLang),
       duration: `${devTime} min`,
-      teacherActivities: isKinyarwanda
-        ? `• Gushyira abanyeshuri mu matsinda akwiriye kandi adaheza.\n• Guha buri tsinda umukoro n'ibikoresho byo gukoresha kuri ${topicOrTitle}.\n• Kuzenguruka mu matsinda afasha abafite ibibazo no gutanga amabwiriza asobanutse.\n• Guha amatsinda umwanya wo kugaragaza ibyo bagezeho ku kibaho.`
+      teacherActivities: formatNumbered(devTeacher),
+      learnerActivities: formatNumbered(devLearner),
+      materials: isKinyarwanda
+        ? isIkinyarwandaP2
+          ? "Igitabo cy'umunyeshuri (P2), amakarita y'imigemo, amakaye"
+          : "Igitabo cy'umunyeshuri, amakarita, ikibaho, amakaye"
         : isFrench
-        ? `• Répartir les élèves en groupes de travail hétérogènes et inclusifs.\n• Distribuer les consignes et matériels nécessaires à l'étude de ${topicOrTitle}.\n• Circuler parmi les groupes pour guider, faciliter et encourager la recherche autonome.\n• Inviter les représentants de chaque groupe à présenter leurs résultats au tableau.`
-        : `• Organize learners into heterogeneous, gender-balanced small groups.\n• Assign guided discovery tasks and hands-on materials relating to "${topicOrTitle}".\n• Facilitate learning by circulating among groups, posing guiding questions, and scaffolding struggling learners.\n• Invite group representatives to present findings on the chalkboard and encourage peer feedback.`,
-      learnerActivities: isKinyarwanda
-        ? `• Gukorera hamwe mu matsinda, kungurana ibitekerezo no gukora imyitozo bahawe.\n• Kwandika imyanzuro ku mpapuro cyangwa ku kibaho.\n• Kubaza ibibazo no gutanga ibitekerezo byubaka kuri bagenzi babo.`
+          ? "Manuel de l'élève, fiches, cahiers"
+          : "Student's Book, charts, worksheets, notebooks",
+      assessment: isKinyarwanda
+        ? isAssessmentTopic
+          ? "Ikosora ry'isuzuma n'ubusesenguzi bw'ibisubizo"
+          : "Ikurikirana ry'imyitozo mu matsinda no gusoma cyangwa kwandika"
         : isFrench
-        ? `• Travailler en coopération, échanger des arguments et résoudre les exercices proposés.\n• Noter les synthèses et présenter les conclusions au tableau.\n• Échanger avec les autres groupes et poser des questions de clarification.`
-        : `• Collaborate within groups, discuss observations, and solve the assigned tasks.\n• Record synthesis notes and present solutions on the chalkboard.\n• Engage in constructive peer discussion and formulate clarifying questions.`,
-      materials: 'Student Book, charts, worksheets',
-      assessment: 'Observation of group work, presentation evaluation'
+          ? 'Observation du travail de groupe et présentation'
+          : 'Observation of pair/group work, presentation & accuracy check'
     },
     {
       id: `stage-conclusion-${Date.now()}`,
       stageKey: 'conclusion',
-      stageName: getFixedStageLabel('conclusion', isKinyarwanda ? 'rw' : isFrench ? 'fr' : 'en'),
+      stageName: getFixedStageLabel('conclusion', lessonLang),
       duration: `${concTime} min`,
-      teacherActivities: isKinyarwanda
-        ? `• Guhuza imyanzuro n'abanyeshuri no gutanga incamake y'ingenzi kuri ${topicOrTitle}.\n• Gutanga isuzuma rigufi (exit ticket / imyitozo ngiro).\n• Gutanga umukoro wo gukorera mu rugo no gushima abanyeshuri bose bitwaye neza.`
+      teacherActivities: formatNumbered(concTeacher),
+      learnerActivities: formatNumbered(concLearner),
+      materials: isKinyarwanda ? 'Ikibaho, amakaye' : isFrench ? 'Tableau noir, cahiers' : 'Chalkboard, notebooks',
+      assessment: isKinyarwanda
+        ? "Isuzuma rigufi n'umukoro wo mu rugo"
         : isFrench
-        ? `• Synthétiser les notions clés avec la participation active de la classe.\n• Administrer une évaluation formative rapide (questions de vérification).\n• Donner des devoirs à domicile et féliciter les apprenants pour leurs efforts.`
-        : `• Synthesize the main takeaways of the lesson with active learner participation.\n• Administer a formative assessment (quick exit check / oral questions on ${topicOrTitle}).\n• Assign homework/practice tasks from the curriculum textbook and commend learners for active engagement.`,
-      learnerActivities: isKinyarwanda
-        ? `• Gutanga incamake y'ibyo bize mu magambo yabo bwite.\n• Gukora isuzuma rigufi ku mpapuro cyangwa mu makaye.\n• Kwandika umukoro wo mu rugo.`
-        : isFrench
-        ? `• Résumer les points essentiels avec leurs propres mots.\n• Compléter individuellement l'évaluation formative.\n• Noter les devoirs dans le journal de classe.`
-        : `• Summarize key learning points in their own words.\n• Individually answer the formative assessment questions.\n• Record homework tasks and learning goals for the next session.`,
-      materials: 'Chalkboard, notebooks',
-      assessment: 'Formative exit questions & homework'
+          ? 'Évaluation formative et devoirs'
+          : 'Formative exit questions & homework'
     }
   ];
 
@@ -996,9 +1338,9 @@ export function generateCbcLessonPlanOutline(options: GenerateOptions): Partial<
     unitTopic: unitTopic || topicOrTitle,
     duration,
     term,
-    educationLevel,
+    educationLevel: educationLevel ? '' : '',
     keyUnitCompetence: keyCompetence,
-    learningObjectives: objectives,
+    learningObjectives: stripObjectiveNumbering(objectives),
     teachingMaterials: materials,
     references,
     specialNeedsLearners: specialNeeds,
@@ -1551,9 +1893,164 @@ export const normalizeCurriculumTermKey = (term?: string): string => {
   return t;
 };
 
+export const ALL_RWANDA_GRADES = [
+  'P1', 'P2', 'P3', 'P4', 'P5', 'P6',
+  'S1', 'S2', 'S3', 'S4', 'S5', 'S6'
+] as const;
+
+export type RwandaGrade = (typeof ALL_RWANDA_GRADES)[number];
+
+const LOWER_PRIMARY_SUBJECTS: ReadonlyArray<string> = [
+  'Ikinyarwanda',
+  'English',
+  'French',
+  'Mathematics',
+  'Science and Elementary Technology (SET)',
+  'Social and Religious Studies',
+  'Creative Arts',
+  'Physical Education and Sports (PES)'
+];
+
+const UPPER_PRIMARY_SUBJECTS: ReadonlyArray<string> = [
+  'Ikinyarwanda',
+  'English',
+  'French',
+  'Mathematics',
+  'Science and Elementary Technology (SET)',
+  'Social and Religious Studies',
+  'Creative Arts',
+  'Physical Education and Sports (PES)'
+];
+
+const LOWER_SECONDARY_SUBJECTS: ReadonlyArray<string> = [
+  'Mathematics',
+  'English',
+  'Ikinyarwanda',
+  'French',
+  'Kiswahili',
+  'Literature in English',
+  'Physics',
+  'Chemistry',
+  'Biology and Health Sciences',
+  'Geography and Environment',
+  'History and Citizenship',
+  'Entrepreneurship',
+  'Information and Communication Technology (ICT)',
+  'Religion and Ethics',
+  'Physical Education and Sports (PES)',
+  'Music, Dance and Drama (MDD)',
+  'Fine Arts and Crafts',
+  'Home Sciences',
+  'Agriculture'
+];
+
+const UPPER_SECONDARY_SUBJECTS: ReadonlyArray<string> = [
+  'Mathematics',
+  'Subsidiary Mathematics',
+  'Physics',
+  'Chemistry',
+  'Biology',
+  'Computer Science',
+  'Economics',
+  'Geography',
+  'History',
+  'Literature in English',
+  'English',
+  'French',
+  'Kiswahili',
+  'Ikinyarwanda',
+  'Entrepreneurship',
+  'General Studies and Communication Skills',
+  'Information and Communication Technology (ICT)',
+  'Physical Education and Sports (PES)',
+  'Psychology',
+  'Philosophy',
+  'Sociology',
+  'Agriculture',
+  'Accounting',
+  'Religion and Ethics'
+];
+
 /**
- * Filters official curriculum units strictly by the teacher's selected Level, Class, Subject,
- * optional Academic Year, and optional Term (preserving baseline units with empty year/term).
+ * Verified official REB subject lists mapped directly to each grade P1–S6.
+ * Sources: REB eLearning platform (elearning.reb.rw), REB official website (reb.gov.rw),
+ * and NESA subject frameworks (nesa.gov.rw).
+ */
+export const OFFICIAL_REB_SUBJECTS_BY_GRADE: Readonly<Record<RwandaGrade, ReadonlyArray<string>>> = {
+  P1: LOWER_PRIMARY_SUBJECTS,
+  P2: LOWER_PRIMARY_SUBJECTS,
+  P3: LOWER_PRIMARY_SUBJECTS,
+  P4: UPPER_PRIMARY_SUBJECTS,
+  P5: UPPER_PRIMARY_SUBJECTS,
+  P6: UPPER_PRIMARY_SUBJECTS,
+  S1: LOWER_SECONDARY_SUBJECTS,
+  S2: LOWER_SECONDARY_SUBJECTS,
+  S3: LOWER_SECONDARY_SUBJECTS,
+  S4: UPPER_SECONDARY_SUBJECTS,
+  S5: UPPER_SECONDARY_SUBJECTS,
+  S6: UPPER_SECONDARY_SUBJECTS
+};
+
+export const ALL_OFFICIAL_REB_SUBJECTS: ReadonlyArray<string> = Array.from(
+  new Set([
+    ...LOWER_PRIMARY_SUBJECTS,
+    ...UPPER_PRIMARY_SUBJECTS,
+    ...LOWER_SECONDARY_SUBJECTS,
+    ...UPPER_SECONDARY_SUBJECTS
+  ])
+);
+
+/**
+ * Internal helper used strictly for backwards compatibility with Firestore
+ * curriculum_units rules that require an educationLevel string. Never shown in UI or exports.
+ */
+export const inferEducationLevelFromGrade = (classGrade?: string): 'Primary' | 'Secondary' | '' => {
+  const g = String(classGrade || '').trim().toUpperCase();
+  if (/^P[1-6]$/.test(g)) return 'Primary';
+  if (/^S[1-6]$/.test(g)) return 'Secondary';
+  return '';
+};
+
+export const getOfficialSubjectsForGrade = (classGrade?: string): string[] => {
+  const g = String(classGrade || '').trim().toUpperCase() as RwandaGrade;
+  if (g in OFFICIAL_REB_SUBJECTS_BY_GRADE) {
+    return [...OFFICIAL_REB_SUBJECTS_BY_GRADE[g]];
+  }
+  return [...ALL_OFFICIAL_REB_SUBJECTS];
+};
+
+export const subjectMatchesFilter = (unitSubject: string, filterSubject: string): boolean => {
+  const u = normFilterVal(unitSubject);
+  const f = normFilterVal(filterSubject);
+  if (!f) return true;
+  if (u === f) return true;
+  // Treat legacy "Ikinyarwanda P1" records as belonging to "Ikinyarwanda" when filtering by subject.
+  if (f === 'ikinyarwanda' && /^ikinyarwanda\s+p[1-6]$/.test(u)) return true;
+  if (u === 'ikinyarwanda' && /^ikinyarwanda\s+p[1-6]$/.test(f)) return true;
+  return false;
+};
+
+/**
+ * Removes leading numeric list prefixes (e.g. "1. ", "2) ", "• ", "- ") from objective lines
+ * so Instructional Objectives appear strictly as clean, unnumbered complete sentences.
+ */
+export const stripObjectiveNumbering = (text: string): string => {
+  if (!text) return '';
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) =>
+      line
+        .replace(/^\d+[.)]\s+/, '')
+        .replace(/^[-•*]\s+/, '')
+    )
+    .join('\n');
+};
+
+/**
+ * Filters official curriculum units strictly by the teacher's selected Class/Grade, Subject,
+ * optional Academic Year, optional Term, and optional internal educationLevel.
  */
 export const filterCurriculumUnits = (
   units: CurriculumUnit[],
@@ -1569,7 +2066,7 @@ export const filterCurriculumUnits = (
     units.filter((u) => {
       if (lvl && normFilterVal(u.educationLevel) !== lvl) return false;
       if (cls && normFilterVal(u.classGrade) !== cls) return false;
-      if (subj && normFilterVal(u.subject) !== subj) return false;
+      if (subj && !subjectMatchesFilter(u.subject, criteria.subject || '')) return false;
       if (yr && u.academicYear && normFilterVal(u.academicYear) !== yr) return false;
       if (tm && u.term && normalizeCurriculumTermKey(u.term) !== tm) return false;
       return true;
@@ -2095,12 +2592,245 @@ export const buildIkinyarwandaP1CurriculumUnits = (
   });
 };
 
+/**
+ * REB Ikinyarwanda P2 curriculum (Second Edition, 2023): Primary -> P2 -> Ikinyarwanda (8 Units, 46 Lessons, 8 Assessments).
+ * Supplementary section "Imyandiko y’inyongera" is exposed separately and is NOT a ninth unit.
+ * Uses deterministic IDs so importing more than once never creates duplicates.
+ * Strict accuracy rule: page numbers are stored ONLY where verified directly from indexed REB textbook pages (Unit 2: pp. 40, 43, 48, 51, 56).
+ * Direct PDF URL returned HTTP 502 during verification; unverified page numbers and supplementary titles are NOT invented.
+ */
+export interface CurriculumSupplementaryInfo {
+  title: string;
+  isSupplementaryOnly: true;
+  educationLevel: string;
+  classGrade: string;
+  subject: string;
+  edition: string;
+  sourceTitle: string;
+  sourcePdfUrl: string;
+  items: ReadonlyArray<{ title: string; page?: number }>;
+  unverifiedNotes: ReadonlyArray<string>;
+}
+
+export const IKINYARWANDA_P2_SUPPLEMENTARY_INFO: CurriculumSupplementaryInfo = {
+  title: 'Imyandiko y’inyongera',
+  isSupplementaryOnly: true,
+  educationLevel: 'Primary',
+  classGrade: 'P2',
+  subject: 'Ikinyarwanda',
+  edition: 'REB Second Edition, 2023',
+  sourceTitle: 'Ikinyarwanda – Igitabo cy’umunyeshuri, Umwaka wa kabiri w’amashuri abanza, Icapwa rya kabiri (2023)',
+  sourcePdfUrl: 'https://uat-coremis.reb.rw/pluginfile.php/11836/mod_resource/content/2/Ikinyarwanda%20P2.pdf?forcedownload=1',
+  items: [],
+  unverifiedNotes: [
+    'The official REB PDF download endpoint returned HTTP 502 during integration, so only indexed REB/textbook entries were imported without fabricating missing details.',
+    'Unit 2 (Inshingano z’abana) page numbers are verified (pp. 40, 43, 48, 51, 56). Page numbers for Units 1 and 3–8 remain unverified and are left blank.',
+    'Unit 1 may begin with a P1 review section ("Isubiramo") whose exact title/page was not verified.',
+    'Unit 4 assessment vocabulary referenced "zw" (kugeragezwa); whether "Igihekane zw/Zw" is a separate lesson heading in the 2023 edition was not verified.',
+    'Individual story/poem titles and page numbers inside "Imyandiko y’inyongera" were not verified and are not fabricated.'
+  ]
+};
+
+const IKINYARWANDA_P2_RAW_UNITS: ReadonlyArray<{
+  unitNo: number;
+  unitNumber: string;
+  unitTitle: string;
+  lessons: ReadonlyArray<{ title: string; page?: number }>;
+  assessment: { title: string; page?: number };
+}> = [
+  {
+    unitNo: 1,
+    unitNumber: 'Umutwe wa mbere',
+    unitTitle: 'Umuco w’amahoro',
+    lessons: [
+      { title: 'Igihekane ts/Ts' },
+      { title: 'Igihekane nz/Nz' },
+      { title: 'Igihekane rw/Rw' },
+      { title: 'Igihekane by/By' },
+      { title: 'Igihekane nt/Nt' },
+      { title: 'Igihekane mw/Mw' }
+    ],
+    assessment: { title: 'Isuzuma risoza umutwe wa mbere' }
+  },
+  {
+    unitNo: 2,
+    unitNumber: 'Umutwe wa kabiri',
+    unitTitle: 'Inshingano z’abana',
+    lessons: [
+      { title: 'Igihekane tw/Tw', page: 40 },
+      { title: 'Igihekane bw/Bw', page: 43 },
+      { title: 'Igihekane cy/Cy', page: 48 },
+      { title: 'Igihekane ry/Ry', page: 51 }
+    ],
+    assessment: { title: 'Isuzuma risoza umutwe wa kabiri', page: 56 }
+  },
+  {
+    unitNo: 3,
+    unitNumber: 'Umutwe wa gatatu',
+    unitTitle: 'Uburenganzira bw’abana',
+    lessons: [
+      { title: 'Igihekane my/My' },
+      { title: 'Igihekane nk/Nk' },
+      { title: 'Igihekane nj/Nj' },
+      { title: 'Igihekane mv/Mv' }
+    ],
+    assessment: { title: 'Isuzuma risoza umutwe wa gatatu' }
+  },
+  {
+    unitNo: 4,
+    unitNumber: 'Umutwe wa kane',
+    unitTitle: 'Imiyoborere myiza',
+    lessons: [
+      { title: 'Igihekane mp/Mp' },
+      { title: 'Igihekane pf/Pf' },
+      { title: 'Igihekane jy/Jy' },
+      { title: 'Igihekane nw/Nw' }
+    ],
+    assessment: { title: 'Isuzuma risoza umutwe wa kane' }
+  },
+  {
+    unitNo: 5,
+    unitNumber: 'Umutwe wa gatanu',
+    unitTitle: 'Isuku',
+    lessons: [
+      { title: 'Igihekane ns/Ns' },
+      { title: 'Igihekane mby/Mby' },
+      { title: 'Igihekane shy/Shy' },
+      { title: 'Igihekane nsh/Nsh' },
+      { title: 'Igihekane gw/Gw' },
+      { title: 'Igihekane jw/Jw' }
+    ],
+    assessment: { title: 'Isuzuma risoza umutwe wa gatanu' }
+  },
+  {
+    unitNo: 6,
+    unitNumber: 'Umutwe wa gatandatu',
+    unitTitle: 'Ikoranabuhanga n’itumanaho',
+    lessons: [
+      { title: 'Igihekane nny/Nny' },
+      { title: 'Igihekane nyw/Nyw' },
+      { title: 'Igihekane njy/Njy' },
+      { title: 'Igihekane ngw/Ngw' },
+      { title: 'Igihekane shw/Shw' }
+    ],
+    assessment: { title: 'Isuzuma risoza umutwe wa gatandatu' }
+  },
+  {
+    unitNo: 7,
+    unitNumber: 'Umutwe wa karindwi',
+    unitTitle: 'Iterambere',
+    lessons: [
+      { title: 'Igihekane nzw/Nzw' },
+      { title: 'Igihekane sw/Sw' },
+      { title: 'Igihekane hw/Hw' },
+      { title: 'Igihekane nsw/Nsw' },
+      { title: 'Igihekane tsw/Tsw' },
+      { title: 'Igihekane ntw/Ntw' },
+      { title: 'Igihekane ty/Ty' },
+      { title: 'Igihekane nkw/Nkw' },
+      { title: 'Igihekane py/Py' }
+    ],
+    assessment: { title: 'Isuzuma risoza umutwe wa karindwi' }
+  },
+  {
+    unitNo: 8,
+    unitNumber: 'Umutwe wa munani',
+    unitTitle: 'Ubuzima',
+    lessons: [
+      { title: 'Igihekane njw/Njw' },
+      { title: 'Igihekane dw/Dw' },
+      { title: 'Igihekane sy/Sy' },
+      { title: 'Igihekane fw/Fw' },
+      { title: 'Igihekane ndy/Ndy' },
+      { title: 'Igihekane cw/Cw' },
+      { title: 'Igihekane nshy/Nshy' },
+      { title: 'Igihekane nty/Nty' }
+    ],
+    assessment: { title: 'Isuzuma risoza umutwe wa munani' }
+  }
+];
+
+/**
+ * Verified textbook page references stored outside Firestore lesson objects
+ * so firestore.rules lesson schema stays strictly untouched.
+ */
+const IKINYARWANDA_P2_LESSON_PAGE_REFS: Readonly<Record<string, number>> = (() => {
+  const map: Record<string, number> = {};
+  for (const u of IKINYARWANDA_P2_RAW_UNITS) {
+    u.lessons.forEach((l, lIdx) => {
+      if (typeof l.page === 'number') {
+        map[`l-p2-rw-u${u.unitNo}-${lIdx + 1}`] = l.page;
+      }
+    });
+    if (typeof u.assessment.page === 'number') {
+      map[`l-p2-rw-u${u.unitNo}-assessment`] = u.assessment.page;
+    }
+  }
+  return map;
+})();
+
+export const getCurriculumLessonPageRef = (lessonId: string): number | undefined =>
+  lessonId ? IKINYARWANDA_P2_LESSON_PAGE_REFS[lessonId] : undefined;
+
+export const getIkinyarwandaP2SupplementaryInfo = (): CurriculumSupplementaryInfo =>
+  IKINYARWANDA_P2_SUPPLEMENTARY_INFO;
+
+export const isIkinyarwandaP2Unit = (
+  unit: Pick<CurriculumUnit, 'classGrade' | 'subject'>
+): boolean =>
+  unit.classGrade.trim().toUpperCase() === 'P2' &&
+  unit.subject.trim().toLowerCase() === 'ikinyarwanda';
+
+export const buildIkinyarwandaP2CurriculumUnits = (
+  actorEmail = 'twizerefelix90@gmail.com'
+): CurriculumUnit[] => {
+  const baselineCreatedAt = '2026-12-27T02:45:00.000Z';
+  return IKINYARWANDA_P2_RAW_UNITS.map((u, idx) => {
+    const unitId = `u-primary-p2-ikinyarwanda-unit-${u.unitNo}`;
+    const lessons: CurriculumLesson[] = [
+      ...u.lessons.map((lesson, lIdx) => ({
+        id: `l-p2-rw-u${u.unitNo}-${lIdx + 1}`,
+        lessonNumber: '',
+        lessonTitle: lesson.title,
+        order: lIdx,
+        entryType: 'lesson' as const
+      })),
+      {
+        id: `l-p2-rw-u${u.unitNo}-assessment`,
+        lessonNumber: '',
+        lessonTitle: u.assessment.title,
+        order: u.lessons.length,
+        entryType: 'assessment' as const
+      }
+    ];
+    return normalizeCurriculumUnit(
+      {
+        id: unitId,
+        educationLevel: 'Primary',
+        classGrade: 'P2',
+        subject: 'Ikinyarwanda',
+        academicYear: '',
+        term: '',
+        unitNumber: u.unitNumber,
+        unitTitle: u.unitTitle,
+        keyUnitCompetence: '',
+        order: idx,
+        lessons,
+        createdAt: baselineCreatedAt
+      },
+      actorEmail,
+      baselineCreatedAt
+    );
+  });
+};
+
 export const buildAllBaselineCurriculumUnits = (
   actorEmail = 'twizerefelix90@gmail.com'
 ): CurriculumUnit[] =>
   sortCurriculumUnits([
     ...buildP4EnglishCurriculumUnits(actorEmail),
-    ...buildIkinyarwandaP1CurriculumUnits(actorEmail)
+    ...buildIkinyarwandaP1CurriculumUnits(actorEmail),
+    ...buildIkinyarwandaP2CurriculumUnits(actorEmail)
   ]);
 
 const hasIkinyarwandaP1 = (units: CurriculumUnit[]): boolean =>
@@ -2109,6 +2839,9 @@ const hasIkinyarwandaP1 = (units: CurriculumUnit[]): boolean =>
       u.classGrade.trim().toUpperCase() === 'P1' &&
       u.subject.trim().toLowerCase() === 'ikinyarwanda p1'
   );
+
+const hasIkinyarwandaP2 = (units: CurriculumUnit[]): boolean =>
+  units.some((u) => isIkinyarwandaP2Unit(u));
 
 export interface CurriculumSnapshot {
   taxonomy: CurriculumTaxonomy;
@@ -2120,12 +2853,12 @@ export interface CurriculumSnapshot {
 const getBaselineCurriculumTaxonomy = (): CurriculumTaxonomy =>
   normalizeCurriculumTaxonomy(
     {
-      levels: ['Primary'],
-      classes: ['P1', 'P4'],
-      subjects: ['English', 'Ikinyarwanda P1'],
+      levels: ['Primary', 'Secondary'],
+      classes: [...ALL_RWANDA_GRADES],
+      subjects: [...ALL_OFFICIAL_REB_SUBJECTS, 'Ikinyarwanda P1'],
       academicYears: [],
       terms: [],
-      updatedAt: '2026-12-26T04:20:00.000Z',
+      updatedAt: '2026-12-27T04:15:00.000Z',
       updatedBy: 'twizerefelix90@gmail.com'
     },
     'twizerefelix90@gmail.com'
@@ -2177,11 +2910,15 @@ export const loadCurriculumSnapshot = async (): Promise<CurriculumSnapshot> => {
       ? normalizeCurriculumTaxonomy(taxSnap.data() as Partial<CurriculumTaxonomy>)
       : mergeUnitsIntoTaxonomy(createEmptyCurriculumTaxonomy(), items);
 
-    if (!hasIkinyarwandaP1(items)) {
-      const rwP1Units = buildIkinyarwandaP1CurriculumUnits();
+    const missingBaselines: CurriculumUnit[] = [
+      ...(!hasIkinyarwandaP1(items) ? buildIkinyarwandaP1CurriculumUnits() : []),
+      ...(!hasIkinyarwandaP2(items) ? buildIkinyarwandaP2CurriculumUnits() : [])
+    ];
+
+    if (missingBaselines.length > 0) {
       return {
-        taxonomy: mergeUnitsIntoTaxonomy(baseTaxFromSnap, rwP1Units),
-        units: sortCurriculumUnits([...items, ...rwP1Units]),
+        taxonomy: mergeUnitsIntoTaxonomy(baseTaxFromSnap, missingBaselines),
+        units: sortCurriculumUnits([...items, ...missingBaselines]),
         source: 'firestore'
       };
     }
@@ -2241,9 +2978,17 @@ export const saveCurriculumUnit = async (
   if (!db) {
     throw new Error('Firebase Firestore is not initialized. Please check your connection.');
   }
-  const normalized = normalizeCurriculumUnit(unit, actorEmail, existingCreatedAt);
-  if (!normalized.educationLevel || !normalized.classGrade || !normalized.subject || !normalized.unitTitle) {
-    throw new Error('Education Level, Class, Subject, and Unit Title are required.');
+  const inferredLevel = unit.educationLevel?.trim() || inferEducationLevelFromGrade(unit.classGrade);
+  const normalized = normalizeCurriculumUnit(
+    { ...unit, educationLevel: inferredLevel },
+    actorEmail,
+    existingCreatedAt
+  );
+  if (!normalized.classGrade || !normalized.subject || !normalized.unitTitle) {
+    throw new Error('Class/Grade, Subject, and Unit Title are required.');
+  }
+  if (!normalized.educationLevel) {
+    normalized.educationLevel = inferEducationLevelFromGrade(normalized.classGrade) || 'Primary';
   }
   const { doc, setDoc } = await import('firebase/firestore');
   await setDoc(doc(db, CURRICULUM_UNITS_COLLECTION, normalized.id), normalized);

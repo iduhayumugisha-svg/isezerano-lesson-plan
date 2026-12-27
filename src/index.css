@@ -431,8 +431,8 @@
   /* Document Typography for Rwanda CBC */
   .rwanda-cbc-document {
     font-family: 'Times New Roman', Times, Georgia, serif !important;
-    font-size: 7pt !important;
-    line-height: 1.12 !important;
+    font-size: 7.5pt !important;
+    line-height: 1.18 !important;
     color: #000000 !important;
     background: #ffffff !important;
     width: 100% !important;
@@ -448,15 +448,35 @@
     width: 100% !important;
     table-layout: fixed !important;
     page-break-inside: auto !important;
-    margin-bottom: 1mm !important;
+    margin-bottom: 0 !important;
+  }
+
+  .rwanda-cbc-document [data-testid^="lp-section-"] {
+    margin-bottom: 1.35mm !important;
+  }
+
+  .rwanda-cbc-document [data-testid="lp-section-activities_table"] {
+    margin-bottom: 1.85mm !important;
+  }
+
+  .rwanda-cbc-document [data-testid="lp-section-evaluation_table"] {
+    margin-top: 0 !important;
+    margin-bottom: 0 !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+  }
+
+  .rwanda-cbc-document [data-testid="lp-section-evaluation_table"] tbody tr:first-child td {
+    height: 16.4mm !important;
+    vertical-align: top !important;
   }
 
   .rwanda-cbc-document th,
   .rwanda-cbc-document td {
     border: 1px solid #000000 !important;
-    padding: 2px 3.5px !important;
-    font-size: 7pt !important;
-    line-height: 1.12 !important;
+    padding: 3.2px 4.5px !important;
+    font-size: 7.5pt !important;
+    line-height: 1.18 !important;
     word-break: break-word !important;
     overflow-wrap: break-word !important;
     hyphens: auto !important;
@@ -476,6 +496,11 @@
   .rwanda-cbc-document tr {
     page-break-inside: avoid !important;
     break-inside: avoid !important;
+  }
+
+  .rwanda-cbc-document tr[data-stage-row="development"] {
+    page-break-inside: auto !important;
+    break-inside: auto !important;
   }
 
   .print-page-break {

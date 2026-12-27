@@ -10,9 +10,14 @@ import { unzipSync, strFromU8 } from 'fflate';
 import {
   buildAllBaselineCurriculumUnits,
   buildIkinyarwandaP1CurriculumUnits,
+  buildIkinyarwandaP2CurriculumUnits,
   buildP4EnglishCurriculumUnits,
   createEmptyLessonPlan,
   filterCurriculumUnits,
+  generateCbcLessonPlanOutline,
+  getCurriculumLessonPageRef,
+  getIkinyarwandaP2SupplementaryInfo,
+  isIkinyarwandaP2Unit,
   normalizeCurriculumTermKey,
   sortCurriculumLessons,
   sortCurriculumUnits
@@ -152,13 +157,14 @@ async function run() {
   const p4Lessons = p4.reduce((acc, u) => acc + u.lessons.filter((l) => l.entryType !== 'assessment').length, 0);
   const p4Assess = p4.reduce((acc, u) => acc + u.lessons.filter((l) => l.entryType === 'assessment').length, 0);
   assert(
-    'P4 English baseline remains intact (10 units, 43 lessons, 10 assessments) alongside Ikinyarwanda P1',
+    'P4 English baseline remains intact (10 units, 43 lessons, 10 assessments) alongside Ikinyarwanda P1 and P2',
     p4Count === 10 &&
       p4Lessons === 43 &&
       p4Assess === 10 &&
-      combined.length === 19 &&
+      combined.length === 27 &&
       combined.some((u) => u.subject === 'English' && u.classGrade === 'P4') &&
-      combined.some((u) => u.subject === 'Ikinyarwanda P1' && u.classGrade === 'P1')
+      combined.some((u) => u.subject === 'Ikinyarwanda P1' && u.classGrade === 'P1') &&
+      combined.some((u) => u.subject === 'Ikinyarwanda' && u.classGrade === 'P2')
   );
 
   // Translation preserves Ikinyarwanda P1 titles verbatim when UI language is rw
@@ -361,13 +367,330 @@ async function run() {
       editorSrc.includes('curriculum-retry-translate-btn') &&
       editorSrc.includes('curriculum-translate-notice') &&
       editorSrc.includes('hasNarrowFilter') &&
-      editorSrc.includes('const fromTax = selLevel ? [] : curriculumTaxonomy.classes;') &&
-      editorSrc.includes('const fromTax = selLevel || selClass ? [] : curriculumTaxonomy.subjects;') &&
+      editorSrc.includes('ALL_RWANDA_GRADES') &&
+      editorSrc.includes('getOfficialSubjectsForGrade(') &&
+      !editorSrc.includes('cur-sel-level') &&
       !editorSrc.includes('|| curriculumUnits.find(')
   );
 
+  // ==================== IKINYARWANDA P2 (REB SECOND EDITION, 2023) ====================
+  const EXPECTED_P2: ReadonlyArray<{
+    unitNumber: string;
+    unitTitle: string;
+    lessons: ReadonlyArray<{ title: string; page?: number }>;
+    assessment: { title: string; page?: number };
+  }> = [
+    {
+      unitNumber: 'Umutwe wa mbere',
+      unitTitle: 'Umuco w’amahoro',
+      lessons: [
+        { title: 'Igihekane ts/Ts' },
+        { title: 'Igihekane nz/Nz' },
+        { title: 'Igihekane rw/Rw' },
+        { title: 'Igihekane by/By' },
+        { title: 'Igihekane nt/Nt' },
+        { title: 'Igihekane mw/Mw' }
+      ],
+      assessment: { title: 'Isuzuma risoza umutwe wa mbere' }
+    },
+    {
+      unitNumber: 'Umutwe wa kabiri',
+      unitTitle: 'Inshingano z’abana',
+      lessons: [
+        { title: 'Igihekane tw/Tw', page: 40 },
+        { title: 'Igihekane bw/Bw', page: 43 },
+        { title: 'Igihekane cy/Cy', page: 48 },
+        { title: 'Igihekane ry/Ry', page: 51 }
+      ],
+      assessment: { title: 'Isuzuma risoza umutwe wa kabiri', page: 56 }
+    },
+    {
+      unitNumber: 'Umutwe wa gatatu',
+      unitTitle: 'Uburenganzira bw’abana',
+      lessons: [
+        { title: 'Igihekane my/My' },
+        { title: 'Igihekane nk/Nk' },
+        { title: 'Igihekane nj/Nj' },
+        { title: 'Igihekane mv/Mv' }
+      ],
+      assessment: { title: 'Isuzuma risoza umutwe wa gatatu' }
+    },
+    {
+      unitNumber: 'Umutwe wa kane',
+      unitTitle: 'Imiyoborere myiza',
+      lessons: [
+        { title: 'Igihekane mp/Mp' },
+        { title: 'Igihekane pf/Pf' },
+        { title: 'Igihekane jy/Jy' },
+        { title: 'Igihekane nw/Nw' }
+      ],
+      assessment: { title: 'Isuzuma risoza umutwe wa kane' }
+    },
+    {
+      unitNumber: 'Umutwe wa gatanu',
+      unitTitle: 'Isuku',
+      lessons: [
+        { title: 'Igihekane ns/Ns' },
+        { title: 'Igihekane mby/Mby' },
+        { title: 'Igihekane shy/Shy' },
+        { title: 'Igihekane nsh/Nsh' },
+        { title: 'Igihekane gw/Gw' },
+        { title: 'Igihekane jw/Jw' }
+      ],
+      assessment: { title: 'Isuzuma risoza umutwe wa gatanu' }
+    },
+    {
+      unitNumber: 'Umutwe wa gatandatu',
+      unitTitle: 'Ikoranabuhanga n’itumanaho',
+      lessons: [
+        { title: 'Igihekane nny/Nny' },
+        { title: 'Igihekane nyw/Nyw' },
+        { title: 'Igihekane njy/Njy' },
+        { title: 'Igihekane ngw/Ngw' },
+        { title: 'Igihekane shw/Shw' }
+      ],
+      assessment: { title: 'Isuzuma risoza umutwe wa gatandatu' }
+    },
+    {
+      unitNumber: 'Umutwe wa karindwi',
+      unitTitle: 'Iterambere',
+      lessons: [
+        { title: 'Igihekane nzw/Nzw' },
+        { title: 'Igihekane sw/Sw' },
+        { title: 'Igihekane hw/Hw' },
+        { title: 'Igihekane nsw/Nsw' },
+        { title: 'Igihekane tsw/Tsw' },
+        { title: 'Igihekane ntw/Ntw' },
+        { title: 'Igihekane ty/Ty' },
+        { title: 'Igihekane nkw/Nkw' },
+        { title: 'Igihekane py/Py' }
+      ],
+      assessment: { title: 'Isuzuma risoza umutwe wa karindwi' }
+    },
+    {
+      unitNumber: 'Umutwe wa munani',
+      unitTitle: 'Ubuzima',
+      lessons: [
+        { title: 'Igihekane njw/Njw' },
+        { title: 'Igihekane dw/Dw' },
+        { title: 'Igihekane sy/Sy' },
+        { title: 'Igihekane fw/Fw' },
+        { title: 'Igihekane ndy/Ndy' },
+        { title: 'Igihekane cw/Cw' },
+        { title: 'Igihekane nshy/Nshy' },
+        { title: 'Igihekane nty/Nty' }
+      ],
+      assessment: { title: 'Isuzuma risoza umutwe wa munani' }
+    }
+  ];
+
+  const p2Units = sortCurriculumUnits(buildIkinyarwandaP2CurriculumUnits());
+  assert('Ikinyarwanda P2 has strictly 8 units (Imyandiko y’inyongera is not Unit 9)', p2Units.length === 8);
+
+  const p2LessonCount = p2Units.reduce(
+    (sum, u) => sum + u.lessons.filter((l) => l.entryType !== 'assessment').length,
+    0
+  );
+  const p2AssessCount = p2Units.reduce(
+    (sum, u) => sum + u.lessons.filter((l) => l.entryType === 'assessment').length,
+    0
+  );
+  assert(
+    'Ikinyarwanda P2 has exactly 46 lessons and 8 end-of-unit assessments',
+    p2LessonCount === 46 && p2AssessCount === 8,
+    `lessons=${p2LessonCount}, assessments=${p2AssessCount}`
+  );
+
+  // Validate every unit, lesson, assessment, Firestore-allowed keys, and verified page refs
+  const allowedLessonKeys = new Set(['id', 'lessonNumber', 'lessonTitle', 'order', 'entryType']);
+  const p2UnitIds = new Set<string>();
+  const p2LessonIds = new Set<string>();
+  for (let i = 0; i < EXPECTED_P2.length; i++) {
+    const exp = EXPECTED_P2[i];
+    const got = p2Units[i];
+    assert(
+      `P2 Unit ${i + 1} matches (${exp.unitNumber}: ${exp.unitTitle})`,
+      isIkinyarwandaP2Unit(got) &&
+        got.educationLevel === 'Primary' &&
+        got.classGrade === 'P2' &&
+        got.subject === 'Ikinyarwanda' &&
+        got.unitNumber === exp.unitNumber &&
+        got.unitTitle === exp.unitTitle &&
+        !p2UnitIds.has(got.id)
+    );
+    p2UnitIds.add(got.id);
+
+    const gotEntries = sortCurriculumLessons(got.lessons);
+    const allMatch =
+      gotEntries.length === exp.lessons.length + 1 &&
+      exp.lessons.every((el, lIdx) => {
+        const l = gotEntries[lIdx];
+        const keysOk = Object.keys(l).every((k) => allowedLessonKeys.has(k));
+        const pageOk = getCurriculumLessonPageRef(l.id) === el.page;
+        const ok =
+          keysOk &&
+          pageOk &&
+          l.entryType === 'lesson' &&
+          l.lessonTitle === el.title &&
+          !p2LessonIds.has(l.id);
+        p2LessonIds.add(l.id);
+        return ok;
+      }) &&
+      (() => {
+        const a = gotEntries[exp.lessons.length];
+        const keysOk = Object.keys(a).every((k) => allowedLessonKeys.has(k));
+        const pageOk = getCurriculumLessonPageRef(a.id) === exp.assessment.page;
+        const ok =
+          keysOk &&
+          pageOk &&
+          a.entryType === 'assessment' &&
+          a.lessonTitle === exp.assessment.title &&
+          !p2LessonIds.has(a.id);
+        p2LessonIds.add(a.id);
+        return ok;
+      })();
+    assert(`P2 Unit ${i + 1} lessons, assessment, Firestore schema, and verified page refs match`, allMatch);
+  }
+
+  // Deterministic IDs across repeated P2 builds
+  const p2UnitsSecond = buildIkinyarwandaP2CurriculumUnits();
+  assert(
+    'Repeated buildIkinyarwandaP2CurriculumUnits produces identical deterministic IDs',
+    p2UnitsSecond.every(
+      (u, i) => u.id === p2Units[i].id && u.lessons.every((l, j) => l.id === p2Units[i].lessons[j].id)
+    )
+  );
+
+  // Supplementary info contract
+  const p2Supp = getIkinyarwandaP2SupplementaryInfo();
+  assert(
+    'Imyandiko y’inyongera is supplementary-only with zero fabricated items',
+    p2Supp.title === 'Imyandiko y’inyongera' &&
+      p2Supp.isSupplementaryOnly === true &&
+      p2Supp.items.length === 0 &&
+      p2Supp.unverifiedNotes.length > 0
+  );
+
+  // Filtering & zero translation calls in rw
+  const p2Filtered = filterCurriculumUnits(combined, {
+    educationLevel: 'Primary',
+    classGrade: 'P2',
+    subject: 'Ikinyarwanda'
+  });
+  const p2FilteredTerm = filterCurriculumUnits(combined, {
+    educationLevel: 'Primary',
+    classGrade: 'P2',
+    subject: 'Ikinyarwanda',
+    term: 'Igihembwe cya 1'
+  });
+  const p2DisplayRw = await translateCurriculumDisplayMap(p2Filtered, 'rw');
+  assert(
+    'Primary + P2 + Ikinyarwanda filters to strictly 8 units, needs zero translation in rw, and preserves verbatim titles',
+    p2Filtered.length === 8 &&
+      p2FilteredTerm.length === 8 &&
+      !curriculumUnitsNeedTranslation(p2Filtered, 'rw') &&
+      p2DisplayRw.subjects['Ikinyarwanda'] === 'Ikinyarwanda' &&
+      p2Filtered.every(
+        (u) =>
+          p2DisplayRw.units[u.id] === u.unitTitle &&
+          u.lessons.every((l) => p2DisplayRw.lessons[l.id] === l.lessonTitle)
+      )
+  );
+
+  // Sample P2 Kinyarwanda outline & end-to-end document rendering (including verified p. 43 citation)
+  const p2PickedUnit = p2Units[1]; // Umutwe wa kabiri: Inshingano z’abana
+  const p2PickedLesson = p2PickedUnit.lessons[1]; // Igihekane bw/Bw (p. 43)
+  const p2Outline = generateCbcLessonPlanOutline({
+    subject: p2PickedUnit.subject,
+    classGrade: p2PickedUnit.classGrade,
+    lessonTitle: p2PickedLesson.lessonTitle,
+    unitTopic: p2PickedUnit.unitTitle,
+    language: 'rw',
+    educationLevel: 'Primary',
+    duration: '40 min',
+    term: 'Igihembwe cya 1'
+  });
+  assert(
+    'generateCbcLessonPlanOutline produces editable P2 Kinyarwanda literacy sample activities without claiming verbatim quotes',
+    Boolean(p2Outline.references?.includes('REB, 2023')) &&
+      Boolean(p2Outline.stages?.length === 3) &&
+      Boolean(p2Outline.stages?.[0].teacherActivities?.includes('Icyitegererezo'))
+  );
+
+  const p2Plan = {
+    ...createEmptyLessonPlan(),
+    ...p2Outline,
+    language: 'rw' as const,
+    schoolName: 'EP MUHANGA',
+    teacherName: 'Marie Claire',
+    educationLevel: 'Primary' as const,
+    classGrade: p2PickedUnit.classGrade,
+    subject: p2PickedUnit.subject,
+    unitNo: p2PickedUnit.unitNumber,
+    unitTitle: p2PickedUnit.unitTitle,
+    unitTopic: p2PickedUnit.unitTitle,
+    lessonTitle: p2PickedLesson.lessonTitle,
+    references: `Ikinyarwanda P2 (REB, 2023), p. ${getCurriculumLessonPageRef(p2PickedLesson.id)}`,
+    curriculumUnitId: p2PickedUnit.id,
+    curriculumLessonId: p2PickedLesson.id,
+    sourceUnitTitle: p2PickedUnit.unitTitle,
+    sourceLessonTitle: p2PickedLesson.lessonTitle
+  };
+  const p2DesktopHtml = renderToStaticMarkup(
+    React.createElement(LessonPlanDocument, {
+      plan: p2Plan,
+      langMode: 'rw',
+      schoolName: p2Plan.schoolName,
+      teacherName: p2Plan.teacherName,
+      previewResponsive: false
+    })
+  );
+  const p2PrintHtml = await buildMultiCopyPrintHtml({
+    elementHtml: p2DesktopHtml,
+    title: 'Ikinyarwanda P2 Lesson Plan',
+    orientation: 'portrait',
+    htmlLang: 'rw',
+    copies: 1,
+    copyHeaderTemplate: 'Copy {current} of {total}'
+  });
+  const p2DocxBytes = await buildLessonPlanWordBytes(p2Plan, p2Plan.teacherName, p2Plan.schoolName, 'rw', {
+    copies: 1
+  });
+  const p2DocxXml = strFromU8(unzipSync(p2DocxBytes)['word/document.xml']);
+
+  // Manual custom topic override does not mutate official P2 unit record
+  const p2CustomPlan = { ...p2Plan, lessonTitle: 'Isomo ryihariye rya mwarimu' };
+  const p2CustomHtml = renderToStaticMarkup(
+    React.createElement(LessonPlanDocument, {
+      plan: p2CustomPlan,
+      langMode: 'rw',
+      schoolName: p2CustomPlan.schoolName,
+      teacherName: p2CustomPlan.teacherName,
+      previewResponsive: false
+    })
+  );
+  assert(
+    'Selected P2 unit, lesson, and verified page ref render in Preview, Print HTML, and Word .docx; manual override leaves official record untouched',
+    p2DesktopHtml.includes('Inshingano z’abana') &&
+      p2DesktopHtml.includes('Igihekane bw/Bw') &&
+      p2DesktopHtml.includes('p. 43') &&
+      p2PrintHtml.includes('Igihekane bw/Bw') &&
+      p2DocxXml.includes('Inshingano z’abana') &&
+      p2DocxXml.includes('Igihekane bw/Bw') &&
+      p2CustomHtml.includes('Isomo ryihariye rya mwarimu') &&
+      p2PickedUnit.lessons[1].lessonTitle === 'Igihekane bw/Bw'
+  );
+
+  // UI integration hooks for P2
+  assert(
+    'UI includes Sync Ikinyarwanda P2 button, textbook page badge, and separate Imyandiko y’inyongera supplementary section',
+    adminCurSrc.includes('curriculum-sync-ikinyarwanda-p2-btn') &&
+      editorSrc.includes('curriculum-lesson-page-ref') &&
+      editorSrc.includes('ikinyarwanda-p2-supplementary-section')
+  );
+
   console.log('===========================================================');
-  console.log('ALL IKINYARWANDA P1 CURRICULUM TESTS PASSED!');
+  console.log('ALL IKINYARWANDA P1 & P2 CURRICULUM TESTS PASSED!');
   console.log('===========================================================');
 }
 

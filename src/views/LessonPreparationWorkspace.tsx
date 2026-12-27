@@ -19,7 +19,6 @@ import {
 import { lessonPlanTranslations } from '../i18n/LanguageContext';
 import {
   LessonPlanLanguage,
-  localizeEducationLevel,
   localizeTermLabel
 } from '../services/lessonPlanTranslationService';
 import { useAuth } from '../context/AuthContext';
@@ -262,7 +261,6 @@ export const SavedLessonPlansView: React.FC<SavedLessonPlansViewProps> = ({
 }) => {
   const t = lessonPlanTranslations[workspaceLanguage] || lessonPlanTranslations.en;
   const [searchTerm, setSearchTerm] = useState('');
-  const [levelFilter, setLevelFilter] = useState<'ALL' | 'Primary' | 'Secondary'>('ALL');
   const [selectedSubject, setSelectedSubject] = useState<string>('ALL');
   const [planToDelete, setPlanToDelete] = useState<LessonPlan | null>(null);
 
@@ -284,11 +282,6 @@ export const SavedLessonPlansView: React.FC<SavedLessonPlansViewProps> = ({
     return lessonPlans.filter((plan) => {
       // Role-based privacy: teachers only see their own plans, admins can inspect all
       if (user && !isAdmin && plan.ownerUid && plan.ownerUid !== user.uid) {
-        return false;
-      }
-
-      // Level filter
-      if (levelFilter !== 'ALL' && plan.educationLevel !== levelFilter) {
         return false;
       }
 
@@ -322,7 +315,7 @@ export const SavedLessonPlansView: React.FC<SavedLessonPlansViewProps> = ({
 
       return true;
     });
-  }, [lessonPlans, searchTerm, levelFilter, selectedSubject, user, isAdmin]);
+  }, [lessonPlans, searchTerm, selectedSubject, user, isAdmin]);
 
   const confirmDelete = () => {
     if (planToDelete) {
@@ -371,7 +364,7 @@ export const SavedLessonPlansView: React.FC<SavedLessonPlansViewProps> = ({
 
       {/* Search and Filters Bar */}
       <div className="bg-white rounded-xl p-4 border border-slate-200 shadow-sm space-y-3">
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           {/* Search Box */}
           <div className="md:col-span-2 relative">
             <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
@@ -384,19 +377,6 @@ export const SavedLessonPlansView: React.FC<SavedLessonPlansViewProps> = ({
               placeholder={t.searchPlaceholder}
               className="w-full pl-9 pr-3 py-2 text-xs rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 text-slate-900 placeholder-slate-400"
             />
-          </div>
-
-          {/* Level Filter */}
-          <div>
-            <select
-              value={levelFilter}
-              onChange={(e) => setLevelFilter(e.target.value as any)}
-              className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 text-slate-900 bg-white"
-            >
-              <option value="ALL">{t.allLevels}</option>
-              <option value="Primary">{t.primaryLevel}</option>
-              <option value="Secondary">{t.secondaryLevel}</option>
-            </select>
           </div>
 
           {/* Subject Filter */}
@@ -423,11 +403,10 @@ export const SavedLessonPlansView: React.FC<SavedLessonPlansViewProps> = ({
               .replace('{filtered}', String(filteredPlans.length))
               .replace('{total}', String(lessonPlans.length))}
           </span>
-          {(searchTerm || levelFilter !== 'ALL' || selectedSubject !== 'ALL') && (
+          {(searchTerm || selectedSubject !== 'ALL') && (
             <button
               onClick={() => {
                 setSearchTerm('');
-                setLevelFilter('ALL');
                 setSelectedSubject('ALL');
               }}
               className="text-emerald-600 hover:text-emerald-700 font-semibold"
@@ -469,19 +448,8 @@ export const SavedLessonPlansView: React.FC<SavedLessonPlansViewProps> = ({
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center space-x-1.5 flex-wrap gap-1">
-                    <span
-                      className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${
-                        plan.educationLevel === 'Primary'
-                          ? 'bg-blue-100 text-blue-800'
-                          : plan.educationLevel === 'Secondary'
-                          ? 'bg-indigo-100 text-indigo-800'
-                          : 'bg-slate-100 text-slate-700'
-                      }`}
-                    >
-                      {plan.educationLevel
-                        ? localizeEducationLevel(plan.educationLevel, workspaceLanguage)
-                        : 'CBC'}{' '}
-                      {plan.classGrade && `• ${plan.classGrade}`}
+                    <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-800">
+                      {plan.classGrade || 'CBC'}
                     </span>
                     <span
                       data-testid="saved-plan-lang-badge"

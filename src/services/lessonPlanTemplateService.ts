@@ -112,7 +112,6 @@ export type TemplateLabelKey =
   | 'province'
   | 'district'
   | 'academicYear'
-  | 'educationLevel'
   | 'teacherQualification'
   | 'term'
   | 'date'
@@ -276,7 +275,6 @@ export const DEFAULT_TEMPLATE_LABELS: Record<TemplateLabelKey, string> = {
   province: 'Province',
   district: 'District',
   academicYear: 'Academic Year',
-  educationLevel: 'Education Level',
   teacherQualification: 'Qualification',
   term: 'Term',
   date: 'Date',
@@ -321,7 +319,6 @@ export const TEMPLATE_LABEL_META: Array<{
   { key: 'province', group: 'Document Header', label: 'Province Label' },
   { key: 'district', group: 'Document Header', label: 'District Label' },
   { key: 'academicYear', group: 'Document Header', label: 'Academic Year Label' },
-  { key: 'educationLevel', group: 'Document Header', label: 'Education Level Label' },
   { key: 'teacherQualification', group: 'Document Header', label: 'Teacher Qualification Label' },
   { key: 'term', group: 'Identification Table', label: 'Term Heading' },
   { key: 'date', group: 'Identification Table', label: 'Date Heading' },
@@ -494,12 +491,12 @@ export const createDefaultLessonPlanTemplate = (updatedBy = 'system'): LessonPla
     cbcDisplayMode: 'per_stage',
     page: {
       fontFamily: "'Times New Roman', Times, Georgia, serif",
-      baseFontSizePt: 7,
+      baseFontSizePt: 7.5,
       tableWidthPct: 100,
       borderWidthPx: 1,
       borderStyle: 'solid',
       borderColor: '#000000',
-      sectionSpacingPx: 4,
+      sectionSpacingPx: 5,
       defaultOrientation: 'portrait',
       showStandardNote: false
     },
@@ -508,33 +505,33 @@ export const createDefaultLessonPlanTemplate = (updatedBy = 'system'): LessonPla
         id: 'header_bar',
         label: 'School & Teacher Header Bar',
         visible: true,
-        spacingBottomPx: 3,
-        style: { bold: true, fontSizePt: 8, color: '#000000' }
+        spacingBottomPx: 4,
+        style: { bold: true, fontSizePt: 8.5, color: '#000000' }
       },
       {
         id: 'title',
         label: 'Lesson Plan Title',
         visible: true,
-        spacingBottomPx: 3,
-        style: { bold: true, fontSizePt: 10.5, textAlign: 'center', color: '#000000', letterSpacingPx: 1 }
+        spacingBottomPx: 5,
+        style: { bold: true, fontSizePt: 11, textAlign: 'center', color: '#000000', letterSpacingPx: 1 }
       },
       {
         id: 'meta_grid',
         label: 'Identification Table (Term / Date / Subject / Class...)',
         visible: true,
-        spacingBottomPx: 4
+        spacingBottomPx: 5
       },
       {
         id: 'context_table',
         label: 'Context & Objectives Table',
         visible: true,
-        spacingBottomPx: 4
+        spacingBottomPx: 5
       },
       {
         id: 'activities_table',
         label: 'Teaching & Learning Activities Table (3 Stages, 4 Columns)',
         visible: true,
-        spacingBottomPx: 4
+        spacingBottomPx: 7
       },
       {
         id: 'evaluation_table',
@@ -554,6 +551,7 @@ export const createDefaultLessonPlanTemplate = (updatedBy = 'system'): LessonPla
     labels: { ...DEFAULT_TEMPLATE_LABELS },
     labelOverridesRw: {},
     labelOverridesFr: {},
+    deletedLabels: {},
     tables: {
       meta_grid: {
         id: 'meta_grid',
@@ -612,6 +610,7 @@ export const createDefaultLessonPlanTemplate = (updatedBy = 'system'): LessonPla
           {
             id: 'eval_self',
             kind: 'data',
+            minHeightPx: 62,
             cells: {
               c_label: mkCell('eval_self', 'c_label', 'label:selfEvaluation', {
                 style: { bold: true, backgroundColor: '#f1f5f9', verticalAlign: 'top', textAlign: 'left' }
@@ -740,7 +739,14 @@ const repairTableMerges = (table: TemplateTableDef): TemplateTableDef => {
         ? {
             id: existing.id || `${row.id}__${col.id}`,
             colId: col.id,
-            binding: typeof existing.binding === 'string' ? existing.binding.slice(0, 80) : undefined,
+            binding:
+              typeof existing.binding === 'string' &&
+              existing.binding !== 'educationLevel' &&
+              existing.binding !== 'label:educationLevel'
+                ? existing.binding.slice(0, 80)
+                : existing.binding === 'educationLevel' || existing.binding === 'label:educationLevel'
+                  ? 'empty'
+                  : undefined,
             staticText: typeof existing.staticText === 'string' ? existing.staticText.slice(0, 1000) : undefined,
             colSpan: Math.max(1, Math.min(table.columns.length, Math.round(existing.colSpan || 1))),
             rowSpan: Math.max(1, Math.min(table.rows.length, Math.round(existing.rowSpan || 1))),
@@ -2106,11 +2112,11 @@ export const buildCellInlineStyle = (
     verticalAlign: cellStyle?.verticalAlign || 'top',
     color: cellStyle?.color || '#000000',
     backgroundColor: cellStyle?.backgroundColor || options?.defaultBg || '#ffffff',
-    lineHeight: cellStyle?.lineHeight !== undefined ? cellStyle.lineHeight : (options?.isPrintCompact ? 1.12 : 1.2),
-    paddingTop: padTop ?? options?.defaultPadding ?? (options?.isPrintCompact ? '2px' : '4px'),
-    paddingRight: padRight ?? options?.defaultPadding ?? (options?.isPrintCompact ? '4px' : '5px'),
-    paddingBottom: padBottom ?? options?.defaultPadding ?? (options?.isPrintCompact ? '2px' : '4px'),
-    paddingLeft: padLeft ?? options?.defaultPadding ?? (options?.isPrintCompact ? '4px' : '5px'),
+    lineHeight: cellStyle?.lineHeight !== undefined ? cellStyle.lineHeight : (options?.isPrintCompact ? 1.18 : 1.22),
+    paddingTop: padTop ?? options?.defaultPadding ?? (options?.isPrintCompact ? '3.2px' : '4.5px'),
+    paddingRight: padRight ?? options?.defaultPadding ?? (options?.isPrintCompact ? '4.5px' : '5px'),
+    paddingBottom: padBottom ?? options?.defaultPadding ?? (options?.isPrintCompact ? '3.2px' : '4.5px'),
+    paddingLeft: padLeft ?? options?.defaultPadding ?? (options?.isPrintCompact ? '4.5px' : '5px'),
     textIndent: cellStyle?.indentPx ? `${cellStyle.indentPx}px` : undefined,
     whiteSpace: cellStyle?.wrap || 'pre-wrap',
     wordBreak: 'break-word',
@@ -2364,7 +2370,6 @@ export interface ResolvedTemplateLabels {
   province: string;
   district: string;
   academicYear: string;
-  educationLevel: string;
   teacherQualification: string;
   term: string;
   date: string;
@@ -2435,7 +2440,6 @@ export const resolveAllTemplateLabels = (
     province: get('province', baseLabels.province || 'Province'),
     district: get('district', baseLabels.district || 'District'),
     academicYear: get('academicYear', baseLabels.academicYear || 'Academic Year'),
-    educationLevel: get('educationLevel', baseLabels.educationLevel || 'Education Level'),
     teacherQualification: get('teacherQualification', baseLabels.teacherQualification || 'Qualification'),
     term: get('term', baseLabels.term || 'Term'),
     date: get('date', baseLabels.date || 'Date'),
@@ -2578,6 +2582,9 @@ export const resolveTemplateCellContent = (
     ) {
       return { kind: 'text', text: '' };
     }
+    if (key === 'lessonLocation' && isExplicitVenueSubject(plan.subject || '')) {
+      return { kind: 'text', text: getLessonVenueFieldLabel(plan.subject || '', langMode === 'rw' ? 'rw' : 'en') };
+    }
     const text =
       (typeof cell.staticText === 'string' && cell.staticText.trim()
         ? cell.staticText
@@ -2628,8 +2635,13 @@ export const resolveTemplateCellContent = (
       return { kind: 'multiline', text: plan.lessonTitle || '—' };
     case 'learningObjectives':
       return { kind: 'multiline', text: plan.learningObjectives || '—' };
-    case 'lessonLocation':
-      return { kind: 'multiline', text: plan.lessonLocation || '—' };
+    case 'lessonLocation': {
+      const venueLang = detectLessonVenueLanguage(plan.subject || '', langMode === 'rw' ? 'rw' : 'en');
+      const localizedVenue = plan.lessonLocation
+        ? localizeLessonVenueValue(plan.lessonLocation, venueLang)
+        : '';
+      return { kind: 'multiline', text: localizedVenue || '—' };
+    }
     case 'teachingMaterials':
       return { kind: 'multiline', text: plan.teachingMaterials || '—' };
     case 'references':
@@ -2723,7 +2735,7 @@ export const getSamplePreviewLessonPlan = (): LessonPlan => ({
   numberOfGirls: '22',
   teacherName: 'Alice Uwimana',
   teacherQualification: 'A1',
-  educationLevel: 'Primary',
+  educationLevel: '',
   specialNeedsLearners: '1 learner with low vision seated at the front row.',
   unitTopic: 'OUR SCHOOL',
   unitTitle: 'OUR SCHOOL',
@@ -2763,3 +2775,98 @@ export const getSamplePreviewLessonPlan = (): LessonPlan => ({
   language: 'en',
   status: 'draft'
 });
+
+// ==================== DYNAMIC SUBJECT-LANGUAGE LESSON VENUE ====================
+
+export type LessonVenueLanguage = 'rw' | 'en';
+
+export interface LessonVenueOption {
+  key: 'classroom' | 'playground' | 'garden' | 'library';
+  rw: string;
+  en: string;
+  legacy?: ReadonlyArray<string>;
+}
+
+export const LESSON_VENUE_OPTIONS: ReadonlyArray<LessonVenueOption> = [
+  {
+    key: 'classroom',
+    rw: 'Mu ishuri',
+    en: 'In the classroom',
+    legacy: ['Mu ishuri (Classroom)']
+  },
+  {
+    key: 'playground',
+    rw: "Ku kibuga cy'ishuri",
+    en: 'On the school playground',
+    legacy: ['Ku kibuga cy’ishuri (School Playground)', "Ku kibuga cy'ishuri (School Playground)"]
+  },
+  {
+    key: 'garden',
+    rw: "Mu busitani bw'ishuri",
+    en: 'In the school garden',
+    legacy: ['Mu busitani bw’ishuri (School Garden)', "Mu busitani bw'ishuri (School Garden)"]
+  },
+  {
+    key: 'library',
+    rw: 'Mu isomero',
+    en: 'In the school library',
+    legacy: ['Mu isomero (School Library)']
+  }
+];
+
+const normalizeVenueString = (value: string): string =>
+  (value || '').replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, ' ').trim().toLowerCase();
+
+/**
+ * Returns the explicit venue language when the subject name clearly identifies
+ * Ikinyarwanda ('rw') or English ('en'), or null otherwise.
+ */
+export const detectExplicitVenueSubjectLanguage = (subject: string): LessonVenueLanguage | null => {
+  const clean = normalizeVenueString(subject);
+  if (!clean) return null;
+  if (clean.includes('ikinyarwanda') || clean.includes('kinyarwanda')) return 'rw';
+  if (clean.includes('english') || clean.includes('icyongereza')) return 'en';
+  return null;
+};
+
+export const isExplicitVenueSubject = (subject: string): boolean =>
+  detectExplicitVenueSubjectLanguage(subject) !== null;
+
+export const detectLessonVenueLanguage = (
+  subject: string,
+  fallbackLang: string = 'en'
+): LessonVenueLanguage => {
+  const explicit = detectExplicitVenueSubjectLanguage(subject);
+  if (explicit) return explicit;
+  return fallbackLang === 'rw' ? 'rw' : 'en';
+};
+
+export const getLessonVenueFieldLabel = (
+  subject: string,
+  fallbackLang: string = 'en'
+): string => (detectLessonVenueLanguage(subject, fallbackLang) === 'rw' ? 'Aho isomo ribera' : 'Lesson Venue');
+
+export const getLessonVenueOptions = (lang: LessonVenueLanguage): ReadonlyArray<string> =>
+  LESSON_VENUE_OPTIONS.map((opt) => opt[lang]);
+
+export const findMatchingVenueOption = (value: string): LessonVenueOption | undefined => {
+  const norm = normalizeVenueString(value);
+  if (!norm) return undefined;
+  return LESSON_VENUE_OPTIONS.find(
+    (opt) =>
+      normalizeVenueString(opt.rw) === norm ||
+      normalizeVenueString(opt.en) === norm ||
+      (opt.legacy || []).some((l) => normalizeVenueString(l) === norm)
+  );
+};
+
+export const localizeLessonVenueValue = (
+  rawValue: string,
+  targetLang: LessonVenueLanguage
+): string => {
+  const trimmed = (rawValue || '').trim();
+  if (!trimmed) return '';
+  const matched = findMatchingVenueOption(trimmed);
+  return matched ? matched[targetLang] : trimmed;
+};
+

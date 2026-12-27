@@ -470,7 +470,7 @@ async function run() {
       generatedDocxXml.includes('(7 min)') &&
       generatedDocxXml.includes('(28 min)') &&
       generatedDocxXml.includes('Generic Competences:') &&
-      baseTpl.page.baseFontSizePt === 7 &&
+      baseTpl.page.baseFontSizePt === 7.5 &&
       baseTpl.tables.activities_table.columns.find((c) => c.id === 'c_timing')?.widthPct === 11 &&
       baseTpl.tables.activities_table.columns.find((c) => c.id === 'c_teacher')?.widthPct === 31 &&
       baseTpl.tables.activities_table.columns.find((c) => c.id === 'c_learner')?.widthPct === 31 &&
@@ -851,7 +851,6 @@ async function run() {
       ...fullTpl.labels,
       province: 'Intara:',
       district: 'Akarere:',
-      educationLevel: 'Level:',
       teacherQualification: 'Qual:',
       standardNote: 'OFFICIAL FOOTER NOTE 2026'
     },
@@ -924,7 +923,6 @@ async function run() {
   // Now permanently delete header metadata (province, district, educationLevel, teacherQualification) and Footer Note
   let fullMetaDeleted = deleteTemplateLabel(fullReloaded, 'province');
   fullMetaDeleted = deleteTemplateLabel(fullMetaDeleted, 'district');
-  fullMetaDeleted = deleteTemplateLabel(fullMetaDeleted, 'educationLevel');
   fullMetaDeleted = deleteTemplateLabel(fullMetaDeleted, 'teacherQualification');
   fullMetaDeleted = deleteTemplateLabel(fullMetaDeleted, 'standardNote');
   fullMetaDeleted = { ...fullMetaDeleted, page: { ...fullMetaDeleted.page, showStandardNote: false } };

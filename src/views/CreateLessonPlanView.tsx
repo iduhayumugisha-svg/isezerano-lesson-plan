@@ -17,9 +17,14 @@ import {
   createEmptyCurriculumTaxonomy,
   createDefaultThreeStages,
   filterCurriculumUnits,
+  getCurriculumLessonPageRef,
+  getIkinyarwandaP2SupplementaryInfo,
+  isIkinyarwandaP2Unit,
   loadCurriculumSnapshot,
   getFixedStageLabel,
   isCurriculumAssessment,
+  ALL_RWANDA_GRADES,
+  getOfficialSubjectsForGrade,
   normalizeLessonPlanStages,
   sortCurriculumLessons,
   sortCurriculumUnits,
@@ -55,7 +60,12 @@ import {
   subscribeToLessonPlanTemplate,
   type LessonPlanTemplateConfig,
   resolveAllTemplateLabels,
-  resolveCustomBlockText
+  resolveCustomBlockText,
+  detectExplicitVenueSubjectLanguage,
+  detectLessonVenueLanguage,
+  findMatchingVenueOption,
+  getLessonVenueFieldLabel,
+  getLessonVenueOptions
 } from '../services/lessonPlanTemplateService';
 import {
   getLessonPlanLabels
@@ -99,7 +109,6 @@ import {
   getLessonPlanUiStrings,
   hasTranslatableLessonContent,
   localizeAssessmentLabel,
-  localizeEducationLevel,
   localizeTermLabel,
   translateCurriculumDisplayMap,
   translateLessonPlan
@@ -107,6 +116,8 @@ import {
 import {
   LessonPlanAdSlot
 } from '../components/LessonPlanAdSlot';
+
+const CUSTOM_VENUE_OPTION_VALUE = '__custom__';
 
 interface CreateLessonPlanViewProps {
   initialPlan?: LessonPlan | null;
@@ -222,6 +233,8 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
   const [activeTemplate, setActiveTemplate] = useState<LessonPlanTemplateConfig>(() => getCachedTemplateSync());
   const [showLegacyArchive, setShowLegacyArchive] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [customVenueMode, setCustomVenueMode] = useState(false);
+  const [venueChangePrompt, setVenueChangePrompt] = useState<string | null>(null);
   const [saveMessage, setSaveMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [appSettings, setAppSettings] = useState<AppSettings | null>(null);
 
@@ -261,8 +274,7 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
   const [isTranslatingCurriculum, setIsTranslatingCurriculum] = useState(false);
   const [curriculumTranslateNotice, setCurriculumTranslateNotice] = useState<string | null>(null);
 
-  // Cascading Curriculum selection state
-  const [selLevel, setSelLevel] = useState(initialPlan?.educationLevel || '');
+  // Cascading Curriculum selection state (Class/Grade P1–S6 -> Subject -> Term -> Unit -> Lesson)
   const [selClass, setSelClass] = useState(initialPlan?.classGrade || '');
   const [selSubject, setSelSubject] = useState(initialPlan?.subject || '');
   const [selYear, setSelYear] = useState(initialPlan?.academicYear || '');
@@ -286,7 +298,6 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
     if (initialPlan) {
       setPlan(normalizeLessonPlanStages({ ...initialPlan, language: nextLang }));
       setShowLegacyArchive(false);
-      setSelLevel(initialPlan.educationLevel || '');
       setSelClass(initialPlan.classGrade || '');
       setSelSubject(initialPlan.subject || '');
       setSelYear(initialPlan.academicYear || '');
@@ -351,49 +362,51 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
     };
   }, [curriculumLoadRetryNonce]);
 
-  // Derive available cascading options from admin curriculum records
-  const levelOptions = useMemo(
-    () =>
-      Array.from(
-        new Set([
-          ...curriculumTaxonomy.levels,
-          ...curriculumUnits.map((u) => u.educationLevel)
-        ].filter(Boolean))
-      ).sort(),
-    [curriculumTaxonomy.levels, curriculumUnits]
-  );
-
+  // Derive available cascading options directly from Grade P1–S6 -> Official REB Subjects -> Units
   const classOptions = useMemo(() => {
-    const filteredUnits = filterCurriculumUnits(curriculumUnits, { educationLevel: selLevel });
-    const fromUnits = filteredUnits.map((u) => u.classGrade);
-    const fromTax = selLevel ? [] : curriculumTaxonomy.classes;
-    return Array.from(new Set([...fromUnits, ...fromTax].filter(Boolean))).sort();
-  }, [curriculumTaxonomy.classes, curriculumUnits, selLevel]);
+    const merged = Array.from(
+      new Set([
+        ...ALL_RWANDA_GRADES,
+        ...curriculumTaxonomy.classes,
+        ...curriculumUnits.map((u) => u.classGrade)
+      ].filter(Boolean))
+    );
+    const gradeOrder = new Map<string, number>(ALL_RWANDA_GRADES.map((g, i) => [g, i]));
+    return merged.sort((a, b) => {
+      const ia = gradeOrder.has(a.toUpperCase()) ? gradeOrder.get(a.toUpperCase())! : 999;
+      const ib = gradeOrder.has(b.toUpperCase()) ? gradeOrder.get(b.toUpperCase())! : 999;
+      if (ia !== ib) return ia - ib;
+      return a.localeCompare(b);
+    });
+  }, [curriculumTaxonomy.classes, curriculumUnits]);
 
   const subjectOptions = useMemo(() => {
+    const officialForGrade = getOfficialSubjectsForGrade(selClass);
     const filteredUnits = filterCurriculumUnits(curriculumUnits, {
-      educationLevel: selLevel,
       classGrade: selClass
     });
-    const fromUnits = filteredUnits.map((u) => u.subject);
-    const fromTax = selLevel || selClass ? [] : curriculumTaxonomy.subjects;
-    return Array.from(new Set([...fromUnits, ...fromTax].filter(Boolean))).sort();
-  }, [curriculumTaxonomy.subjects, curriculumUnits, selLevel, selClass]);
+    // Fold legacy "Ikinyarwanda P1" labels into canonical "Ikinyarwanda" while preserving unit matching
+    const fromUnits = filteredUnits
+      .map((u) => u.subject)
+      .filter((s) => !/^ikinyarwanda\s+p[1-6]$/i.test(s.trim()));
+    const fromTax = selClass
+      ? []
+      : curriculumTaxonomy.subjects.filter((s) => !/^ikinyarwanda\s+p[1-6]$/i.test(s.trim()));
+    return Array.from(new Set([...officialForGrade, ...fromUnits, ...fromTax].filter(Boolean)));
+  }, [curriculumTaxonomy.subjects, curriculumUnits, selClass]);
 
   const yearOptions = useMemo(() => {
     const filteredUnits = filterCurriculumUnits(curriculumUnits, {
-      educationLevel: selLevel,
       classGrade: selClass,
       subject: selSubject
     });
     return Array.from(
       new Set([...filteredUnits.map((u) => u.academicYear), ...curriculumTaxonomy.academicYears].filter(Boolean))
     ).sort();
-  }, [curriculumTaxonomy.academicYears, curriculumUnits, selLevel, selClass, selSubject]);
+  }, [curriculumTaxonomy.academicYears, curriculumUnits, selClass, selSubject]);
 
   const termOptions = useMemo(() => {
     const filteredUnits = filterCurriculumUnits(curriculumUnits, {
-      educationLevel: selLevel,
       classGrade: selClass,
       subject: selSubject,
       academicYear: selYear
@@ -401,30 +414,28 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
     return Array.from(
       new Set([...filteredUnits.map((u) => u.term), ...curriculumTaxonomy.terms, ...RWANDA_TERMS].filter(Boolean))
     );
-  }, [curriculumTaxonomy.terms, curriculumUnits, selLevel, selClass, selSubject, selYear]);
+  }, [curriculumTaxonomy.terms, curriculumUnits, selClass, selSubject, selYear]);
 
   const availableUnits = useMemo(
     () =>
       filterCurriculumUnits(curriculumUnits, {
-        educationLevel: selLevel,
         classGrade: selClass,
         subject: selSubject,
         academicYear: selYear,
         term: selTerm
       }),
-    [curriculumUnits, selLevel, selClass, selSubject, selYear, selTerm]
+    [curriculumUnits, selClass, selSubject, selYear, selTerm]
   );
 
   // Translate ONLY the active filtered units (and skip native Kinyarwanda curricula in rw)
   // and defer API calls until a class/subject/year/term filter is selected so opening in rw
-  // or choosing Primary + P1 + Ikinyarwanda P1 performs zero translation calls and shows zero warning.
+  // or choosing P1 + Ikinyarwanda performs zero translation calls and shows zero warning.
   useEffect(() => {
     curriculumAbortRef.current?.abort();
     setCurriculumTranslateNotice(null);
 
     const hasNarrowFilter = Boolean(selClass || selSubject || selYear || selTerm);
-    const unitsForDisplay =
-      selLevel || hasNarrowFilter ? availableUnits : curriculumUnits;
+    const unitsForDisplay = hasNarrowFilter ? availableUnits : curriculumUnits;
 
     const nativeDisplay = buildNativeCurriculumDisplayMap(unitsForDisplay, selectedLanguage);
 
@@ -468,7 +479,6 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
   }, [
     curriculumUnits,
     availableUnits,
-    selLevel,
     selClass,
     selSubject,
     selYear,
@@ -512,7 +522,6 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
           u.subject.toLowerCase().includes(q) ||
           (translatedCurriculum.subjects[u.subject] || '').toLowerCase().includes(q) ||
           u.classGrade.toLowerCase().includes(q) ||
-          u.educationLevel.toLowerCase().includes(q) ||
           u.term.toLowerCase().includes(q);
         const lessonMatch = u.lessons.some((l) => {
           const displayLesson = translatedCurriculum.lessons[l.id] || '';
@@ -527,7 +536,53 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
     );
   }, [curriculumUnits, curriculumSearch, translatedCurriculum]);
 
+  const reconcileVenueForSubjectChange = (
+    prevSubject: string,
+    nextSubject: string,
+    currentVenue: string
+  ): string => {
+    const trimmedVenue = (currentVenue || '').trim();
+    if (!trimmedVenue) return currentVenue;
+
+    const prevLang = detectExplicitVenueSubjectLanguage(prevSubject);
+    const nextLang = detectExplicitVenueSubjectLanguage(nextSubject);
+    if (!nextLang) return currentVenue;
+
+    const matched = findMatchingVenueOption(trimmedVenue);
+    if (matched) {
+      setVenueChangePrompt(null);
+      return matched[nextLang];
+    }
+
+    // Switching explicitly between Ikinyarwanda <-> English with a custom venue:
+    // prompt the teacher to choose a new venue matching the new subject language.
+    if (prevLang && prevLang !== nextLang) {
+      setCustomVenueMode(false);
+      setVenueChangePrompt(
+        nextLang === 'rw'
+          ? 'Isomo ryahindutse. Nyamuneka hitamo aho isomo ribera hashya mu Kinyarwanda.'
+          : 'The selected subject changed. Please select a new lesson venue in English.'
+      );
+      return '';
+    }
+
+    return currentVenue;
+  };
+
   const handleFieldChange = (field: keyof LessonPlan, value: any) => {
+    if (field === 'subject') {
+      const nextSubject = String(value ?? '');
+      setPlan((prev) => ({
+        ...prev,
+        subject: nextSubject,
+        lessonLocation: reconcileVenueForSubjectChange(prev.subject, nextSubject, prev.lessonLocation)
+      }));
+      setSaveMessage(null);
+      return;
+    }
+    if (field === 'lessonLocation') {
+      setVenueChangePrompt(null);
+    }
     setPlan((prev) => ({ ...prev, [field]: value }));
     setSaveMessage(null);
   };
@@ -697,7 +752,6 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
   };
 
   const applyUnitSelection = (unit: CurriculumUnit) => {
-    setSelLevel(unit.educationLevel);
     setSelClass(unit.classGrade);
     setSelSubject(unit.subject);
     if (unit.academicYear) setSelYear(unit.academicYear);
@@ -710,12 +764,10 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
 
     setPlan((prev) => ({
       ...prev,
-      educationLevel:
-        unit.educationLevel === 'Primary' || unit.educationLevel === 'Secondary'
-          ? unit.educationLevel
-          : prev.educationLevel,
+      educationLevel: '',
       classGrade: unit.classGrade,
       subject: displaySubject,
+      lessonLocation: reconcileVenueForSubjectChange(prev.subject, displaySubject, prev.lessonLocation),
       academicYear: unit.academicYear || prev.academicYear,
       term: unit.term ? localizeTermLabel(unit.term, selectedLanguage) : prev.term,
       unitNo: unit.unitNumber || prev.unitNo,
@@ -734,7 +786,6 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
     const lesson = unit.lessons.find((l) => l.id === lessonId);
     if (!lesson) return;
     const isAssess = isCurriculumAssessment(lesson);
-    setSelLevel(unit.educationLevel);
     setSelClass(unit.classGrade);
     setSelSubject(unit.subject);
     if (unit.academicYear) setSelYear(unit.academicYear);
@@ -745,41 +796,64 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
     const displayUnitTitle = getDisplayUnitTitle(unit);
     const displayLessonTitle = getDisplayLessonTitle(lesson);
     const displaySubject = getDisplaySubject(unit.subject);
+    const isP2Rw = isIkinyarwandaP2Unit(unit);
+    const verifiedPage = getCurriculumLessonPageRef(lesson.id);
+    const pageCitation = isP2Rw && typeof verifiedPage === 'number'
+      ? `Ikinyarwanda P2 (REB, 2023), p. ${verifiedPage}`
+      : '';
 
-    setPlan((prev) => ({
-      ...prev,
-      educationLevel:
-        unit.educationLevel === 'Primary' || unit.educationLevel === 'Secondary'
-          ? unit.educationLevel
-          : prev.educationLevel,
-      classGrade: unit.classGrade,
-      subject: displaySubject,
-      academicYear: unit.academicYear || prev.academicYear,
-      term: unit.term ? localizeTermLabel(unit.term, selectedLanguage) : prev.term,
-      unitNo: unit.unitNumber || prev.unitNo,
-      unitTopic: displayUnitTitle,
-      unitTitle: displayUnitTitle,
-      keyUnitCompetence: unit.keyUnitCompetence || prev.keyUnitCompetence,
-      lessonNo: isAssess
-        ? ''
-        : lesson.lessonNumber || (prev.curriculumLessonId && prev.curriculumLessonId !== lesson.id ? '' : prev.lessonNo),
-      lessonTitle: displayLessonTitle,
-      curriculumUnitId: unit.id,
-      curriculumLessonId: lesson.id,
-      sourceUnitTitle: unit.unitTitle,
-      sourceLessonTitle: lesson.lessonTitle,
-      language: selectedLanguage
-    }));
+    setPlan((prev) => {
+      let nextReferences = prev.references;
+      if (pageCitation) {
+        const cleaned = (prev.references || '').trim();
+        if (!cleaned) {
+          nextReferences = pageCitation;
+        } else if (!cleaned.includes(pageCitation)) {
+          // Replace any stale auto-added P2 page citation while keeping other teacher notes
+          const withoutOldP2 = cleaned
+            .replace(/\s*\|\s*Ikinyarwanda P2 \(REB, 2023\), p\. \d+/g, '')
+            .replace(/Ikinyarwanda P2 \(REB, 2023\), p\. \d+\s*\|\s*/g, '')
+            .replace(/Ikinyarwanda P2 \(REB, 2023\), p\. \d+/g, '')
+            .trim();
+          nextReferences = withoutOldP2 ? `${withoutOldP2} | ${pageCitation}` : pageCitation;
+        }
+      }
+
+      return {
+        ...prev,
+        educationLevel: '',
+        classGrade: unit.classGrade,
+        subject: displaySubject,
+        lessonLocation: reconcileVenueForSubjectChange(prev.subject, displaySubject, prev.lessonLocation),
+        academicYear: unit.academicYear || prev.academicYear,
+        term: unit.term ? localizeTermLabel(unit.term, selectedLanguage) : prev.term,
+        unitNo: unit.unitNumber || prev.unitNo,
+        unitTopic: displayUnitTitle,
+        unitTitle: displayUnitTitle,
+        keyUnitCompetence: unit.keyUnitCompetence || prev.keyUnitCompetence,
+        lessonNo: isAssess
+          ? ''
+          : lesson.lessonNumber || (prev.curriculumLessonId && prev.curriculumLessonId !== lesson.id ? '' : prev.lessonNo),
+        lessonTitle: displayLessonTitle,
+        references: nextReferences,
+        curriculumUnitId: unit.id,
+        curriculumLessonId: lesson.id,
+        sourceUnitTitle: unit.unitTitle,
+        sourceLessonTitle: lesson.lessonTitle,
+        language: selectedLanguage
+      };
+    });
+    const pageSuffix = typeof verifiedPage === 'number' ? ` (p. ${verifiedPage})` : '';
     setSaveMessage({
       type: 'success',
-      text: isAssess
+      text: (isAssess
         ? ui.selectedAssessmentNotice
             .replace('{unit}', displayUnitTitle)
             .replace('{lesson}', displayLessonTitle)
         : ui.selectedLessonNotice
             .replace('{unit}', displayUnitTitle)
             .replace('{num}', lesson.lessonNumber ? `${lesson.lessonNumber} ` : '')
-            .replace('{lesson}', displayLessonTitle)
+            .replace('{lesson}', displayLessonTitle)) + pageSuffix
     });
     setBrowseAllOpen(false);
   };
@@ -802,7 +876,6 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
       unitTopic: plan.unitTopic,
       duration: plan.duration || '40 min',
       term: plan.term || localizeTermLabel('Term 1', selectedLanguage),
-      educationLevel: plan.educationLevel,
       language: selectedLanguage
     });
 
@@ -1346,38 +1419,8 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
                 </div>
               )}
 
-              {/* Cascading dropdowns: Level -> Class -> Subject -> Year -> Term -> Unit -> Lesson */}
+              {/* Cascading dropdowns: Class/Grade (P1–S6) -> Subject -> Year -> Term -> Unit -> Lesson */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                <div>
-                  <label htmlFor="cur-sel-level" className="block text-xs font-bold text-slate-800 mb-1">
-                    {ui.educationLevelLabel}
-                  </label>
-                  <select
-                    id="cur-sel-level"
-                    value={selLevel}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setSelLevel(val);
-                      setSelClass('');
-                      setSelSubject('');
-                      setSelYear('');
-                      setSelUnitId('');
-                      setSelLessonId('');
-                      if (val === 'Primary' || val === 'Secondary') {
-                        handleFieldChange('educationLevel', val);
-                      }
-                    }}
-                    className="w-full min-h-[42px] px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm sm:text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                  >
-                    <option value="">{ui.selectLevelPlaceholder}</option>
-                    {levelOptions.map((lv) => (
-                      <option key={lv} value={lv}>
-                        {localizeEducationLevel(lv, selectedLanguage)}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
                 <div>
                   <label htmlFor="cur-sel-class" className="block text-xs font-bold text-slate-800 mb-1">
                     {ui.classGradeLabel}
@@ -1559,6 +1602,32 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
                         </optgroup>
                       )}
                     </select>
+                    {isIkinyarwandaP2Unit(selectedUnit) && selLessonId && (() => {
+                      const pageRef = getCurriculumLessonPageRef(selLessonId);
+                      return (
+                        <div
+                          data-testid="curriculum-lesson-page-ref"
+                          className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] font-semibold text-emerald-900 bg-emerald-50/80 border border-emerald-200 rounded-md px-2.5 py-1.5"
+                        >
+                          <BookOpen className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                          <span>REB Second Edition, 2023</span>
+                          <span>•</span>
+                          <span>
+                            {typeof pageRef === 'number'
+                              ? selectedLanguage === 'rw'
+                                ? `Urupapuro rw'igitabo: ${pageRef}`
+                                : selectedLanguage === 'fr'
+                                  ? `Page du manuel : ${pageRef}`
+                                  : `Textbook page: p. ${pageRef}`
+                              : selectedLanguage === 'rw'
+                                ? "Urupapuro rw'igitabo ntiruragenzurwa"
+                                : selectedLanguage === 'fr'
+                                  ? 'Page du manuel à vérifier'
+                                  : 'Textbook page pending verification'}
+                          </span>
+                        </div>
+                      );
+                    })()}
                   </div>
                 );
               })()}
@@ -1625,8 +1694,6 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
                                   )}
                                   <div className="min-w-0">
                                     <div className="flex flex-wrap gap-1 text-[10px] font-bold text-slate-600 mb-0.5">
-                                      <span>{localizeEducationLevel(u.educationLevel, selectedLanguage)}</span>
-                                      <span>•</span>
                                       <span>{u.classGrade}</span>
                                       <span>•</span>
                                       <span>{getDisplaySubject(u.subject)}</span>
@@ -1699,6 +1766,36 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
                   </div>
                 )}
               </div>
+
+              {/* Separate Supplementary Material section for Ikinyarwanda P2 (NOT a 9th unit) */}
+              {((selClass.trim().toUpperCase() === 'P2' &&
+                selSubject.trim().toLowerCase() === 'ikinyarwanda') ||
+                (selectedUnit && isIkinyarwandaP2Unit(selectedUnit))) && (() => {
+                const supp = getIkinyarwandaP2SupplementaryInfo();
+                return (
+                  <div
+                    data-testid="ikinyarwanda-p2-supplementary-section"
+                    className="rounded-lg border border-sky-200 bg-sky-50/70 px-3 py-2.5 text-xs text-sky-950 space-y-1"
+                  >
+                    <div className="flex flex-wrap items-center gap-2 font-bold">
+                      <BookOpenCheck className="w-3.5 h-3.5 text-sky-700 shrink-0" />
+                      <span>{supp.title}</span>
+                      <span className="text-[10px] font-semibold text-sky-800 bg-sky-100 border border-sky-200 px-1.5 py-0.5 rounded">
+                        {selectedLanguage === 'rw'
+                          ? "Inyongera (si umutwe wa 9)"
+                          : selectedLanguage === 'fr'
+                            ? 'Supplémentaire (pas une 9e unité)'
+                            : 'Supplementary (not Unit 9)'}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-sky-900 leading-snug">
+                      {selectedLanguage === 'rw'
+                        ? `Iki gice cyo mu gitabo ${supp.edition} kigenewe imyandiko y'inyongera yo kwitoza gusoma. Imitwe n'impapuro z'imyandiko imwe n'imwe ntibiragenzurwa kuko PDF ya REB itabonekaga (HTTP 502).`
+                        : `Supplementary reading section from ${supp.edition}. Individual reading titles and page numbers are pending verification because the REB PDF returned HTTP 502.`}
+                    </p>
+                  </div>
+                );
+              })()}
             </div>
           )}
         </div>
@@ -2050,21 +2147,92 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
                 </td>
               </tr>
 
-              {/* Row 6: Lesson Location */}
-              <tr className="block md:table-row hover:bg-slate-50/50">
-                <td className="block md:table-cell w-full md:w-[34%] px-3.5 py-2.5 md:p-3 font-bold text-slate-900 bg-slate-50/90 border-b md:border-b-0 md:border-r border-slate-200 align-top">
-                  {t.locationLabel}
-                </td>
-                <td className="block md:table-cell w-full px-3.5 py-3 md:p-3">
-                  <input
-                    type="text"
-                    value={plan.lessonLocation}
-                    onChange={(e) => handleFieldChange('lessonLocation', e.target.value)}
-                    placeholder={t.locationPlaceholder}
-                    className="w-full min-h-[44px] md:min-h-0 p-2.5 md:p-2 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 md:focus:ring-1 focus:ring-emerald-500 text-sm md:text-xs text-slate-900 bg-white"
-                  />
-                </td>
-              </tr>
+              {/* Row 6: Lesson Location (dynamic single-language by selected subject) */}
+              {(() => {
+                const activeVenueSubject = (plan.subject || selSubject || '').trim();
+                const venueLang = detectLessonVenueLanguage(activeVenueSubject, selectedLanguage);
+                const venueLabel = getLessonVenueFieldLabel(activeVenueSubject, selectedLanguage);
+                const venueOptions = getLessonVenueOptions(venueLang);
+
+                const rawVenue = plan.lessonLocation || '';
+                const matchedOption = findMatchingVenueOption(rawVenue);
+                const currentVenueDisplay = matchedOption ? matchedOption[venueLang] : rawVenue;
+                const isPredefinedVenue = Boolean(matchedOption);
+                const showCustomVenueInput =
+                  customVenueMode || (Boolean(rawVenue.trim()) && !isPredefinedVenue);
+                const venueSelectValue = showCustomVenueInput
+                  ? CUSTOM_VENUE_OPTION_VALUE
+                  : isPredefinedVenue
+                    ? currentVenueDisplay
+                    : '';
+
+                const venuePlaceholder =
+                  venueLang === 'rw' ? '-- Hitamo aho isomo ribera --' : '-- Select lesson venue --';
+                const customOptionLabel =
+                  venueLang === 'rw' ? 'Ikindi' : 'Other';
+                const customInputPlaceholder =
+                  venueLang === 'rw' ? 'Andika aho isomo ribera...' : 'Enter custom lesson venue...';
+
+                return (
+                  <tr className="block md:table-row hover:bg-slate-50/50">
+                    <td className="block md:table-cell w-full md:w-[34%] px-3.5 py-2.5 md:p-3 font-bold text-slate-900 bg-slate-50/90 border-b md:border-b-0 md:border-r border-slate-200 align-top">
+                      <label htmlFor="lesson-venue-select" data-testid="lesson-venue-label">
+                        {venueLabel}
+                      </label>
+                    </td>
+                    <td className="block md:table-cell w-full px-3.5 py-3 md:p-3 space-y-2">
+                      <select
+                        id="lesson-venue-select"
+                        data-testid="lesson-venue-select"
+                        value={venueSelectValue}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setVenueChangePrompt(null);
+                          if (val === CUSTOM_VENUE_OPTION_VALUE) {
+                            setCustomVenueMode(true);
+                            if (isPredefinedVenue) {
+                              handleFieldChange('lessonLocation', '');
+                            }
+                          } else {
+                            setCustomVenueMode(false);
+                            handleFieldChange('lessonLocation', val);
+                          }
+                        }}
+                        className="w-full min-h-[44px] md:min-h-0 p-2.5 md:p-2 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 md:focus:ring-1 focus:ring-emerald-500 text-sm md:text-xs text-slate-900 bg-white"
+                      >
+                        <option value="">{venuePlaceholder}</option>
+                        {venueOptions.map((venue) => (
+                          <option key={venue} value={venue}>
+                            {venue}
+                          </option>
+                        ))}
+                        <option value={CUSTOM_VENUE_OPTION_VALUE}>{customOptionLabel}</option>
+                      </select>
+
+                      {venueChangePrompt && (
+                        <p
+                          data-testid="lesson-venue-language-prompt"
+                          className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2.5 py-1.5"
+                        >
+                          {venueChangePrompt}
+                        </p>
+                      )}
+
+                      {showCustomVenueInput && (
+                        <input
+                          type="text"
+                          data-testid="lesson-venue-custom-input"
+                          aria-label={customInputPlaceholder}
+                          value={rawVenue}
+                          onChange={(e) => handleFieldChange('lessonLocation', e.target.value)}
+                          placeholder={customInputPlaceholder}
+                          className="w-full min-h-[44px] md:min-h-0 p-2.5 md:p-2 rounded-lg border border-emerald-400 focus:outline-none focus:ring-2 md:focus:ring-1 focus:ring-emerald-500 text-sm md:text-xs text-slate-900 bg-white"
+                        />
+                      )}
+                    </td>
+                  </tr>
+                );
+              })()}
 
               {/* Row 7: Teaching Materials */}
               <tr className="block md:table-row hover:bg-slate-50/50">

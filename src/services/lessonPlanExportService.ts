@@ -12,7 +12,9 @@ import {
   PageOrientation,
   ShadingType,
   VerticalAlign,
-  VerticalMergeType
+  VerticalMergeType,
+  HeightRule,
+  LineRuleType
 } from 'docx';
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas-pro';
@@ -27,8 +29,7 @@ import {
   type FormattedCbcSection
 } from './cbcCompetencesService';
 import {
-  getLessonPlanUiStrings,
-  localizeEducationLevel
+  getLessonPlanUiStrings
 } from './lessonPlanTranslationService';
 import {
   createDefaultLessonPlanTemplate,
@@ -152,7 +153,6 @@ export const getLessonPlanLabels = (langMode: ExportLangMode) => {
         province: 'Intara',
         district: 'Akarere',
         academicYear: 'Umwaka w’Amashuri',
-        educationLevel: 'Icyiciro',
         teacherQualification: 'Impamyabumenyi',
         knowledgeAndSkills: 'Ubumenyi n’Ubushobozi',
         attitudesAndValues: 'Indangagaciro n’Imyifatire',
@@ -203,7 +203,6 @@ export const getLessonPlanLabels = (langMode: ExportLangMode) => {
         province: 'Province',
         district: 'District',
         academicYear: 'Année scolaire',
-        educationLevel: 'Niveau',
         teacherQualification: 'Qualification',
         knowledgeAndSkills: 'Savoirs et Savoir-faire',
         attitudesAndValues: 'Attitudes et Valeurs',
@@ -254,7 +253,6 @@ export const getLessonPlanLabels = (langMode: ExportLangMode) => {
         province: 'Province / Intara',
         district: 'District / Akarere',
         academicYear: 'Academic Year / Umwaka',
-        educationLevel: 'Level / Icyiciro',
         teacherQualification: 'Qualification / Impamyabumenyi',
         knowledgeAndSkills: 'Knowledge & Skills / Ubumenyi',
         attitudesAndValues: 'Attitudes & Values / Indangagaciro',
@@ -306,7 +304,6 @@ export const getLessonPlanLabels = (langMode: ExportLangMode) => {
         province: 'Province',
         district: 'District',
         academicYear: 'Academic Year',
-        educationLevel: 'Education Level',
         teacherQualification: 'Qualification',
         knowledgeAndSkills: 'Knowledge and Skills',
         attitudesAndValues: 'Attitudes and Values',
@@ -336,19 +333,13 @@ export const getLessonPlanExtraMetadata = (
   const resolved = template
     ? resolveAllTemplateLabels(template, langMode, labels)
     : null;
-  const isDeleted = (key: 'country' | 'province' | 'district' | 'academicYear' | 'educationLevel' | 'teacherQualification') =>
+  const isDeleted = (key: 'country' | 'province' | 'district' | 'academicYear' | 'teacherQualification') =>
     Boolean(template?.deletedLabels?.[key] || (template?.labels && !(key in template.labels)));
   const candidates: Array<{ label: string; value?: string }> = [
     ...(isDeleted('country') ? [] : [{ label: resolved ? resolved.country : labels.country, value: plan.country }]),
     ...(isDeleted('province') ? [] : [{ label: resolved ? resolved.province : labels.province, value: plan.province }]),
     ...(isDeleted('district') ? [] : [{ label: resolved ? resolved.district : labels.district, value: plan.district }]),
     ...(isDeleted('academicYear') ? [] : [{ label: resolved ? resolved.academicYear : labels.academicYear, value: plan.academicYear }]),
-    ...(isDeleted('educationLevel')
-      ? []
-      : [{
-          label: resolved ? resolved.educationLevel : labels.educationLevel,
-          value: plan.educationLevel ? localizeEducationLevel(plan.educationLevel, langMode) : plan.educationLevel
-        }]),
     ...(isDeleted('teacherQualification') ? [] : [{ label: resolved ? resolved.teacherQualification : labels.teacherQualification, value: plan.teacherQualification }])
   ];
   return candidates
@@ -431,10 +422,10 @@ const TABLE_BORDER = {
 };
 
 const CELL_PADDING = {
-  top: 32,
-  bottom: 32,
-  left: 60,
-  right: 60
+  top: 48,
+  bottom: 48,
+  left: 68,
+  right: 68
 };
 
 const HEADER_SHADING = {
@@ -690,18 +681,18 @@ const buildDocxCbcParagraphs = (
   page: LessonPlanTemplateConfig['page']
 ): Paragraph[] => {
   const fontName = resolveDocxFontName(style?.fontFamily || page.fontFamily);
-  const sizeHalfPt = Math.max(12, Math.round((style?.fontSizePt ?? Math.max(6.8, page.baseFontSizePt - 0.5)) * 2));
+  const sizeHalfPt = Math.max(13, Math.round((style?.fontSizePt ?? Math.max(7.2, page.baseFontSizePt - 0.3)) * 2));
   const colorHex = toDocxHex(style?.color, '000000');
   const align = toDocxAlign(style?.textAlign);
-  const lineSpacing = Math.round((style?.lineHeight ?? 1.08) * 185);
-  const paraAfter = style?.paragraphSpacingPx !== undefined ? Math.round(style.paragraphSpacingPx * 12) : 12;
+  const lineSpacing = Math.round((style?.lineHeight ?? 1.18) * 198);
+  const paraAfter = style?.paragraphSpacingPx !== undefined ? Math.round(style.paragraphSpacingPx * 12) : 16;
   const children: Paragraph[] = [];
 
   if (autoCbc.genericHeading) {
     children.push(
       new Paragraph({
         alignment: align,
-        spacing: { before: 0, after: Math.max(25, paraAfter), line: lineSpacing },
+        spacing: { before: 0, after: Math.max(22, paraAfter), line: lineSpacing },
         children: [
           new TextRun({
             text: autoCbc.genericHeading,
@@ -748,7 +739,7 @@ const buildDocxCbcParagraphs = (
     children.push(
       new Paragraph({
         alignment: align,
-        spacing: { before: 55, after: Math.max(25, paraAfter), line: lineSpacing },
+        spacing: { before: 52, after: Math.max(22, paraAfter), line: lineSpacing },
         children: [
           new TextRun({
             text: autoCbc.crossCuttingHeading,
@@ -908,8 +899,9 @@ const buildSingleWordDocument = (
   const isLandscape = page.defaultOrientation === 'landscape';
   const PAGE_W = isLandscape ? 16838 : 11906;
   const PAGE_H = isLandscape ? 11906 : 16838;
-  const MARGIN = 360;
-  const MAX_CONTENT_W = PAGE_W - MARGIN * 2;
+  const MARGIN_X = 340;
+  const MARGIN_Y = 240;
+  const MAX_CONTENT_W = PAGE_W - MARGIN_X * 2;
   const TOTAL_WIDTH = Math.round(MAX_CONTENT_W * ((page.tableWidthPct || 100) / 100));
 
   const schoolDisplay = (schoolName || plan.schoolName || 'GS GITUMBA').trim();
@@ -960,11 +952,11 @@ const buildSingleWordDocument = (
             ? { ...(cell.style || {}), ...template.labelStyles[labelOverrideKey] }
             : cell.style;
         const fontName = resolveDocxFontName(effectiveStyle?.fontFamily || page.fontFamily);
-        const sizeHalfPt = Math.max(11, Math.round((effectiveStyle?.fontSizePt ?? page.baseFontSizePt) * 2));
+        const sizeHalfPt = Math.max(13, Math.round((effectiveStyle?.fontSizePt ?? page.baseFontSizePt) * 2));
         const colorHex = toDocxHex(effectiveStyle?.color, '000000');
         const align = toDocxAlign(effectiveStyle?.textAlign);
-        const lineSpacing = Math.round((effectiveStyle?.lineHeight ?? 1.08) * 185);
-        const paraAfter = effectiveStyle?.paragraphSpacingPx !== undefined ? Math.round(effectiveStyle.paragraphSpacingPx * 12) : 6;
+        const lineSpacing = Math.round((effectiveStyle?.lineHeight ?? 1.18) * 198);
+        const paraAfter = effectiveStyle?.paragraphSpacingPx !== undefined ? Math.round(effectiveStyle.paragraphSpacingPx * 12) : 14;
         const indentLeft = effectiveStyle?.indentPx ? { left: Math.round(effectiveStyle.indentPx * 15) } : undefined;
 
         let paragraphs: Paragraph[];
@@ -1029,12 +1021,17 @@ const buildSingleWordDocument = (
           );
         } else {
           const lines = String(content.text ?? '').split('\n');
-          paragraphs = lines.map(
-            (line) =>
-              new Paragraph({
+          const isActivityCell =
+            tableId === 'activities_table' &&
+            row.kind !== 'header' &&
+            /_(teacher|learner)$/.test(cell.binding || '');
+          paragraphs = lines.map((line) => {
+            const numberedMatch = isActivityCell ? line.match(/^(\d+[.)])\s+(.*)$/) : null;
+            if (numberedMatch) {
+              return new Paragraph({
                 alignment: align,
-                indent: indentLeft,
-                spacing: { before: 0, after: paraAfter, line: lineSpacing },
+                indent: { left: 205, hanging: 205 },
+                spacing: { before: 0, after: Math.max(22, paraAfter), line: Math.round((effectiveStyle?.lineHeight ?? 1.18) * 200) },
                 children: [
                   new TextRun({
                     text: line,
@@ -1046,8 +1043,25 @@ const buildSingleWordDocument = (
                     color: colorHex
                   })
                 ]
-              })
-          );
+              });
+            }
+            return new Paragraph({
+              alignment: align,
+              indent: indentLeft,
+              spacing: { before: 0, after: paraAfter, line: lineSpacing },
+              children: [
+                new TextRun({
+                  text: line,
+                  font: fontName,
+                  size: sizeHalfPt,
+                  bold: Boolean(effectiveStyle?.bold),
+                  italics: Boolean(effectiveStyle?.italic),
+                  underline: effectiveStyle?.underline ? {} : undefined,
+                  color: colorHex
+                })
+              ]
+            });
+          });
           const resolvedActivitiesDesc = resolveTemplateActivityDescription(plan, template);
           if (
             tableId === 'activities_table' &&
@@ -1097,10 +1111,19 @@ const buildSingleWordDocument = (
         );
       });
 
-      const effectiveRowHeightPx = Math.max(row.heightPx || 0, row.minHeightPx || 0);
+      const fallbackMinHeightPx =
+        tableId === 'evaluation_table' && row.id === 'eval_self'
+          ? 62
+          : 0;
+      const effectiveRowHeightPx =
+        tableId === 'evaluation_table' && row.id === 'eval_self'
+          ? Math.max(fallbackMinHeightPx, Math.min(row.heightPx || 0, row.minHeightPx || 0) || 62)
+          : tableId === 'activities_table'
+            ? 0
+            : Math.max(row.heightPx || 0, row.minHeightPx || 0);
       return new TableRow({
         tableHeader: row.kind === 'header',
-        height: effectiveRowHeightPx > 0 ? { value: Math.round(effectiveRowHeightPx * 15), rule: 'atLeast' } : undefined,
+        height: effectiveRowHeightPx > 0 ? { value: Math.round(effectiveRowHeightPx * 15), rule: HeightRule.ATLEAST } : undefined,
         children: cells
       });
     });
@@ -1146,12 +1169,26 @@ const buildSingleWordDocument = (
   };
 
   const spacer = (px: number) =>
-    new Paragraph({ spacing: { before: 0, after: Math.max(0, Math.round(px * 6)) } });
+    new Paragraph({
+      spacing: {
+        before: 0,
+        after: 0,
+        line: Math.max(20, Math.round(px * 15)),
+        lineRule: LineRuleType.EXACT
+      },
+      children: [new TextRun({ text: '', size: 2 })]
+    });
 
   const children: Array<Table | Paragraph> = [];
   for (const section of template.sections) {
     if (!section.visible) continue;
-    const spacingAfterPx = section.spacingBottomPx ?? page.sectionSpacingPx;
+    const rawSpacingAfterPx = section.spacingBottomPx ?? page.sectionSpacingPx;
+    const spacingAfterPx =
+      section.id === 'activities_table'
+        ? Math.min(Math.max(rawSpacingAfterPx, 5), 7)
+        : section.id === 'evaluation_table'
+          ? 0
+          : Math.min(Math.max(rawSpacingAfterPx, 4), 5);
 
     if (section.id === 'header_bar') {
       const showSchool = !template.deletedLabels?.school && Boolean(labels.school);
@@ -1236,7 +1273,7 @@ const buildSingleWordDocument = (
       children.push(
         new Paragraph({
           alignment: toDocxAlign(ts.textAlign || 'center'),
-          spacing: { before: 20, after: Math.max(20, Math.round(spacingAfterPx * 6)) },
+          spacing: { before: 10, after: Math.max(40, Math.round(spacingAfterPx * 15)) },
           shading: buildDocxShading(ts.backgroundColor),
           children: [
             new TextRun({
@@ -1291,7 +1328,7 @@ const buildSingleWordDocument = (
           new TextRun({
             text: labels.standardNote,
             font: resolveDocxFontName(page.fontFamily),
-            size: Math.max(12, Math.round((page.baseFontSizePt - 0.5) * 2)),
+            size: Math.max(13, Math.round((page.baseFontSizePt - 0.5) * 2)),
             italics: true,
             color: '334155'
           })
@@ -1313,10 +1350,10 @@ const buildSingleWordDocument = (
               height: PAGE_H
             },
             margin: {
-              top: MARGIN,
-              bottom: MARGIN,
-              left: MARGIN,
-              right: MARGIN
+              top: MARGIN_Y,
+              bottom: MARGIN_Y,
+              left: MARGIN_X,
+              right: MARGIN_X
             }
           }
         },
@@ -1547,8 +1584,8 @@ export const buildMultiCopyPrintHtml = async (
       background: #ffffff !important;
       color: #000000 !important;
       font-family: 'Times New Roman', Times, Georgia, serif !important;
-      font-size: 7pt !important;
-      line-height: 1.12 !important;
+      font-size: 7.5pt !important;
+      line-height: 1.18 !important;
       width: 100% !important;
     }
     .lesson-copy-block {
@@ -1562,7 +1599,7 @@ export const buildMultiCopyPrintHtml = async (
     }
     .copy-banner {
       font-family: 'Times New Roman', Times, Georgia, serif !important;
-      font-size: 7pt !important;
+      font-size: 7.5pt !important;
       font-weight: bold !important;
       color: #0f766e !important;
       border-bottom: 0.75pt solid #94a3b8 !important;
@@ -1580,7 +1617,7 @@ export const buildMultiCopyPrintHtml = async (
     }
     .lp-doc-heading {
       text-align: center;
-      font-size: 10.5pt;
+      font-size: 11pt;
       font-weight: bold;
       letter-spacing: 0.05em;
       text-transform: uppercase;
@@ -1591,7 +1628,23 @@ export const buildMultiCopyPrintHtml = async (
       border-collapse: collapse !important;
       table-layout: fixed !important;
       page-break-inside: auto !important;
-      margin-bottom: 1mm !important;
+      margin-bottom: 0 !important;
+    }
+    [data-testid^="lp-section-"] {
+      margin-bottom: 1.35mm !important;
+    }
+    [data-testid="lp-section-activities_table"] {
+      margin-bottom: 1.85mm !important;
+    }
+    [data-testid="lp-section-evaluation_table"] {
+      margin-top: 0 !important;
+      margin-bottom: 0 !important;
+      page-break-inside: avoid !important;
+      break-inside: avoid !important;
+    }
+    [data-testid="lp-section-evaluation_table"] tbody tr:first-child td {
+      height: 16.4mm !important;
+      vertical-align: top !important;
     }
     th, td {
       box-sizing: border-box !important;
@@ -1601,9 +1654,9 @@ export const buildMultiCopyPrintHtml = async (
     table:not(.lp-template-table) th,
     table:not(.lp-template-table) td {
       border: 1px solid #000000;
-      padding: 2px 3.5px;
-      font-size: 7pt;
-      line-height: 1.12;
+      padding: 3.2px 4.5px;
+      font-size: 7.5pt;
+      line-height: 1.18;
       white-space: pre-wrap;
       vertical-align: top;
       color: #000000;
@@ -1620,6 +1673,10 @@ export const buildMultiCopyPrintHtml = async (
     tr {
       page-break-inside: avoid !important;
       break-inside: avoid !important;
+    }
+    tr[data-stage-row="development"] {
+      page-break-inside: auto !important;
+      break-inside: auto !important;
     }
     .avoid-break {
       page-break-inside: avoid !important;

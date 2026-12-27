@@ -3485,7 +3485,6 @@ export const AdminLessonPlanTemplateDesigner: React.FC = () => {
                         'province',
                         'district',
                         'academicYear',
-                        'educationLevel',
                         'teacherQualification'
                       ];
                       return (
@@ -3627,9 +3626,7 @@ export const AdminLessonPlanTemplateDesigner: React.FC = () => {
                                                 ? samplePlan.district
                                                 : hk === 'academicYear'
                                                   ? samplePlan.academicYear
-                                                  : hk === 'educationLevel'
-                                                    ? samplePlan.educationLevel
-                                                    : samplePlan.teacherQualification;
+                                                  : samplePlan.teacherQualification;
                                     return (
                                       <div
                                         key={hk}

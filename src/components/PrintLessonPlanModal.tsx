@@ -25,7 +25,11 @@ import {
   resolveCustomBlockText,
   resolveTemplateActivityDescription,
   resolveTemplateCellContent,
-  resolveTemplateStageDuration
+  resolveTemplateStageDuration,
+  detectLessonVenueLanguage,
+  isExplicitVenueSubject,
+  getLessonVenueFieldLabel,
+  localizeLessonVenueValue
 } from '../services/lessonPlanTemplateService';
 import {
   Printer,
@@ -89,6 +93,46 @@ interface LessonPlanDocumentProps {
   template?: LessonPlanTemplateConfig | null;
 }
 
+const NUMBERED_ACTIVITY_RE = /^(\d+[.)])\s+(.*)$/;
+
+function renderActivityLines(text: string, isCompact: boolean): React.ReactNode {
+  const normalized = String(text || '').trim();
+  if (!normalized || normalized === '—') {
+    return normalized || '';
+  }
+  const lines = normalized.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const hasNumberedLine = lines.some((line) => NUMBERED_ACTIVITY_RE.test(line));
+  if (!hasNumberedLine) {
+    return text;
+  }
+  return (
+    <div className={isCompact ? 'space-y-[2.2px]' : 'space-y-1'}>
+      {lines.map((line, idx) => {
+        const isNumbered = NUMBERED_ACTIVITY_RE.test(line);
+        if (!isNumbered) {
+          return (
+            <div key={idx} className={isCompact ? 'leading-[1.18] break-words' : 'leading-snug break-words'}>
+              {line}
+            </div>
+          );
+        }
+        return (
+          <div
+            key={idx}
+            className={
+              isCompact
+                ? 'pl-[13px] -indent-[13px] leading-[1.18] break-words'
+                : 'pl-[17px] -indent-[17px] leading-snug break-words'
+            }
+          >
+            {line}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 export const LessonPlanDocument: React.FC<LessonPlanDocumentProps> = ({
   plan: rawPlan,
   langMode,
@@ -123,7 +167,7 @@ export const LessonPlanDocument: React.FC<LessonPlanDocumentProps> = ({
   const activitiesDescriptionDisplay = resolveTemplateActivityDescription(plan, template);
 
   const renderCbcBlock = (cbc: FormattedCbcSection, compact = false) => (
-    <div className={compact ? 'space-y-1.5 text-xs leading-snug text-black' : 'space-y-0.5 leading-[1.12] text-black'}>
+    <div className={compact ? 'space-y-1.5 text-xs leading-snug text-black' : 'space-y-0.5 leading-[1.18] text-black'}>
       <div>
         {cbc.genericHeading && (
           <div className="font-bold text-black">{cbc.genericHeading}</div>
@@ -160,16 +204,26 @@ export const LessonPlanDocument: React.FC<LessonPlanDocumentProps> = ({
     const tableWidthStyle = `${template.page.tableWidthPct || 100}%`;
 
     const renderRow = (row: (typeof tableDef.rows)[number], isThead: boolean) => {
-      const effectiveMinH = row.minHeightPx || row.heightPx;
+      const effectiveMinH =
+        tableId === 'evaluation_table' && row.id === 'eval_self'
+          ? 62
+          : tableId === 'activities_table' && !isThead
+            ? undefined
+            : (row.minHeightPx || row.heightPx || undefined);
       const rowHeightStyle: React.CSSProperties | undefined =
-        row.heightPx || row.minHeightPx
+        effectiveMinH
           ? {
-              height: effectiveMinH ? `${effectiveMinH}px` : undefined,
-              minHeight: row.minHeightPx ? `${row.minHeightPx}px` : undefined
+              height: `${effectiveMinH}px`,
+              minHeight: `${effectiveMinH}px`
             }
           : undefined;
       return (
-        <tr key={row.id} style={rowHeightStyle} className="lp-template-row">
+        <tr
+          key={row.id}
+          style={rowHeightStyle}
+          className="lp-template-row"
+          data-stage-row={tableId === 'activities_table' && !isThead ? row.stageKey : undefined}
+        >
           {tableDef.columns.map((col) => {
             const cell = row.cells[col.id];
             if (!cell || cell.hiddenByMerge) return null;
@@ -196,18 +250,24 @@ export const LessonPlanDocument: React.FC<LessonPlanDocumentProps> = ({
             const inlineStyle = buildCellInlineStyle(mergedStyle, template.page, {
               isPrintCompact: !previewResponsive,
               defaultBg: isThead ? '#f1f5f9' : '#ffffff',
-              defaultPadding: previewResponsive ? '5px' : '2px 4px'
+              defaultPadding: previewResponsive ? '5px' : undefined
             });
 
             const CellTag = isThead ? 'th' : 'td';
-            let renderedBody: React.ReactNode = content.text || '';
+            const isActivityTextCell =
+              tableId === 'activities_table' &&
+              !isThead &&
+              /_(teacher|learner)$/.test(cell.binding || '');
+            let renderedBody: React.ReactNode = isActivityTextCell
+              ? renderActivityLines(content.text || '', !previewResponsive)
+              : (content.text || '');
 
             if (content.kind === 'class_size') {
               renderedBody = (
                 <>
                   <div>{content.classSizeTotal || '—'}</div>
                   {content.classSizeBreakdown && (
-                    <div className={`${previewResponsive ? 'text-[10px] md:text-[8pt]' : 'text-[6.8pt]'} text-slate-800 font-normal`}>
+                    <div className={`${previewResponsive ? 'text-[10px] md:text-[8.5pt]' : 'text-[7.2pt]'} text-slate-800 font-normal`}>
                       {content.classSizeBreakdown}
                     </div>
                   )}
@@ -218,7 +278,7 @@ export const LessonPlanDocument: React.FC<LessonPlanDocumentProps> = ({
                 <>
                   <div className="font-bold">{content.stageLabel}</div>
                   {content.stageDuration && (
-                    <div className={`font-normal mt-0.5 text-slate-800 ${previewResponsive ? 'text-[10px] md:text-[8pt]' : 'text-[6.8pt]'}`}>
+                    <div className={`font-normal mt-0.5 text-slate-800 ${previewResponsive ? 'text-[10px] md:text-[8.5pt]' : 'text-[7.2pt]'}`}>
                       ({content.stageDuration})
                     </div>
                   )}
@@ -242,7 +302,7 @@ export const LessonPlanDocument: React.FC<LessonPlanDocumentProps> = ({
                   <div
                     data-testid="doc-activities-description"
                     className={`font-normal mt-0.5 whitespace-pre-wrap break-words text-left leading-[1.12] ${
-                      previewResponsive ? 'text-[10.5px] md:text-[7.5pt]' : 'text-[6.3pt]'
+                      previewResponsive ? 'text-[10.5px] md:text-[8pt]' : 'text-[6.8pt]'
                     }`}
                   >
                     {activitiesDescriptionDisplay}
@@ -285,10 +345,19 @@ export const LessonPlanDocument: React.FC<LessonPlanDocumentProps> = ({
           ? evaluationRows.slice(1)
           : [];
 
+    const effectiveBottomSpacingPx =
+      tableId === 'activities_table'
+        ? Math.min(Math.max(spacingBottomPx, 5), 7)
+        : tableId === 'evaluation_table'
+          ? 0
+          : Math.min(Math.max(spacingBottomPx, 4), 5);
+
     return (
       <div
         className="w-full overflow-x-auto sm:overflow-visible"
-        style={{ marginBottom: `${spacingBottomPx}px` }}
+        style={{
+          marginBottom: `${effectiveBottomSpacingPx}px`
+        }}
         data-testid={`lp-section-${tableId}`}
       >
         <table
@@ -314,12 +383,12 @@ export const LessonPlanDocument: React.FC<LessonPlanDocumentProps> = ({
               const labelStyle = buildCellInlineStyle(
                 { bold: true, backgroundColor: '#f1f5f9', verticalAlign: 'top', textAlign: 'left' },
                 template.page,
-                { isPrintCompact: !previewResponsive, defaultPadding: previewResponsive ? '5px' : '2px 4px' }
+                { isPrintCompact: !previewResponsive, defaultPadding: previewResponsive ? '5px' : undefined }
               );
               const valStyle = buildCellInlineStyle(
                 { verticalAlign: 'top', textAlign: 'left', wrap: 'pre-wrap' },
                 template.page,
-                { isPrintCompact: !previewResponsive, defaultPadding: previewResponsive ? '5px' : '2px 4px' }
+                { isPrintCompact: !previewResponsive, defaultPadding: previewResponsive ? '5px' : undefined }
               );
               return (
                 <tr key={`extra-${tableId}-${idx}`}>
@@ -412,13 +481,13 @@ export const LessonPlanDocument: React.FC<LessonPlanDocumentProps> = ({
               key={section.id}
               data-testid="lp-section-title"
               className={`lp-doc-heading uppercase avoid-break ${
-                previewResponsive ? 'text-base md:text-lg py-0.5' : 'text-[10.5pt] py-0'
+                previewResponsive ? 'text-base md:text-lg py-0.5' : 'text-[11pt] py-0'
               }`}
               style={{
                 marginTop: '1px',
                 marginBottom: `${spacing}px`,
                 fontFamily: ts.fontFamily || template.page.fontFamily,
-                fontSize: ts.fontSizePt ? `${previewResponsive ? Math.max(ts.fontSizePt, 13) : ts.fontSizePt}pt` : undefined,
+                fontSize: ts.fontSizePt ? `${previewResponsive ? Math.max(ts.fontSizePt, 13.5) : ts.fontSizePt}pt` : undefined,
                 fontWeight: ts.bold === false ? 400 : 700,
                 fontStyle: ts.italic ? 'italic' : 'normal',
                 textDecoration: ts.underline ? 'underline' : 'none',
@@ -503,7 +572,17 @@ export const LessonPlanDocument: React.FC<LessonPlanDocumentProps> = ({
     { label: labels.keyUnitCompetence, value: plan.keyUnitCompetence || '—' },
     { label: labels.lessonTitle, value: plan.lessonTitle || '—', bold: true },
     { label: labels.learningObjectives, value: plan.learningObjectives || '—' },
-    { label: labels.lessonLocation, value: plan.lessonLocation || '—' },
+    {
+      label: isExplicitVenueSubject(plan.subject || '')
+        ? getLessonVenueFieldLabel(plan.subject || '', langMode === 'rw' ? 'rw' : 'en')
+        : labels.lessonLocation,
+      value: plan.lessonLocation
+        ? localizeLessonVenueValue(
+            plan.lessonLocation,
+            detectLessonVenueLanguage(plan.subject || '', langMode === 'rw' ? 'rw' : 'en')
+          )
+        : '—'
+    },
     { label: labels.teachingMaterials, value: plan.teachingMaterials || '—' },
     { label: labels.references, value: plan.references || '—' },
     ...extraContextRows
@@ -701,15 +780,19 @@ export const LessonPlanDocument: React.FC<LessonPlanDocumentProps> = ({
                     )}
                     <div className="px-2.5 py-2">
                       {labels.teacherActivities && (
-                        <div className="text-[11px] font-bold text-slate-700 mb-0.5">{labels.teacherActivities}</div>
+                        <div className="text-[11px] font-bold text-slate-700 mb-1">{labels.teacherActivities}</div>
                       )}
-                      <div className="text-xs whitespace-pre-wrap break-words">{stage.teacherActivities || '—'}</div>
+                      <div className="text-xs whitespace-pre-wrap break-words">
+                        {renderActivityLines(stage.teacherActivities || '—', false)}
+                      </div>
                     </div>
                     <div className="px-2.5 py-2">
                       {labels.learnerActivities && (
-                        <div className="text-[11px] font-bold text-slate-700 mb-0.5">{labels.learnerActivities}</div>
+                        <div className="text-[11px] font-bold text-slate-700 mb-1">{labels.learnerActivities}</div>
                       )}
-                      <div className="text-xs whitespace-pre-wrap break-words">{stage.learnerActivities || '—'}</div>
+                      <div className="text-xs whitespace-pre-wrap break-words">
+                        {renderActivityLines(stage.learnerActivities || '—', false)}
+                      </div>
                     </div>
                     {stageCbc && (
                       <div className="px-2.5 py-2 bg-slate-50/70" data-testid="mobile-auto-cbc-stage-card">
@@ -776,7 +859,7 @@ export const LessonPlanDocument: React.FC<LessonPlanDocumentProps> = ({
     </div>
   );
 
-  const fontSizeClass = previewResponsive ? 'text-[12px] md:text-[9.5pt] leading-relaxed md:leading-snug' : 'text-[7pt] leading-[1.12]';
+  const fontSizeClass = previewResponsive ? 'text-[12.5px] md:text-[10pt] leading-relaxed md:leading-snug' : 'text-[7.5pt] leading-[1.18]';
   const paddingClass = previewResponsive ? 'p-3 sm:p-5 md:p-6' : 'p-2 sm:p-3 print:p-0';
 
   return (
@@ -1109,6 +1192,8 @@ export const PrintLessonPlanModal: React.FC<PrintLessonPlanModalProps> = ({
       clone.id = 'pdf-capture-lesson-plan';
       clone.style.display = 'block';
       clone.style.visibility = 'visible';
+      clone.style.padding = '0px';
+      clone.style.margin = '0px';
       captureHost.appendChild(clone);
       document.body.appendChild(captureHost);
 
