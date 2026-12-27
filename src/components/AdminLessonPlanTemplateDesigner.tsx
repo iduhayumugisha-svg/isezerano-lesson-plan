@@ -2015,6 +2015,81 @@ export const AdminLessonPlanTemplateDesigner: React.FC = () => {
                       </div>
                     </div>
 
+                    {/* Admin-Only Teacher-Hidden Defaults (Shown in Generate / Final Document / Print / PDF / Word) */}
+                    <div
+                      className="space-y-3 p-3 rounded-xl bg-indigo-50/70 border border-indigo-200"
+                      data-testid="admin-only-stage-defaults"
+                    >
+                      <div>
+                        <div className="font-extrabold text-indigo-950 uppercase tracking-wide text-[11px]">
+                          Admin-Only Stage Defaults (Hidden from Teacher Form)
+                        </div>
+                        <p className="text-[10.5px] text-indigo-900/80 mt-0.5 leading-snug">
+                          <strong>Timing of Each Stage</strong>, <strong>Description of Teaching and Learning Activities</strong>, and <strong>Generic Competences</strong> are hidden while teachers fill the form and appear automatically after clicking Generate and in Final Document, Print, PDF &amp; Word export.
+                        </p>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <div className="font-bold text-slate-800 text-[11px]">Timing of Each Stage</div>
+                        <div className="grid grid-cols-3 gap-1.5">
+                          {([
+                            { key: 'introduction', label: 'Intro', placeholder: '5 min' },
+                            { key: 'development', label: 'Dev', placeholder: '30 min' },
+                            { key: 'conclusion', label: 'Conc', placeholder: '5 min' }
+                          ] as const).map((st) => (
+                            <label key={st.key} className="block">
+                              <span className="block text-[10px] font-semibold text-slate-700 mb-0.5">
+                                {st.label}
+                              </span>
+                              <input
+                                type="text"
+                                data-testid={`admin-default-timing-${st.key}`}
+                                value={draft.adminStageDefaults?.stageTimings?.[st.key] ?? ''}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  pushDraftChange((prev) => ({
+                                    ...prev,
+                                    adminStageDefaults: {
+                                      ...(prev.adminStageDefaults || {}),
+                                      stageTimings: {
+                                        ...(prev.adminStageDefaults?.stageTimings || {}),
+                                        [st.key]: val
+                                      }
+                                    }
+                                  }));
+                                }}
+                                placeholder={st.placeholder}
+                                className="w-full px-2 py-1.5 rounded-lg border border-indigo-200 bg-white text-[11px] font-medium text-slate-900 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                              />
+                            </label>
+                          ))}
+                        </div>
+                      </div>
+
+                      <label className="block space-y-1">
+                        <span className="block font-bold text-slate-800 text-[11px]">
+                          Description of Teaching and Learning Activities
+                        </span>
+                        <textarea
+                          rows={3}
+                          data-testid="admin-default-activities-description"
+                          value={draft.adminStageDefaults?.activitiesDescription ?? ''}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            pushDraftChange((prev) => ({
+                              ...prev,
+                              adminStageDefaults: {
+                                ...(prev.adminStageDefaults || {}),
+                                activitiesDescription: val
+                              }
+                            }));
+                          }}
+                          placeholder="Default overall description shown automatically in Generated Lesson Plan, Print, PDF & Word..."
+                          className="w-full px-2.5 py-2 rounded-lg border border-indigo-200 bg-white text-[11px] text-slate-900 leading-snug focus:outline-none focus:ring-1 focus:ring-indigo-500 resize-y"
+                        />
+                      </label>
+                    </div>
+
                     {/* Active Table Selector */}
                     <div className="space-y-2">
                       <label className="block font-extrabold uppercase tracking-wide text-[11px] text-slate-700">

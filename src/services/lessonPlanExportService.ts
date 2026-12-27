@@ -42,6 +42,7 @@ import {
 import {
   resolveAllTemplateLabels,
   resolveCustomBlockText,
+  resolveTemplateActivityDescription,
   resolveTemplateCellContent
 } from './lessonPlanTemplateService';
 
@@ -430,10 +431,10 @@ const TABLE_BORDER = {
 };
 
 const CELL_PADDING = {
-  top: 70,
-  bottom: 70,
-  left: 90,
-  right: 90
+  top: 32,
+  bottom: 32,
+  left: 60,
+  right: 60
 };
 
 const HEADER_SHADING = {
@@ -469,7 +470,7 @@ const makeCell = (options: {
     (line) =>
       new Paragraph({
         alignment: align,
-        spacing: { before: 0, after: 15, line: 220 },
+        spacing: { before: 0, after: 8, line: 195 },
         children: [
           new TextRun({
             text: line,
@@ -692,8 +693,8 @@ const buildDocxCbcParagraphs = (
   const sizeHalfPt = Math.max(12, Math.round((style?.fontSizePt ?? Math.max(6.8, page.baseFontSizePt - 0.5)) * 2));
   const colorHex = toDocxHex(style?.color, '000000');
   const align = toDocxAlign(style?.textAlign);
-  const lineSpacing = Math.round((style?.lineHeight ?? 1.15) * 195);
-  const paraAfter = style?.paragraphSpacingPx !== undefined ? Math.round(style.paragraphSpacingPx * 15) : 30;
+  const lineSpacing = Math.round((style?.lineHeight ?? 1.08) * 185);
+  const paraAfter = style?.paragraphSpacingPx !== undefined ? Math.round(style.paragraphSpacingPx * 12) : 12;
   const children: Paragraph[] = [];
 
   if (autoCbc.genericHeading) {
@@ -907,7 +908,7 @@ const buildSingleWordDocument = (
   const isLandscape = page.defaultOrientation === 'landscape';
   const PAGE_W = isLandscape ? 16838 : 11906;
   const PAGE_H = isLandscape ? 11906 : 16838;
-  const MARGIN = 720;
+  const MARGIN = 360;
   const MAX_CONTENT_W = PAGE_W - MARGIN * 2;
   const TOTAL_WIDTH = Math.round(MAX_CONTENT_W * ((page.tableWidthPct || 100) / 100));
 
@@ -950,7 +951,7 @@ const buildSingleWordDocument = (
           .slice(cIdx, Math.min(colWidths.length, cIdx + (cell.colSpan || 1)))
           .reduce((a, b) => a + b, 0);
 
-        const content = resolveTemplateCellContent(cell, plan, langMode, labels, template, cbcLibrary);
+        const content = resolveTemplateCellContent(cell, rawPlan, langMode, labels, template, cbcLibrary);
         const labelOverrideKey = cell.binding?.startsWith('label:')
           ? (cell.binding.slice('label:'.length) as keyof NonNullable<LessonPlanTemplateConfig['labelStyles']>)
           : undefined;
@@ -962,8 +963,8 @@ const buildSingleWordDocument = (
         const sizeHalfPt = Math.max(11, Math.round((effectiveStyle?.fontSizePt ?? page.baseFontSizePt) * 2));
         const colorHex = toDocxHex(effectiveStyle?.color, '000000');
         const align = toDocxAlign(effectiveStyle?.textAlign);
-        const lineSpacing = Math.round((effectiveStyle?.lineHeight ?? 1.2) * 195);
-        const paraAfter = effectiveStyle?.paragraphSpacingPx !== undefined ? Math.round(effectiveStyle.paragraphSpacingPx * 15) : 15;
+        const lineSpacing = Math.round((effectiveStyle?.lineHeight ?? 1.08) * 185);
+        const paraAfter = effectiveStyle?.paragraphSpacingPx !== undefined ? Math.round(effectiveStyle.paragraphSpacingPx * 12) : 6;
         const indentLeft = effectiveStyle?.indentPx ? { left: Math.round(effectiveStyle.indentPx * 15) } : undefined;
 
         let paragraphs: Paragraph[];
@@ -1047,22 +1048,23 @@ const buildSingleWordDocument = (
                 ]
               })
           );
+          const resolvedActivitiesDesc = resolveTemplateActivityDescription(plan, template);
           if (
             tableId === 'activities_table' &&
             cell.binding === 'label:activitiesGroup' &&
-            plan.activitiesDescription?.trim()
+            resolvedActivitiesDesc
           ) {
-            const descLines = plan.activitiesDescription.trim().split('\n');
+            const descLines = resolvedActivitiesDesc.split('\n');
             descLines.forEach((dLine) => {
               paragraphs.push(
                 new Paragraph({
                   alignment: AlignmentType.LEFT,
-                  spacing: { before: 15, after: 10, line: lineSpacing },
+                  spacing: { before: 8, after: 6, line: lineSpacing },
                   children: [
                     new TextRun({
                       text: dLine,
                       font: fontName,
-                      size: Math.max(11, sizeHalfPt - 2),
+                      size: Math.max(10, sizeHalfPt - 1),
                       bold: false,
                       color: colorHex
                     })
@@ -1144,7 +1146,7 @@ const buildSingleWordDocument = (
   };
 
   const spacer = (px: number) =>
-    new Paragraph({ spacing: { before: 0, after: Math.max(0, Math.round(px * 12)) } });
+    new Paragraph({ spacing: { before: 0, after: Math.max(0, Math.round(px * 6)) } });
 
   const children: Array<Table | Paragraph> = [];
   for (const section of template.sections) {
@@ -1234,7 +1236,7 @@ const buildSingleWordDocument = (
       children.push(
         new Paragraph({
           alignment: toDocxAlign(ts.textAlign || 'center'),
-          spacing: { before: 80, after: Math.max(40, Math.round(spacingAfterPx * 12)) },
+          spacing: { before: 20, after: Math.max(20, Math.round(spacingAfterPx * 6)) },
           shading: buildDocxShading(ts.backgroundColor),
           children: [
             new TextRun({
@@ -1381,31 +1383,56 @@ export const exportLessonPlanToPdf = async (
 
   const pdfPageWidth = orientation === 'landscape' ? 297 : 210;
   const pdfPageHeight = orientation === 'landscape' ? 210 : 297;
-  const marginMm = 6;
+  const marginMm = 4;
   const topHeaderReserveMm = copies > 1 ? 3.5 : 0;
   const printableWidth = pdfPageWidth - marginMm * 2;
   const printableHeight = pdfPageHeight - marginMm * 2 - topHeaderReserveMm;
 
-  const pxPerMm = canvas.width / printableWidth;
-  const sliceHeightPx = Math.max(1, Math.floor(printableHeight * pxPerMm));
-  const pageSlices: Array<{ imgData: string; heightMm: number; alias: string }> = [];
+  // Smart single-page A4 auto-fit:
+  // If natural height overflows moderately (<= 1.45x printable height), scale proportionally
+  // onto ONE legible A4 page without truncating or dropping a single word or row.
+  // If genuinely very long (> 1.45x), paginate cleanly so text stays readable.
+  const naturalHeightMm = (canvas.height / canvas.width) * printableWidth;
+  const fitSinglePage = naturalHeightMm <= printableHeight * 1.45;
+  const renderWidthMm =
+    fitSinglePage && naturalHeightMm > printableHeight
+      ? printableWidth * (printableHeight / naturalHeightMm)
+      : printableWidth;
+  const renderOffsetX = marginMm + (printableWidth - renderWidthMm) / 2;
 
-  for (let yPx = 0, sliceIdx = 0; yPx < canvas.height; yPx += sliceHeightPx, sliceIdx++) {
-    const chunkH = Math.min(sliceHeightPx, canvas.height - yPx);
-    const sliceCanvas = document.createElement('canvas');
-    sliceCanvas.width = canvas.width;
-    sliceCanvas.height = chunkH;
-    const ctx = sliceCanvas.getContext('2d');
-    if (ctx) {
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, sliceCanvas.width, sliceCanvas.height);
-      ctx.drawImage(canvas, 0, yPx, canvas.width, chunkH, 0, 0, canvas.width, chunkH);
-    }
+  const pageSlices: Array<{ imgData: string; heightMm: number; widthMm: number; offsetX: number; alias: string }> = [];
+
+  if (fitSinglePage) {
+    const fittedHeightMm = Math.min(printableHeight, (canvas.height / canvas.width) * renderWidthMm);
     pageSlices.push({
-      imgData: sliceCanvas.toDataURL('image/jpeg', jpegQuality),
-      heightMm: chunkH / pxPerMm,
-      alias: `lp_slice_${sliceIdx}`
+      imgData: canvas.toDataURL('image/jpeg', jpegQuality),
+      heightMm: fittedHeightMm,
+      widthMm: renderWidthMm,
+      offsetX: renderOffsetX,
+      alias: 'lp_slice_0'
     });
+  } else {
+    const pxPerMm = canvas.width / printableWidth;
+    const sliceHeightPx = Math.max(1, Math.floor(printableHeight * pxPerMm));
+    for (let yPx = 0, sliceIdx = 0; yPx < canvas.height; yPx += sliceHeightPx, sliceIdx++) {
+      const chunkH = Math.min(sliceHeightPx, canvas.height - yPx);
+      const sliceCanvas = document.createElement('canvas');
+      sliceCanvas.width = canvas.width;
+      sliceCanvas.height = chunkH;
+      const ctx = sliceCanvas.getContext('2d');
+      if (ctx) {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, sliceCanvas.width, sliceCanvas.height);
+        ctx.drawImage(canvas, 0, yPx, canvas.width, chunkH, 0, 0, canvas.width, chunkH);
+      }
+      pageSlices.push({
+        imgData: sliceCanvas.toDataURL('image/jpeg', jpegQuality),
+        heightMm: chunkH / pxPerMm,
+        widthMm: printableWidth,
+        offsetX: marginMm,
+        alias: `lp_slice_${sliceIdx}`
+      });
+    }
   }
 
   const pdf = new jsPDF({
@@ -1434,9 +1461,9 @@ export const exportLessonPlanToPdf = async (
       pdf.addImage(
         slice.imgData,
         'JPEG',
-        marginMm,
+        slice.offsetX,
         marginMm + topHeaderReserveMm,
-        printableWidth,
+        slice.widthMm,
         slice.heightMm,
         slice.alias,
         'FAST'
@@ -1507,7 +1534,7 @@ export const buildMultiCopyPrintHtml = async (
   <style>
     @page {
       size: A4 ${opts.orientation};
-      margin: 6mm 8mm 6mm 8mm;
+      margin: 4mm 6mm 4mm 6mm;
     }
     *, *::before, *::after {
       box-sizing: border-box !important;
@@ -1520,8 +1547,8 @@ export const buildMultiCopyPrintHtml = async (
       background: #ffffff !important;
       color: #000000 !important;
       font-family: 'Times New Roman', Times, Georgia, serif !important;
-      font-size: 7.5pt !important;
-      line-height: 1.2 !important;
+      font-size: 7pt !important;
+      line-height: 1.12 !important;
       width: 100% !important;
     }
     .lesson-copy-block {
@@ -1535,12 +1562,12 @@ export const buildMultiCopyPrintHtml = async (
     }
     .copy-banner {
       font-family: 'Times New Roman', Times, Georgia, serif !important;
-      font-size: 7.5pt !important;
+      font-size: 7pt !important;
       font-weight: bold !important;
       color: #0f766e !important;
       border-bottom: 0.75pt solid #94a3b8 !important;
-      padding-bottom: 1.5px !important;
-      margin-bottom: 3px !important;
+      padding-bottom: 1px !important;
+      margin-bottom: 2px !important;
     }
     .rwanda-cbc-document {
       width: 100% !important;
@@ -1553,17 +1580,18 @@ export const buildMultiCopyPrintHtml = async (
     }
     .lp-doc-heading {
       text-align: center;
-      font-size: 12pt;
+      font-size: 10.5pt;
       font-weight: bold;
-      letter-spacing: 0.06em;
+      letter-spacing: 0.05em;
       text-transform: uppercase;
       color: #000000;
-      margin: 4px 0 6px 0;
+      margin: 1px 0 3px 0;
     }
     table {
       border-collapse: collapse !important;
       table-layout: fixed !important;
       page-break-inside: auto !important;
+      margin-bottom: 1mm !important;
     }
     th, td {
       box-sizing: border-box !important;
@@ -1573,9 +1601,9 @@ export const buildMultiCopyPrintHtml = async (
     table:not(.lp-template-table) th,
     table:not(.lp-template-table) td {
       border: 1px solid #000000;
-      padding: 3px 5px;
-      font-size: 7.5pt;
-      line-height: 1.22;
+      padding: 2px 3.5px;
+      font-size: 7pt;
+      line-height: 1.12;
       white-space: pre-wrap;
       vertical-align: top;
       color: #000000;

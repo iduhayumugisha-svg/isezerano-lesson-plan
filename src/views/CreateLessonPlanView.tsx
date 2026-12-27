@@ -806,31 +806,55 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
       language: selectedLanguage
     });
 
-    setPlan((prev) => {
-      const normalizedPrev = normalizeLessonPlanStages(prev);
-      const hasAnyActivity = normalizedPrev.stages.some(
-        (s) => Boolean(s.teacherActivities?.trim()) || Boolean(s.learnerActivities?.trim())
-      );
+    const rawStages = Array.isArray(plan.stages) ? plan.stages : [];
+    const normalizedPrev = normalizeLessonPlanStages(plan);
+    const hasAnyActivity = normalizedPrev.stages.some(
+      (s) => Boolean(s.teacherActivities?.trim()) || Boolean(s.learnerActivities?.trim())
+    );
+    const adminTimings = activeTemplate.adminStageDefaults?.stageTimings || {};
+    const adminDesc = activeTemplate.adminStageDefaults?.activitiesDescription?.trim() || '';
+    const outlineStages = normalizeLessonPlanStages({
+      ...normalizedPrev,
+      stages: outline.stages || []
+    }).stages;
+    const baseStages = hasAnyActivity ? normalizedPrev.stages : outlineStages;
+    const mergedStages = baseStages.map((stage, idx) => {
+      const stageKey: FixedStageKey =
+        stage.stageKey || (idx === 0 ? 'introduction' : idx === 1 ? 'development' : 'conclusion');
+      const rawMatch = rawStages.find((rs, rIdx) => {
+        const key = rs?.stageKey || (rIdx === 0 ? 'introduction' : rIdx === 1 ? 'development' : rIdx === 2 ? 'conclusion' : undefined);
+        return key === stageKey;
+      });
+      const outlineMatch = outlineStages.find((os) => os.stageKey === stageKey);
       return {
-        ...normalizedPrev,
-        language: selectedLanguage,
-        keyUnitCompetence: normalizedPrev.keyUnitCompetence || outline.keyUnitCompetence || '',
-        learningObjectives: normalizedPrev.learningObjectives || outline.learningObjectives || '',
-        teachingMaterials: normalizedPrev.teachingMaterials || outline.teachingMaterials || '',
-        references: normalizedPrev.references || outline.references || '',
-        specialNeedsLearners: normalizedPrev.specialNeedsLearners || outline.specialNeedsLearners || '',
-        teacherSelfEvaluation: normalizedPrev.teacherSelfEvaluation || outline.teacherSelfEvaluation || '',
-        stages: hasAnyActivity
-          ? normalizedPrev.stages
-          : normalizeLessonPlanStages({ ...normalizedPrev, stages: outline.stages || [] }).stages
+        ...stage,
+        duration: rawMatch?.duration?.trim() || adminTimings[stageKey]?.trim() || outlineMatch?.duration || stage.duration || ''
       };
     });
 
+    const generatedPlan: LessonPlan = normalizeLessonPlanStages({
+      ...normalizedPrev,
+      language: selectedLanguage,
+      unitTopic: normalizedPrev.unitTopic || normalizedPrev.unitTitle || '',
+      unitTitle: normalizedPrev.unitTitle || normalizedPrev.unitTopic || '',
+      keyUnitCompetence: normalizedPrev.keyUnitCompetence || outline.keyUnitCompetence || '',
+      learningObjectives: normalizedPrev.learningObjectives || outline.learningObjectives || '',
+      teachingMaterials: normalizedPrev.teachingMaterials || outline.teachingMaterials || '',
+      references: normalizedPrev.references || outline.references || '',
+      specialNeedsLearners: normalizedPrev.specialNeedsLearners || outline.specialNeedsLearners || '',
+      teacherSelfEvaluation: normalizedPrev.teacherSelfEvaluation || outline.teacherSelfEvaluation || '',
+      activitiesDescription: normalizedPrev.activitiesDescription?.trim() || adminDesc,
+      stages: mergedStages
+    });
+
+    setPlan(generatedPlan);
     activeContentLangRef.current = selectedLanguage;
     setSaveMessage({
       type: 'success',
       text: ui.generateSuccess
     });
+    // Open Generated Final Document immediately so Timing, Description, and Generic Competences appear right away
+    onPrintPreview(generatedPlan);
   };
 
   // FIXED THREE-STAGE MANAGEMENT (Introduction, Development, Conclusion)
@@ -2089,10 +2113,6 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
                 {t.mainTableSubtext}
               </p>
             </div>
-            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-xs font-bold">
-              <ShieldCheck className="w-4 h-4 shrink-0" />
-              <span>{ui.autoCbcBadge}</span>
-            </span>
           </div>
 
           {/* Read-only notice for non-destructively migrated legacy plans */}
@@ -2162,36 +2182,20 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
               onApplyToLessonPlan={handleApplyActivityBank}
             />
 
-            {/* Description of Teaching and Learning Activities + Auto-Number control */}
-            <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <label
-                  htmlFor="activitiesDescriptionInput"
-                  className="text-xs font-bold text-slate-800"
-                >
-                  Description of teaching and learning activities
-                </label>
-                <button
-                  type="button"
-                  onClick={handleAutoNumberAllStages}
-                  data-testid="auto-number-activities-btn"
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white border border-slate-300 hover:bg-emerald-50 hover:border-emerald-400 text-[11px] font-bold text-slate-800 cursor-pointer"
-                  title="Renumbers Teacher's Activity and Learner's Activity independently starting at 1 in each stage"
-                >
-                  <span>Auto-Number (1, 2, 3...)</span>
-                </button>
-              </div>
-              <AutoGrowingTextarea
-                id="activitiesDescriptionInput"
-                minRows={2}
-                value={plan.activitiesDescription || ''}
-                onChange={(e) => handleFieldChange('activitiesDescription', e.target.value)}
-                placeholder="Brief description of the overall teaching and learning activities (optional)..."
-                className="min-h-[52px] p-2.5 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 text-xs sm:text-sm text-slate-900 bg-white"
-              />
+            {/* Auto-Number control (Timing, Description & Generic Competences are Admin-only in Lesson Plan Designer) */}
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={handleAutoNumberAllStages}
+                data-testid="auto-number-activities-btn"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-white border border-slate-300 hover:bg-emerald-50 hover:border-emerald-400 text-[11px] font-bold text-slate-800 cursor-pointer"
+                title="Renumbers Teacher's Activity and Learner's Activity independently starting at 1 in each stage"
+              >
+                <span>Auto-Number (1, 2, 3...)</span>
+              </button>
             </div>
 
-            {/* Mobile & Tablet vertically stacked fixed 3 sections + per-stage or shared automatic CBC card */}
+            {/* Mobile & Tablet vertically stacked fixed 3 sections (Teacher's & Learners' Activities only) */}
             <div className="space-y-4 lg:hidden" data-testid="lesson-stages-mobile-cards">
               {fixedStages.map((stage, idx) => {
                 const stageKey: FixedStageKey =
@@ -2202,40 +2206,19 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
                     : stageKey === 'development'
                       ? tplLabels.stageDevelopment
                       : tplLabels.stageConclusion;
-                const stageCbc = !isSharedMergedCbc ? getCbcForStage(stageKey) : null;
                 return (
                   <div
                     key={stageKey}
                     data-testid={`mobile-fixed-stage-${stageKey}`}
                     className="rounded-xl border border-slate-300 bg-white overflow-hidden shadow-xs"
                   >
-                    <div className="bg-slate-100 border-b border-slate-300 px-3.5 py-2.5 flex items-center justify-between gap-2">
+                    <div className="bg-slate-100 border-b border-slate-300 px-3.5 py-2.5">
                       <span className="text-xs font-extrabold uppercase text-slate-900">
                         {idx + 1}. {stageHeading}
-                      </span>
-                      <span className="text-[11px] font-semibold text-slate-600">
-                        {stage.duration || '—'}
                       </span>
                     </div>
 
                     <div className="p-3.5 space-y-3.5">
-                      <div>
-                        <label
-                          htmlFor={`m-duration-${stageKey}`}
-                          className="block text-xs font-bold text-slate-800 mb-1"
-                        >
-                          {tplLabels.duration}
-                        </label>
-                        <input
-                          id={`m-duration-${stageKey}`}
-                          type="text"
-                          value={stage.duration}
-                          onChange={(e) => handleUpdateFixedStage(stageKey, 'duration', e.target.value)}
-                          placeholder={t.durationInputPlaceholder}
-                          className="w-full min-h-[44px] px-3 py-2 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm text-slate-900 bg-white"
-                        />
-                      </div>
-
                       <div>
                         <label
                           htmlFor={`m-teacher-${stageKey}`}
@@ -2269,92 +2252,13 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
                           className="min-h-[110px] p-2.5 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm text-slate-900 bg-white"
                         />
                       </div>
-
-                      {stageCbc && (
-                        <div
-                          className="rounded-lg border border-emerald-200 bg-emerald-50/40 p-3 space-y-2 text-xs leading-relaxed text-slate-900"
-                          data-testid={`mobile-editor-auto-cbc-${stageKey}`}
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-emerald-200 pb-1.5">
-                            <span className="font-extrabold text-[11px] uppercase text-emerald-950">
-                              {tplLabels.competences}
-                            </span>
-                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-800 bg-white px-2 py-0.5 rounded border border-emerald-200">
-                              <ShieldCheck className="w-3 h-3" />
-                              <span>{ui.autoCbcBadge}</span>
-                            </span>
-                          </div>
-                          <div>
-                            <div className="font-bold text-slate-950 mb-0.5">{stageCbc.genericHeading}</div>
-                            <ul className="space-y-1 list-none pl-0">
-                              {stageCbc.genericEntries.map((entry) => (
-                                <li key={`mgc-${stageKey}-${entry.title}`} className="break-words">
-                                  <strong>• {entry.title}:</strong> {entry.explanation}
-                                </li>
-                              ))}
-                            </ul>
-                          </div>
-                          <div>
-                            <div className="font-bold text-slate-950 mb-0.5">{stageCbc.crossCuttingHeading}</div>
-                            <ul className="space-y-1 list-none pl-0">
-                              {stageCbc.crossCuttingEntries.map((entry) => (
-                                <li key={`mcci-${stageKey}-${entry.title}`} className="break-words">
-                                  <strong>• {entry.title}:</strong> {entry.explanation}
-                                </li>
-                              ))}
-                            </ul>
-                          </div>
-                        </div>
-                      )}
                     </div>
                   </div>
                 );
               })}
-
-              {isSharedMergedCbc && (
-                <div
-                  className="rounded-xl border-2 border-emerald-200 bg-emerald-50/40 overflow-hidden"
-                  data-testid="mobile-editor-auto-cbc"
-                >
-                  <div className="bg-emerald-100/80 border-b border-emerald-200 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-extrabold uppercase text-emerald-950">
-                      {tplLabels.competences}
-                    </span>
-                    <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-800 bg-white px-2 py-0.5 rounded border border-emerald-200">
-                      <ShieldCheck className="w-3 h-3" />
-                      <span>{ui.autoCbcBadge}</span>
-                    </span>
-                  </div>
-                  <div className="p-3.5 space-y-3 text-xs leading-relaxed text-slate-900">
-                    <div>
-                      <div className="font-bold text-slate-950 mb-1">{autoCbc.genericHeading}</div>
-                      <ul className="space-y-1.5 list-none pl-0">
-                        {autoCbc.genericEntries.map((entry) => (
-                          <li key={`mgc-${entry.title}`} className="break-words">
-                            <strong>• {entry.title}:</strong> {entry.explanation}
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                    <div>
-                      <div className="font-bold text-slate-950 mb-1">{autoCbc.crossCuttingHeading}</div>
-                      <ul className="space-y-1.5 list-none pl-0">
-                        {autoCbc.crossCuttingEntries.map((entry) => (
-                          <li key={`mcci-${entry.title}`} className="break-words">
-                            <strong>• {entry.title}:</strong> {entry.explanation}
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                    <p className="text-[11px] text-emerald-900/80 pt-2 border-t border-emerald-200">
-                      {ui.autoCbcNote}
-                    </p>
-                  </div>
-                </div>
-              )}
             </div>
 
-            {/* Desktop EXACT 4-column table with full-width horizontal borders across ALL 4 columns by default */}
+            {/* Desktop teacher activities table (Stage | Teacher's Activity | Learners' Activity) */}
             <div className="hidden lg:block overflow-x-auto rounded-lg border border-slate-300">
               <table className="w-full text-xs text-left border-collapse table-fixed" data-testid="lesson-fixed-stages-table">
                 <thead>
@@ -2362,35 +2266,28 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
                     <th
                       rowSpan={2}
                       className="border-r border-slate-300 p-2.5 align-middle"
-                      style={{ width: `${actColWidths.timing}%` }}
+                      style={{ width: '16%' }}
                     >
-                      {tplLabels.timing}
+                      Lesson Stage
                     </th>
                     <th
                       colSpan={2}
-                      className="border-r border-slate-300 p-2.5"
-                      style={{ width: `${actColWidths.teacher + actColWidths.learner}%` }}
+                      className="p-2.5"
+                      style={{ width: '84%' }}
                     >
                       {tplLabels.activitiesGroup}
-                    </th>
-                    <th
-                      rowSpan={2}
-                      className="p-2.5 align-middle"
-                      style={{ width: `${actColWidths.cbc}%` }}
-                    >
-                      {tplLabels.competences}
                     </th>
                   </tr>
                   <tr className="bg-slate-200 text-slate-900 font-bold border-b border-slate-300 text-center">
                     <th
                       className="border-r border-slate-300 p-2"
-                      style={{ width: `${actColWidths.teacher}%` }}
+                      style={{ width: '42%' }}
                     >
                       {tplLabels.teacherActivities}
                     </th>
                     <th
-                      className="border-r border-slate-300 p-2"
-                      style={{ width: `${actColWidths.learner}%` }}
+                      className="p-2"
+                      style={{ width: '42%' }}
                     >
                       {tplLabels.learnerActivities}
                     </th>
@@ -2408,31 +2305,14 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
                           ? tplLabels.stageDevelopment
                           : tplLabels.stageConclusion;
                     const rowMinHeight = stageKey === 'development' ? 'min-h-[190px]' : 'min-h-[120px]';
-                    const stageCbc = !isSharedMergedCbc ? getCbcForStage(stageKey) : autoCbc;
                     const rowBorderClass = idx < 2 ? 'border-b border-slate-400' : '';
 
                     return (
                       <tr key={stageKey} className="hover:bg-slate-50/60 transition-colors align-top">
                         <td className={`border-r border-slate-300 ${rowBorderClass} p-2.5 bg-slate-50/80`}>
-                          <div className="space-y-2">
-                            <span className="text-[11px] font-extrabold uppercase text-slate-900 block leading-snug">
-                              {idx + 1}. {stageHeading}
-                            </span>
-                            <label
-                              htmlFor={`d-duration-${stageKey}`}
-                              className="block text-[10px] font-semibold text-slate-500"
-                            >
-                              {tplLabels.duration}
-                            </label>
-                            <input
-                              id={`d-duration-${stageKey}`}
-                              type="text"
-                              value={stage.duration}
-                              onChange={(e) => handleUpdateFixedStage(stageKey, 'duration', e.target.value)}
-                              placeholder={t.durationInputPlaceholder}
-                              className="w-full px-2 py-1.5 rounded border border-slate-300 focus:outline-none focus:ring-1 focus:ring-emerald-500 text-xs text-slate-900 bg-white font-medium"
-                            />
-                          </div>
+                          <span className="text-[11px] font-extrabold uppercase text-slate-900 block leading-snug">
+                            {idx + 1}. {stageHeading}
+                          </span>
                         </td>
 
                         <td className={`border-r border-slate-300 ${rowBorderClass} p-2.5`}>
@@ -2446,7 +2326,7 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
                           />
                         </td>
 
-                        <td className={`border-r border-slate-300 ${rowBorderClass} p-2.5`}>
+                        <td className={`${rowBorderClass} p-2.5`}>
                           <AutoGrowingTextarea
                             aria-label={`${stageHeading} ${tplLabels.learnerActivities}`}
                             minRows={stageKey === 'development' ? 8 : 5}
@@ -2456,78 +2336,6 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
                             className={`p-2 rounded border border-slate-300 focus:outline-none focus:ring-1 focus:ring-emerald-500 text-xs text-slate-900 ${rowMinHeight}`}
                           />
                         </td>
-
-                        {isSharedMergedCbc ? (
-                          idx === 0 && (
-                            <td
-                              rowSpan={3}
-                              className="p-3 bg-emerald-50/35 align-top border-l border-slate-300"
-                              data-testid="desktop-editor-auto-cbc-cell"
-                            >
-                              <div className="space-y-3 text-xs leading-relaxed text-slate-900">
-                                <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 text-[10px] font-bold border border-emerald-200">
-                                  <ShieldCheck className="w-3 h-3 shrink-0" />
-                                  <span>{ui.autoCbcBadge}</span>
-                                </div>
-                                <div>
-                                  <div className="font-bold text-slate-950 mb-1">{stageCbc.genericHeading}</div>
-                                  <ul className="space-y-1.5 list-none pl-0">
-                                    {stageCbc.genericEntries.map((entry) => (
-                                      <li key={`dgc-${entry.title}`} className="break-words">
-                                        <strong>• {entry.title}:</strong> {entry.explanation}
-                                      </li>
-                                    ))}
-                                  </ul>
-                                </div>
-                                <div>
-                                  <div className="font-bold text-slate-950 mb-1">{stageCbc.crossCuttingHeading}</div>
-                                  <ul className="space-y-1.5 list-none pl-0">
-                                    {stageCbc.crossCuttingEntries.map((entry) => (
-                                      <li key={`dcci-${entry.title}`} className="break-words">
-                                        <strong>• {entry.title}:</strong> {entry.explanation}
-                                      </li>
-                                    ))}
-                                  </ul>
-                                </div>
-                                <p className="text-[10.5px] text-slate-600 pt-2 border-t border-emerald-200/80 leading-snug">
-                                  {ui.autoCbcNote}
-                                </p>
-                              </div>
-                            </td>
-                          )
-                        ) : (
-                          <td
-                            className={`p-2.5 bg-emerald-50/25 align-top border-l border-slate-300 ${rowBorderClass}`}
-                            data-testid="desktop-editor-auto-cbc-stage-cell"
-                          >
-                            <div className="space-y-2 text-[11.5px] leading-relaxed text-slate-900">
-                              <div className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 text-[9.5px] font-bold border border-emerald-200">
-                                <ShieldCheck className="w-3 h-3 shrink-0" />
-                                <span>{ui.autoCbcBadge}</span>
-                              </div>
-                              <div>
-                                <div className="font-bold text-slate-950 mb-0.5">{stageCbc.genericHeading}</div>
-                                <ul className="space-y-1 list-none pl-0">
-                                  {stageCbc.genericEntries.map((entry) => (
-                                    <li key={`dgc-${stageKey}-${entry.title}`} className="break-words">
-                                      <strong>• {entry.title}:</strong> {entry.explanation}
-                                    </li>
-                                  ))}
-                                </ul>
-                              </div>
-                              <div>
-                                <div className="font-bold text-slate-950 mb-0.5">{stageCbc.crossCuttingHeading}</div>
-                                <ul className="space-y-1 list-none pl-0">
-                                  {stageCbc.crossCuttingEntries.map((entry) => (
-                                    <li key={`dcci-${stageKey}-${entry.title}`} className="break-words">
-                                      <strong>• {entry.title}:</strong> {entry.explanation}
-                                    </li>
-                                  ))}
-                                </ul>
-                              </div>
-                            </div>
-                          </td>
-                        )}
                       </tr>
                     );
                   })}
@@ -2537,7 +2345,6 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
 
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 font-medium">
               <span>{t.stagesCountSummary}</span>
-              <span className="text-[11px] text-emerald-800">{ui.autoCbcBadge}</span>
             </div>
           </div>
 
@@ -2836,12 +2643,20 @@ export const GeneralActivitiesBankPanel: React.FC<GeneralActivitiesBankPanelProp
 
   const handleApply = () => {
     if (!activeEntry) return;
-    const hasTiming = ACTIVITY_BANK_STAGE_ORDER.some((k) => selection.stages[k].includeTiming);
-    if (selectedCount === 0 && !selection.includeDescription && !hasTiming) {
-      showNotice('Select at least one activity, timing, or description to add.');
+    if (selectedCount === 0) {
+      showNotice('Select at least one activity step to add.');
       return;
     }
-    onApplyToLessonPlan(activeEntry, selection, applyMode);
+    // Never mutate Admin-only Timing or Description fields from teacher bank panel
+    const teacherSafeSelection: ActivityBankSelection = {
+      includeDescription: false,
+      stages: {
+        introduction: { ...selection.stages.introduction, includeTiming: false },
+        development: { ...selection.stages.development, includeTiming: false },
+        conclusion: { ...selection.stages.conclusion, includeTiming: false }
+      }
+    };
+    onApplyToLessonPlan(activeEntry, teacherSafeSelection, applyMode);
     showNotice(
       `Added ${selectedCount} numbered step(s) from "${activeEntry.title}" to your Lesson Plan (${applyMode === 'append' ? 'appended & renumbered' : 'replaced'}).`
     );
@@ -3001,18 +2816,6 @@ export const GeneralActivitiesBankPanel: React.FC<GeneralActivitiesBankPanelProp
                     className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs text-slate-900"
                   />
                 </div>
-                <div>
-                  <label className="block font-bold text-slate-800 mb-1">
-                    Description of teaching and learning activities
-                  </label>
-                  <input
-                    type="text"
-                    value={editingEntry.description}
-                    onChange={(e) => setEditingEntry({ ...editingEntry, description: e.target.value })}
-                    placeholder="Overall summary of the lesson activities..."
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs text-slate-900"
-                  />
-                </div>
               </div>
 
               {ACTIVITY_BANK_STAGE_ORDER.map((stageKey, sIdx) => {
@@ -3023,24 +2826,6 @@ export const GeneralActivitiesBankPanel: React.FC<GeneralActivitiesBankPanelProp
                       <span className="font-extrabold text-slate-900 uppercase">
                         {sIdx + 1}. {stageLabels[stageKey]}
                       </span>
-                      <label className="inline-flex items-center gap-1.5 font-bold text-slate-700">
-                        <span>Timing:</span>
-                        <input
-                          type="text"
-                          value={st.timing}
-                          onChange={(e) =>
-                            setEditingEntry({
-                              ...editingEntry,
-                              stages: {
-                                ...editingEntry.stages,
-                                [stageKey]: { ...st, timing: e.target.value }
-                              }
-                            })
-                          }
-                          placeholder="e.g. 5 min"
-                          className="w-24 px-2 py-1 rounded border border-slate-300 bg-white text-xs text-slate-900"
-                        />
-                      </label>
                     </div>
 
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
@@ -3134,26 +2919,6 @@ export const GeneralActivitiesBankPanel: React.FC<GeneralActivitiesBankPanelProp
           ) : activeEntry ? (
             /* PREVIEW & SELECT MODE */
             <div className="space-y-3">
-              {/* Description checkbox */}
-              {activeEntry.description && (
-                <label className="flex items-start gap-2 p-2.5 rounded-lg bg-white border border-slate-200 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={selection.includeDescription}
-                    onChange={(e) =>
-                      setSelection((prev) => ({ ...prev, includeDescription: e.target.checked }))
-                    }
-                    className="mt-0.5 accent-indigo-700"
-                  />
-                  <div className="min-w-0">
-                    <span className="block font-bold text-slate-800">
-                      Description of teaching and learning activities
-                    </span>
-                    <span className="block text-slate-700 mt-0.5 break-words">{activeEntry.description}</span>
-                  </div>
-                </label>
-              )}
-
               {/* Selection mode & Select All / Clear */}
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -3221,24 +2986,6 @@ export const GeneralActivitiesBankPanel: React.FC<GeneralActivitiesBankPanelProp
                           <span className="font-extrabold text-slate-900">
                             {sIdx + 1}. {stageLabels[stageKey]}
                           </span>
-                          {st.timing && (
-                            <label className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-700 cursor-pointer">
-                              <input
-                                type="checkbox"
-                                checked={stSel.includeTiming}
-                                onChange={(e) =>
-                                  setSelection((prev) => ({
-                                    ...prev,
-                                    stages: {
-                                      ...prev.stages,
-                                      [stageKey]: { ...prev.stages[stageKey], includeTiming: e.target.checked }
-                                    }
-                                  }))
-                                }
-                              />
-                              <span>({st.timing})</span>
-                            </label>
-                          )}
                         </div>
                         <span className="text-[11px] font-bold text-indigo-700">
                           {pickedStageSteps}/{totalStageSteps} selected

@@ -201,6 +201,11 @@ export interface LessonPlanTemplatePageSettings {
   showStandardNote: boolean;
 }
 
+export interface TemplateStageDefaults {
+  activitiesDescription?: string;
+  stageTimings?: Partial<Record<'introduction' | 'development' | 'conclusion', string>>;
+}
+
 export interface LessonPlanTemplateConfig {
   schemaVersion: number;
   version: number;
@@ -224,6 +229,8 @@ export interface LessonPlanTemplateConfig {
   deletedSections?: Partial<Record<TemplateCoreSectionId, boolean>>;
   /** Per-heading typography/color/border/alignment overrides for core labels & titles */
   labelStyles?: Partial<Record<TemplateLabelKey, TemplateCellStyle>>;
+  /** Admin-only defaults hidden from teacher editor form and automatically shown after Generate / in Final Document */
+  adminStageDefaults?: TemplateStageDefaults;
   tables: Record<TemplateTableId, TemplateTableDef>;
 }
 
@@ -487,12 +494,12 @@ export const createDefaultLessonPlanTemplate = (updatedBy = 'system'): LessonPla
     cbcDisplayMode: 'per_stage',
     page: {
       fontFamily: "'Times New Roman', Times, Georgia, serif",
-      baseFontSizePt: 7.5,
+      baseFontSizePt: 7,
       tableWidthPct: 100,
       borderWidthPx: 1,
       borderStyle: 'solid',
       borderColor: '#000000',
-      sectionSpacingPx: 8,
+      sectionSpacingPx: 4,
       defaultOrientation: 'portrait',
       showStandardNote: false
     },
@@ -501,41 +508,49 @@ export const createDefaultLessonPlanTemplate = (updatedBy = 'system'): LessonPla
         id: 'header_bar',
         label: 'School & Teacher Header Bar',
         visible: true,
-        spacingBottomPx: 8,
-        style: { bold: true, fontSizePt: 8.5, color: '#000000' }
+        spacingBottomPx: 3,
+        style: { bold: true, fontSizePt: 8, color: '#000000' }
       },
       {
         id: 'title',
         label: 'Lesson Plan Title',
         visible: true,
-        spacingBottomPx: 6,
-        style: { bold: true, fontSizePt: 11.5, textAlign: 'center', color: '#000000', letterSpacingPx: 1 }
+        spacingBottomPx: 3,
+        style: { bold: true, fontSizePt: 10.5, textAlign: 'center', color: '#000000', letterSpacingPx: 1 }
       },
       {
         id: 'meta_grid',
         label: 'Identification Table (Term / Date / Subject / Class...)',
         visible: true,
-        spacingBottomPx: 8
+        spacingBottomPx: 4
       },
       {
         id: 'context_table',
         label: 'Context & Objectives Table',
         visible: true,
-        spacingBottomPx: 8
+        spacingBottomPx: 4
       },
       {
         id: 'activities_table',
         label: 'Teaching & Learning Activities Table (3 Stages, 4 Columns)',
         visible: true,
-        spacingBottomPx: 8
+        spacingBottomPx: 4
       },
       {
         id: 'evaluation_table',
         label: "Teacher's Self-Evaluation Table",
         visible: true,
-        spacingBottomPx: 4
+        spacingBottomPx: 0
       }
     ],
+    adminStageDefaults: {
+      activitiesDescription: '',
+      stageTimings: {
+        introduction: '5 min',
+        development: '30 min',
+        conclusion: '5 min'
+      }
+    },
     labels: { ...DEFAULT_TEMPLATE_LABELS },
     labelOverridesRw: {},
     labelOverridesFr: {},
@@ -573,9 +588,9 @@ export const createDefaultLessonPlanTemplate = (updatedBy = 'system'): LessonPla
         id: 'activities_table',
         title: 'Teaching & Learning Activities Table',
         columns: [
-          { id: 'c_timing', label: 'Timing', widthPct: 15, role: 'timing' },
-          { id: 'c_teacher', label: "Teacher's Activity", widthPct: 29, role: 'teacher' },
-          { id: 'c_learner', label: "Learners' Activity", widthPct: 29, role: 'learner' },
+          { id: 'c_timing', label: 'Timing', widthPct: 11, role: 'timing' },
+          { id: 'c_teacher', label: "Teacher's Activity", widthPct: 31, role: 'teacher' },
+          { id: 'c_learner', label: "Learners' Activity", widthPct: 31, role: 'learner' },
           { id: 'c_cbc', label: 'Generic Competences & CCI', widthPct: 27, role: 'cbc' }
         ],
         rows: [
@@ -1070,16 +1085,71 @@ export const validateAndNormalizeTemplate = (
     }));
   }
 
+  const normalizedActivitiesTable = sanitizeTable(rawTables.activities_table, fallback.tables.activities_table);
+  // Upgrade unmodified legacy 15/29/29/27 widths to balanced 11/31/31/27 for tighter single-page A4 portrait fit
+  const legacyActivitiesWidths: Record<string, number> = {
+    c_timing: 15,
+    c_teacher: 29,
+    c_learner: 29,
+    c_cbc: 27
+  };
+  const isLegacyUnmodifiedActivities =
+    normalizedActivitiesTable.columns.length === 4 &&
+    normalizedActivitiesTable.columns.every(
+      (col) => legacyActivitiesWidths[col.id] !== undefined && Math.abs(col.widthPct - legacyActivitiesWidths[col.id]) < 0.05
+    );
+  if (isLegacyUnmodifiedActivities) {
+    const compactActWidths: Record<string, number> = {
+      c_timing: 11,
+      c_teacher: 31,
+      c_learner: 31,
+      c_cbc: 27
+    };
+    normalizedActivitiesTable.columns = normalizedActivitiesTable.columns.map((col) => ({
+      ...col,
+      widthPct: compactActWidths[col.id] ?? col.widthPct
+    }));
+  }
+
   const tables: Record<TemplateTableId, TemplateTableDef> = {
     meta_grid: normalizedMetaGrid,
     context_table: sanitizeTable(rawTables.context_table, fallback.tables.context_table),
-    activities_table: sanitizeTable(rawTables.activities_table, fallback.tables.activities_table),
+    activities_table: normalizedActivitiesTable,
     evaluation_table: sanitizeTable(rawTables.evaluation_table, fallback.tables.evaluation_table)
   };
 
   if (!rawTables.activities_table || !rawTables.meta_grid) {
     warnings.push('One or more tables missing; restored defaults safely.');
   }
+
+  const rawStageDefaults =
+    r.adminStageDefaults && typeof r.adminStageDefaults === 'object'
+      ? (r.adminStageDefaults as TemplateStageDefaults)
+      : undefined;
+  const rawTimings =
+    rawStageDefaults?.stageTimings && typeof rawStageDefaults.stageTimings === 'object'
+      ? rawStageDefaults.stageTimings
+      : undefined;
+  const adminStageDefaults: TemplateStageDefaults = {
+    activitiesDescription:
+      typeof rawStageDefaults?.activitiesDescription === 'string'
+        ? rawStageDefaults.activitiesDescription.slice(0, 1200)
+        : '',
+    stageTimings: {
+      introduction:
+        typeof rawTimings?.introduction === 'string'
+          ? rawTimings.introduction.trim().slice(0, 40)
+          : fallback.adminStageDefaults?.stageTimings?.introduction || '5 min',
+      development:
+        typeof rawTimings?.development === 'string'
+          ? rawTimings.development.trim().slice(0, 40)
+          : fallback.adminStageDefaults?.stageTimings?.development || '30 min',
+      conclusion:
+        typeof rawTimings?.conclusion === 'string'
+          ? rawTimings.conclusion.trim().slice(0, 40)
+          : fallback.adminStageDefaults?.stageTimings?.conclusion || '5 min'
+    }
+  };
 
   const labelStyles: Partial<Record<TemplateLabelKey, TemplateCellStyle>> = {};
   if (r.labelStyles && typeof r.labelStyles === 'object') {
@@ -1105,6 +1175,7 @@ export const validateAndNormalizeTemplate = (
     deletedLabels,
     deletedSections,
     labelStyles,
+    adminStageDefaults,
     tables
   };
 
@@ -2035,11 +2106,11 @@ export const buildCellInlineStyle = (
     verticalAlign: cellStyle?.verticalAlign || 'top',
     color: cellStyle?.color || '#000000',
     backgroundColor: cellStyle?.backgroundColor || options?.defaultBg || '#ffffff',
-    lineHeight: cellStyle?.lineHeight !== undefined ? cellStyle.lineHeight : 1.25,
-    paddingTop: padTop ?? options?.defaultPadding ?? '5px',
-    paddingRight: padRight ?? options?.defaultPadding ?? '6px',
-    paddingBottom: padBottom ?? options?.defaultPadding ?? '5px',
-    paddingLeft: padLeft ?? options?.defaultPadding ?? '6px',
+    lineHeight: cellStyle?.lineHeight !== undefined ? cellStyle.lineHeight : (options?.isPrintCompact ? 1.12 : 1.2),
+    paddingTop: padTop ?? options?.defaultPadding ?? (options?.isPrintCompact ? '2px' : '4px'),
+    paddingRight: padRight ?? options?.defaultPadding ?? (options?.isPrintCompact ? '4px' : '5px'),
+    paddingBottom: padBottom ?? options?.defaultPadding ?? (options?.isPrintCompact ? '2px' : '4px'),
+    paddingLeft: padLeft ?? options?.defaultPadding ?? (options?.isPrintCompact ? '4px' : '5px'),
     textIndent: cellStyle?.indentPx ? `${cellStyle.indentPx}px` : undefined,
     whiteSpace: cellStyle?.wrap || 'pre-wrap',
     wordBreak: 'break-word',
@@ -2447,6 +2518,37 @@ export const resolveCustomBlockText = (
   return section.text ?? '';
 };
 
+export const resolveTemplateActivityDescription = (
+  plan: LessonPlan,
+  template?: LessonPlanTemplateConfig | null
+): string => {
+  const planDesc = plan.activitiesDescription?.trim();
+  if (planDesc) return planDesc;
+  return template?.adminStageDefaults?.activitiesDescription?.trim() || '';
+};
+
+/**
+ * Resolves stage timing preserving explicit per-plan durations, then Admin template defaults,
+ * and finally falling back to the normalized default stage duration.
+ */
+export const resolveTemplateStageDuration = (
+  rawPlan: LessonPlan,
+  stageKey: 'introduction' | 'development' | 'conclusion',
+  template?: LessonPlanTemplateConfig | null,
+  normalizedFallback = ''
+): string => {
+  const rawStages = Array.isArray(rawPlan.stages) ? rawPlan.stages : [];
+  const rawMatch = rawStages.find((s, idx) => {
+    const key = s?.stageKey || (idx === 0 ? 'introduction' : idx === 1 ? 'development' : idx === 2 ? 'conclusion' : undefined);
+    return key === stageKey;
+  });
+  const rawDuration = rawMatch?.duration?.trim();
+  if (rawDuration) return rawDuration;
+  const adminTiming = template?.adminStageDefaults?.stageTimings?.[stageKey]?.trim();
+  if (adminTiming) return adminTiming;
+  return normalizedFallback;
+};
+
 export const resolveTemplateCellContent = (
   cell: TemplateCellDef,
   rawPlan: LessonPlan,
@@ -2562,7 +2664,12 @@ export const resolveTemplateCellContent = (
       return {
         kind: 'stage_timing',
         stageLabel,
-        stageDuration: stage?.duration || ''
+        stageDuration: resolveTemplateStageDuration(
+          rawPlan,
+          stageKey,
+          effectiveTemplate,
+          stage?.duration?.trim() || ''
+        )
       };
     }
     if (part === 'teacher') {

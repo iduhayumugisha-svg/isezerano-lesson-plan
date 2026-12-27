@@ -355,13 +355,17 @@ async function run() {
       onCancelOrNew: () => {}
     })
   );
-  const editorStageCbcCells = (editorHtml.match(/data-testid="desktop-editor-auto-cbc-stage-cell"/g) || []).length;
   assert(
-    'CreateLessonPlanView renders 3 fixed stages, 3 bordered read-only CBC cells by default, legacy archive notice, NO Add Stage button, and NO manual CBC textarea',
-    editorStageCbcCells === 3 &&
-      editorHtml.includes('data-testid="mobile-editor-auto-cbc-introduction"') &&
-      editorHtml.includes('data-testid="mobile-editor-auto-cbc-development"') &&
-      editorHtml.includes('data-testid="mobile-editor-auto-cbc-conclusion"') &&
+    'CreateLessonPlanView hides Timing, Description & Generic Competences from teacher form while preserving 3 fixed stages, legacy archive notice, NO Add Stage button, and NO manual CBC textarea',
+    !editorHtml.includes('data-testid="desktop-editor-auto-cbc-stage-cell"') &&
+      !editorHtml.includes('data-testid="desktop-editor-auto-cbc-cell"') &&
+      !editorHtml.includes('data-testid="mobile-editor-auto-cbc-introduction"') &&
+      !editorHtml.includes('data-testid="mobile-editor-auto-cbc-development"') &&
+      !editorHtml.includes('data-testid="mobile-editor-auto-cbc-conclusion"') &&
+      !editorHtml.includes('id="d-duration-introduction"') &&
+      !editorHtml.includes('id="m-duration-introduction"') &&
+      !editorHtml.includes('id="activitiesDescriptionInput"') &&
+      !editorHtml.includes('Description of teaching and learning activities') &&
       editorHtml.includes('data-testid="mobile-fixed-stage-introduction"') &&
       editorHtml.includes('data-testid="mobile-fixed-stage-development"') &&
       editorHtml.includes('data-testid="mobile-fixed-stage-conclusion"') &&
@@ -369,8 +373,7 @@ async function run() {
       !editorHtml.includes('+ Add Stage') &&
       !editorHtml.includes('+ Add Another Stage') &&
       !editorHtml.includes('Remove Stage') &&
-      !editorHtml.includes('competencesPlaceholder'),
-    `editorStageCbcCells=${editorStageCbcCells}`
+      !editorHtml.includes('competencesPlaceholder')
   );
 
   // 9. Word (.docx) single & multi-copy (×5) verification with real w:vMerge XML

@@ -360,8 +360,8 @@
 /* Print Specific Formatting for Official Rwanda CBC Lesson Plans */
 @media print {
   @page {
-    size: A4 landscape;
-    margin: 6mm 8mm 6mm 8mm;
+    size: A4 portrait;
+    margin: 4mm 6mm 4mm 6mm;
   }
 
   /* Completely hide #root when printing lesson plan portal */
@@ -431,8 +431,8 @@
   /* Document Typography for Rwanda CBC */
   .rwanda-cbc-document {
     font-family: 'Times New Roman', Times, Georgia, serif !important;
-    font-size: 7.5pt !important;
-    line-height: 1.2 !important;
+    font-size: 7pt !important;
+    line-height: 1.12 !important;
     color: #000000 !important;
     background: #ffffff !important;
     width: 100% !important;
@@ -448,15 +448,15 @@
     width: 100% !important;
     table-layout: fixed !important;
     page-break-inside: auto !important;
-    margin-bottom: 1.5mm !important;
+    margin-bottom: 1mm !important;
   }
 
   .rwanda-cbc-document th,
   .rwanda-cbc-document td {
     border: 1px solid #000000 !important;
-    padding: 2.5px 4.5px !important;
-    font-size: 7.5pt !important;
-    line-height: 1.18 !important;
+    padding: 2px 3.5px !important;
+    font-size: 7pt !important;
+    line-height: 1.12 !important;
     word-break: break-word !important;
     overflow-wrap: break-word !important;
     hyphens: auto !important;

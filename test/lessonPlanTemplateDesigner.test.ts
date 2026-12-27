@@ -400,12 +400,82 @@ async function run() {
     })
   );
   assert(
-    'CreateLessonPlanView reflects approved template with ZERO Admin Template Designer controls',
-    teacherEditorHtml.includes('data-testid="desktop-editor-auto-cbc-stage-cell"') &&
+    'CreateLessonPlanView hides Admin Template Designer controls and hides Timing/Description/Generic Competences from teacher form',
+    !teacherEditorHtml.includes('data-testid="desktop-editor-auto-cbc-stage-cell"') &&
+      !teacherEditorHtml.includes('data-testid="desktop-editor-auto-cbc-cell"') &&
+      !teacherEditorHtml.includes('id="activitiesDescriptionInput"') &&
+      !teacherEditorHtml.includes('id="d-duration-introduction"') &&
+      !teacherEditorHtml.includes('admin-only-stage-defaults') &&
       !teacherEditorHtml.includes('template-designer-access-denied') &&
       !teacherEditorHtml.includes('Reset to Default Template') &&
       !teacherEditorHtml.includes('Merge Cells') &&
       !teacherEditorHtml.includes('Insert Column')
+  );
+
+  // 12b. Admin-only defaults (Timing + Description + CBC) + A4 Portrait compact fit verification
+  const adminDesignerSrc = fs.readFileSync(path.resolve('src/components/AdminLessonPlanTemplateDesigner.tsx'), 'utf8');
+  const exportSrc = fs.readFileSync(path.resolve('src/services/lessonPlanExportService.ts'), 'utf8');
+  const cssSrc = fs.readFileSync(path.resolve('src/index.css'), 'utf8');
+  const tplWithAdminDefaults = {
+    ...baseTpl,
+    adminStageDefaults: {
+      activitiesDescription: 'Admin-defined default teaching and learning description.',
+      stageTimings: { introduction: '7 min', development: '28 min', conclusion: '5 min' }
+    }
+  };
+  const planWithoutAdminFields = {
+    ...samplePlan,
+    activitiesDescription: '',
+    stages: samplePlan.stages.map((s) => ({ ...s, duration: '' }))
+  };
+  const generatedDocHtml = renderToStaticMarkup(
+    React.createElement(LessonPlanDocument, {
+      plan: planWithoutAdminFields,
+      langMode: 'en',
+      schoolName: 'GS GITUMBA',
+      teacherName: 'Alice Uwimana',
+      template: tplWithAdminDefaults
+    })
+  );
+  const generatedPrintHtml = await buildMultiCopyPrintHtml({
+    elementHtml: generatedDocHtml,
+    title: 'Single Page A4 Check',
+    orientation: 'portrait',
+    htmlLang: 'en',
+    copies: 1,
+    copyHeaderTemplate: 'Copy {current} of {total}'
+  });
+  const generatedDocxBytes = await buildLessonPlanWordBytes(
+    planWithoutAdminFields,
+    'Alice Uwimana',
+    'GS GITUMBA',
+    'en',
+    { copies: 1, template: tplWithAdminDefaults }
+  );
+  const generatedDocxXml = strFromU8(unzipSync(generatedDocxBytes)['word/document.xml']);
+  assert(
+    'Admin-only defaults appear in Generated Final Document, Print HTML, and Word .docx with zero lost content, and A4 portrait compact spacing is active',
+    adminDesignerSrc.includes('admin-only-stage-defaults') &&
+      adminDesignerSrc.includes('admin-default-timing-') &&
+      adminDesignerSrc.includes('admin-default-activities-description') &&
+      generatedDocHtml.includes('Admin-defined default teaching and learning description.') &&
+      generatedDocHtml.includes('(7 min)') &&
+      generatedDocHtml.includes('(28 min)') &&
+      generatedDocHtml.includes('(5 min)') &&
+      generatedDocHtml.includes('Generic Competences:') &&
+      generatedPrintHtml.includes('Admin-defined default teaching and learning description.') &&
+      generatedPrintHtml.includes('size: A4 portrait;') &&
+      generatedPrintHtml.includes('margin: 4mm 6mm 4mm 6mm;') &&
+      generatedDocxXml.includes('Admin-defined default teaching and learning description.') &&
+      generatedDocxXml.includes('(7 min)') &&
+      generatedDocxXml.includes('(28 min)') &&
+      generatedDocxXml.includes('Generic Competences:') &&
+      baseTpl.page.baseFontSizePt === 7 &&
+      baseTpl.tables.activities_table.columns.find((c) => c.id === 'c_timing')?.widthPct === 11 &&
+      baseTpl.tables.activities_table.columns.find((c) => c.id === 'c_teacher')?.widthPct === 31 &&
+      baseTpl.tables.activities_table.columns.find((c) => c.id === 'c_learner')?.widthPct === 31 &&
+      exportSrc.includes('fitSinglePage') &&
+      cssSrc.includes('size: A4 portrait;')
   );
 
   // 13. Admin access control & AdminDashboardView tab registration
@@ -650,7 +720,7 @@ async function run() {
   // 16. Advanced row/column helpers: duplicate row, minHeight, column bounds, column alignment, splitCell
   const dupRowTbl = duplicateTableRow(baseTpl.tables.activities_table, rIntro.id);
   const minHTbl = setTableRowMinHeight(dupRowTbl, rIntro.id, 110);
-  const boundedTbl = setTableColumnBounds(minHTbl, 'c_timing', { minWidthPct: 12, maxWidthPct: 22 });
+  const boundedTbl = setTableColumnBounds(minHTbl, 'c_timing', { minWidthPct: 9, maxWidthPct: 20 });
   const clampedLow = resizeTableColumn(boundedTbl, 'c_timing', 5);
   const clampedHigh = resizeTableColumn(boundedTbl, 'c_timing', 60);
   const alignedTbl = setTableColumnAlignment(boundedTbl, 'c_teacher', 'center');
@@ -665,8 +735,8 @@ async function run() {
     'duplicateTableRow, setTableRowMinHeight, min/max column bounds, column alignment, and splitCell work accurately',
     dupRowTbl.rows.length === baseTpl.tables.activities_table.rows.length + 1 &&
       minHTbl.rows.find((r) => r.id === rIntro.id)!.minHeightPx === 110 &&
-      clampedLow.columns[0].widthPct >= 11.9 &&
-      clampedHigh.columns[0].widthPct <= 22.1 &&
+      clampedLow.columns[0].widthPct >= 8.9 &&
+      clampedHigh.columns[0].widthPct <= 20.1 &&
       alignedTbl.rows.every((r) => r.cells['c_teacher'].hiddenByMerge || r.cells['c_teacher'].style?.textAlign === 'center') &&
       unmergedViaSplit.rows.find((r) => r.id === rIntro.id)!.cells['c_teacher'].colSpan === 1 &&
       splitUnmerged.columns.length === baseTpl.tables.activities_table.columns.length + 1 &&

@@ -262,10 +262,13 @@ async function run() {
   const editorSrc = fs.readFileSync(path.resolve('src/views/CreateLessonPlanView.tsx'), 'utf8');
   const panelSrc = editorSrc;
   assert(
-    'CreateLessonPlanView embeds GeneralActivitiesBankPanel, description input & Auto-Number button cleanly',
+    'CreateLessonPlanView embeds GeneralActivitiesBankPanel & Auto-Number button while hiding description and timing inputs from teacher form',
     editorSrc.includes('<GeneralActivitiesBankPanel') &&
-      editorSrc.includes('activitiesDescriptionInput') &&
+      !editorSrc.includes('activitiesDescriptionInput') &&
+      !editorSrc.includes('d-duration-') &&
+      !editorSrc.includes('m-duration-') &&
       editorSrc.includes('auto-number-activities-btn') &&
+      editorSrc.includes('onPrintPreview(generatedPlan)') &&
       panelSrc.includes('bank-add-to-lesson-plan-btn') &&
       panelSrc.includes('bank-edit-preset-btn') &&
       panelSrc.includes('bank-save-edit-btn') &&
