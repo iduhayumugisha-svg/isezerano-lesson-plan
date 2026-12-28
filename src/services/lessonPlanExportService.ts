@@ -47,7 +47,7 @@ import {
   resolveTemplateCellContent
 } from './lessonPlanTemplateService';
 
-export type ExportLangMode = 'en' | 'rw' | 'fr' | 'bi';
+export type ExportLangMode = 'en' | 'rw' | 'fr' | 'sw' | 'bi';
 
 export const MIN_LESSON_COPIES = 1;
 export const MAX_LESSON_COPIES = 1000;
@@ -219,6 +219,56 @@ export const getLessonPlanLabels = (langMode: ExportLangMode) => {
         remedialActivities: 'Activités de remédiation',
         extensionActivities: "Activités d'approfondissement",
         nextLessonPreparation: 'Préparation de la prochaine leçon'
+      };
+    case 'sw':
+      return {
+        docTitle: 'MPANGO WA SOMO',
+        school: 'Shule:',
+        teacherName: 'Jina la Mwalimu:',
+        term: 'Muhula',
+        date: 'Tarehe',
+        subject: 'Somo',
+        classGrade: 'Darasa',
+        unitNo: 'Mada Na.',
+        lessonNo: 'Somo Na.',
+        duration: 'Muda',
+        classSize: 'Idadi ya Wanafunzi',
+        boys: '♂',
+        girls: '♀',
+        specialNeeds: 'Aina za mahitaji maalum ya kielimu katika somo hili na idadi ya wanafunzi katika kila kundi',
+        unitTopic: 'Kichwa cha Mada',
+        keyUnitCompetence: 'Umahiri Mkuu wa Mada',
+        lessonTitle: 'Kichwa cha Somo',
+        learningObjectives: 'Malengo ya Somo',
+        lessonLocation: 'Mahali pa Somo',
+        teachingMaterials: 'Vifaa vya Kujifunzia',
+        references: 'Marejeo',
+        timing: 'Muda wa kila hatua',
+        activitiesGroup: 'Maelezo ya Shughuli za Ufundishaji na Ujifunzaji',
+        teacherActivities: 'Shughuli za Mwalimu',
+        learnerActivities: 'Shughuli za Wanafunzi',
+        competences: 'Umahiri wa Jumla na Masuala Mtambuka + Maelezo Mafupi',
+        selfEvaluation: 'Tathmini ya Mwalimu',
+        country: 'Nchi',
+        province: 'Mkoa',
+        district: 'Wilaya',
+        academicYear: 'Mwaka wa Masomo',
+        teacherQualification: 'Sifa ya Kitaaluma',
+        knowledgeAndSkills: 'Maarifa na Stadi',
+        attitudesAndValues: 'Mitazamo na Maadili',
+        genericCompetences: 'Umahiri wa Jumla',
+        crossCuttingIssues: 'Masuala Mtambuka',
+        prerequisiteKnowledge: 'Maarifa ya Awali',
+        lessonIntroduction: 'Utangulizi wa Somo',
+        materials: 'Vifaa',
+        assessment: 'Tathmini',
+        lessonConclusion: 'Hitimisho la Somo',
+        assessmentSummary: 'Muhtasari wa Tathmini',
+        teacherReflection: 'Tafakari ya Mwalimu',
+        challengesEncountered: 'Changamoto Zilizojitokeza',
+        remedialActivities: 'Shughuli za Msaada',
+        extensionActivities: 'Shughuli za Nyongeza',
+        nextLessonPreparation: 'Maandalizi ya Somo Lijalo'
       };
     case 'bi':
       return {

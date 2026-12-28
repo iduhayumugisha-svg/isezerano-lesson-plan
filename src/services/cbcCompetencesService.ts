@@ -1,6 +1,6 @@
 import type { LessonPlan } from './lessonPlanStorageService';
 
-export type CbcLanguage = 'en' | 'rw' | 'fr';
+export type CbcLanguage = 'en' | 'rw' | 'fr' | 'sw';
 export type CbcExportLangMode = CbcLanguage | 'bi';
 export type CbcItemCategory = 'generic_competence' | 'cross_cutting_issue';
 
@@ -8,6 +8,7 @@ export interface LocalizedCbcText {
   en: string;
   rw: string;
   fr: string;
+  sw?: string;
 }
 
 export interface CbcLibraryItem {
@@ -46,12 +47,14 @@ export const DEFAULT_CBC_LIBRARY_ITEMS: CbcLibraryItem[] = [
     title: {
       en: 'Critical Thinking',
       rw: 'Gutekereza byimbitse',
-      fr: 'Pensée critique'
+      fr: 'Pensée critique',
+      sw: 'Fikra Tunduizi'
     },
     shortExplanation: {
       en: 'Learners think deeply, analyze questions, and justify their answers during lesson tasks.',
       rw: "Abanyeshuri batekereza byimbitse, basesengura ibibazo kandi bagatanga impamvu z'ibisubizo byabo.",
-      fr: 'Les apprenants réfléchissent en profondeur, analysent les questions et justifient leurs réponses.'
+      fr: 'Les apprenants réfléchissent en profondeur, analysent les questions et justifient leurs réponses.',
+      sw: 'Wanafunzi wanafikiri kwa kina, kuchambua maswali na kutetea majibu yao wakati wa shughuli za somo.'
     },
     keywords: [
       'analyze', 'analyse', 'compare', 'why', 'reason', 'evaluate', 'explain',
@@ -69,12 +72,14 @@ export const DEFAULT_CBC_LIBRARY_ITEMS: CbcLibraryItem[] = [
     title: {
       en: 'Communication in official languages',
       rw: 'Itumanaho mu ndimi zemewe',
-      fr: 'Communication dans les langues officielles'
+      fr: 'Communication dans les langues officielles',
+      sw: 'Mawasiliano katika lugha rasmi'
     },
     shortExplanation: {
       en: 'Learners listen, speak, read, and write clearly while sharing ideas in class.',
       rw: 'Abanyeshuri baratega amatwi, bakavuga, bagasoma kandi bakandika neza igihe basangira ibitekerezo.',
-      fr: 'Les apprenants écoutent, parlent, lisent et écrivent clairement en partageant leurs idées.'
+      fr: 'Les apprenants écoutent, parlent, lisent et écrivent clairement en partageant leurs idées.',
+      sw: 'Wanafunzi wanasikiliza, wanazungumza, wanasoma na kuandika kwa ufasaha wakishirikisha mawazo darasani.'
     },
     keywords: [
       'english', 'kinyarwanda', 'french', 'français', 'francais', 'talk', 'talking',
@@ -93,12 +98,14 @@ export const DEFAULT_CBC_LIBRARY_ITEMS: CbcLibraryItem[] = [
     title: {
       en: 'Co-operation, interpersonal relations and life skills',
       rw: "Ubufatanye, imibanire myiza n'ubumenyi bw'ubuzima",
-      fr: 'Coopération, relations interpersonnelles et compétences de vie'
+      fr: 'Coopération, relations interpersonnelles et compétences de vie',
+      sw: 'Ushirikiano, mahusiano mema na stadi za maisha'
     },
     shortExplanation: {
       en: 'Learners work together respectfully in pairs and groups to complete shared tasks.',
       rw: "Abanyeshuri bakorera hamwe bubahana mu matsinda cyangwa babiri babiri bakuzuza ibikorwa bahawe.",
-      fr: 'Les apprenants collaborent avec respect en binômes et en groupes pour accomplir les tâches.'
+      fr: 'Les apprenants collaborent avec respect en binômes et en groupes pour accomplir les tâches.',
+      sw: 'Wanafunzi wanafanya kazi pamoja kwa heshima katika jozi na vikundi kukamilisha kazi za pamoja.'
     },
     keywords: [
       'group', 'pair', 'friend', 'friends', 'team', 'school', 'class', 'community',
@@ -116,12 +123,14 @@ export const DEFAULT_CBC_LIBRARY_ITEMS: CbcLibraryItem[] = [
     title: {
       en: 'Creativity and Innovation',
       rw: 'Kurema no guhanga udushya',
-      fr: 'Créativité et Innovation'
+      fr: 'Créativité et Innovation',
+      sw: 'Ubunifu na Uvumbuzi'
     },
     shortExplanation: {
       en: 'Learners generate original ideas, examples, and solutions during practice activities.',
       rw: "Abanyeshuri batanga ibitekerezo bishya, ingero n'ibisubizo mu bikorwa by'isomo.",
-      fr: 'Les apprenants proposent des idées, des exemples et des solutions originales durant les exercices.'
+      fr: 'Les apprenants proposent des idées, des exemples et des solutions originales durant les exercices.',
+      sw: 'Wanafunzi wanabuni mawazo mapya, mifano na suluhisho wakati wa mazoezi ya somo.'
     },
     keywords: [
       'create', 'draw', 'design', 'compose', 'build', 'make', 'invent', 'craft',
@@ -138,12 +147,14 @@ export const DEFAULT_CBC_LIBRARY_ITEMS: CbcLibraryItem[] = [
     title: {
       en: 'Research and Problem Solving',
       rw: 'Ubushakashatsi no gukemura ibibazo',
-      fr: 'Recherche et Résolution de problèmes'
+      fr: 'Recherche et Résolution de problèmes',
+      sw: 'Utafiti na Utatuzi wa Matatizo'
     },
     shortExplanation: {
       en: 'Learners gather information and apply learned knowledge to solve practical problems.',
       rw: "Abanyeshuri bashaka amakuru kandi bagakoresha ibyo bize mu gukemura ibibazo bifatika.",
-      fr: 'Les apprenants recherchent des informations et appliquent leurs acquis pour résoudre des problèmes pratiques.'
+      fr: 'Les apprenants recherchent des informations et appliquent leurs acquis pour résoudre des problèmes pratiques.',
+      sw: 'Wanafunzi wanakusanya taarifa na kutumia maarifa waliyojifunza kutatua matatizo halisi.'
     },
     keywords: [
       'solve', 'problem', 'research', 'find', 'discover', 'investigate', 'measure',
@@ -162,12 +173,14 @@ export const DEFAULT_CBC_LIBRARY_ITEMS: CbcLibraryItem[] = [
     title: {
       en: 'Lifelong learning',
       rw: 'Kwiga ubuzima bwose',
-      fr: 'Apprentissage tout au long de la vie'
+      fr: 'Apprentissage tout au long de la vie',
+      sw: 'Kujifunza maisha yote'
     },
     shortExplanation: {
       en: 'Learners reflect on progress and practise independently through review and homework.',
       rw: "Abanyeshuri basuzuma aho bageze kandi bakitoza ku giti cyabo binyuze mu isubiramo n'umukoro.",
-      fr: "Les apprenants réfléchissent à leurs progrès et s'exercent de manière autonome."
+      fr: "Les apprenants réfléchissent à leurs progrès et s'exercent de manière autonome.",
+      sw: 'Wanafunzi wanatafakari maendeleo yao na kufanya mazoezi binafsi kupitia marudio na kazi za nyumbani.'
     },
     keywords: [
       'timetable', 'study', 'practice', 'review', 'homework', 'assessment', 'habit',
@@ -186,12 +199,14 @@ export const DEFAULT_CBC_LIBRARY_ITEMS: CbcLibraryItem[] = [
     title: {
       en: 'Gender Education',
       rw: "Uburezi bw'uburinganire",
-      fr: 'Éducation au genre'
+      fr: 'Éducation au genre',
+      sw: 'Elimu ya Jinsia'
     },
     shortExplanation: {
       en: 'Both boys and girls receive equal opportunities to participate, speak, and lead tasks.',
       rw: "Abahungu n'abakobwa bahabwa amahirwe angana yo kwitabira, kuvuga no kuyobora ibikorwa.",
-      fr: 'Filles et garçons bénéficient de chances égales pour participer, parler et diriger les activités.'
+      fr: 'Filles et garçons bénéficient de chances égales pour participer, parler et diriger les activités.',
+      sw: 'Wavulana na wasichana wanapewa fursa sawa za kushiriki, kuzungumza na kuongoza shughuli.'
     },
     keywords: [
       'people', 'friend', 'friends', 'family', 'job', 'role', 'boy', 'girl',
@@ -208,12 +223,14 @@ export const DEFAULT_CBC_LIBRARY_ITEMS: CbcLibraryItem[] = [
     title: {
       en: 'Inclusive Education',
       rw: 'Uburezi budaheza',
-      fr: 'Éducation inclusive'
+      fr: 'Éducation inclusive',
+      sw: 'Elimu Jumuishi'
     },
     shortExplanation: {
       en: 'Learners of all abilities, including those with special needs, are supported and included.',
       rw: "Abanyeshuri bose, harimo n'abafite ibyifuzo byihariye, bafashwa kandi bagahabwa umwanya mu isomo.",
-      fr: 'Tous les apprenants, y compris ceux à besoins éducatifs particuliers, sont soutenus et inclus.'
+      fr: 'Tous les apprenants, y compris ceux à besoins éducatifs particuliers, sont soutenus et inclus.',
+      sw: 'Wanafunzi wote, wakiwemo wenye mahitaji maalum, wanasaidiwa na kushirikishwa kikamilifu.'
     },
     keywords: [
       'special', 'need', 'needs', 'disability', 'support', 'help', 'group', 'mixed',
@@ -230,12 +247,14 @@ export const DEFAULT_CBC_LIBRARY_ITEMS: CbcLibraryItem[] = [
     title: {
       en: 'Peace and Values Education',
       rw: "Uburezi bw'amahoro n'indangagaciro",
-      fr: 'Éducation à la paix et aux valeurs'
+      fr: 'Éducation à la paix et aux valeurs',
+      sw: 'Elimu ya Amani na Maadili'
     },
     shortExplanation: {
       en: 'Learners practise mutual respect, patience, honesty, and positive teamwork in class.',
       rw: "Abanyeshuri batozwa kubahana, kwihangana, ubunyangamugayo n'imibanire myiza mu ishuri.",
-      fr: "Les apprenants pratiquent le respect mutuel, la tolérance, l'honnêteté et l'entraide."
+      fr: "Les apprenants pratiquent le respect mutuel, la tolérance, l'honnêteté et l'entraide.",
+      sw: 'Wanafunzi wanafanya mazoezi ya kuheshimiana, uvumilivu, uaminifu na ushirikiano mzuri darasani.'
     },
     keywords: [
       'peace', 'respect', 'friend', 'friends', 'people', 'family', 'community',
@@ -252,12 +271,14 @@ export const DEFAULT_CBC_LIBRARY_ITEMS: CbcLibraryItem[] = [
     title: {
       en: 'Environment and Sustainability',
       rw: 'Ibidukikije no kubungabunga ubuzima burambye',
-      fr: 'Environnement et développement durable'
+      fr: 'Environnement et développement durable',
+      sw: 'Mazingira na Uendelevu'
     },
     shortExplanation: {
       en: 'Learners are encouraged to care for their school, surroundings, and natural resources.',
       rw: "Abanyeshuri bashishikarizwa kwita ku ishuri ryabo, ibidukikije n'umutungo kamere.",
-      fr: 'Les apprenants sont encouragés à protéger leur école, leur environnement et les ressources naturelles.'
+      fr: 'Les apprenants sont encouragés à protéger leur école, leur environnement et les ressources naturelles.',
+      sw: 'Wanafunzi wanahimizwa kutunza shule yao, mazingira na maliasili.'
     },
     keywords: [
       'environment', 'climate', 'weather', 'tree', 'trees', 'plant', 'plants', 'animal',
@@ -276,12 +297,14 @@ export const DEFAULT_CBC_LIBRARY_ITEMS: CbcLibraryItem[] = [
     title: {
       en: 'Standardisation Culture',
       rw: "Umuco w'ubuziranenge",
-      fr: 'Culture de la normalisation'
+      fr: 'Culture de la normalisation',
+      sw: 'Utamaduni wa Viwango na Ubora'
     },
     shortExplanation: {
       en: 'Learners aim for accuracy, neatness, and quality standards in oral and written work.',
       rw: "Abanyeshuri baharanira ukuri, isuku n'ubuziranenge mu byo bavuga n'ibyo bandika.",
-      fr: "Les apprenants visent la précision, la propreté et le respect des normes dans leur travail."
+      fr: "Les apprenants visent la précision, la propreté et le respect des normes dans leur travail.",
+      sw: 'Wanafunzi wanalenga usahihi, unadhifu na ubora katika kazi za mdomo na za maandishi.'
     },
     keywords: [
       'sound', 'sounds', 'spelling', 'grammar', 'measure', 'measurement', 'unit',
@@ -299,12 +322,14 @@ export const DEFAULT_CBC_LIBRARY_ITEMS: CbcLibraryItem[] = [
     title: {
       en: 'Financial Education',
       rw: "Uburezi bw'imari",
-      fr: 'Éducation financière'
+      fr: 'Éducation financière',
+      sw: 'Elimu ya Fedha'
     },
     shortExplanation: {
       en: 'Learners connect classroom concepts to responsible saving, budgeting, and resource use.',
       rw: "Abanyeshuri bahuza isomo no gukoresha neza umutungo, kuzigama no gucunga imari.",
-      fr: "Les apprenants relient les notions étudiées à l'épargne et à la gestion responsable des ressources."
+      fr: "Les apprenants relient les notions étudiées à l'épargne et à la gestion responsable des ressources.",
+      sw: 'Wanafunzi wanahusisha dhana za somo na kuweka akiba, kupanga bajeti na matumizi bora ya rasilimali.'
     },
     keywords: [
       'money', 'buy', 'sell', 'shop', 'market', 'price', 'cost', 'budget', 'save',
@@ -321,12 +346,14 @@ export const DEFAULT_CBC_LIBRARY_ITEMS: CbcLibraryItem[] = [
     title: {
       en: 'Comprehensive Sexuality Education (CSE)',
       rw: "Uburezi bw'ubuzima bw'imyororokere",
-      fr: 'Éducation complète à la sexualité (ECS)'
+      fr: 'Éducation complète à la sexualité (ECS)',
+      sw: 'Elimu ya Kina ya Afya ya Uzazi'
     },
     shortExplanation: {
       en: 'Promotes self-respect, healthy relationships, personal safety, and informed choices.',
       rw: "Guteza imbere kwiyubaha, imibanire myiza, umutekano w'umubiri n'amahitamo mazima.",
-      fr: 'Favorise le respect de soi, les relations saines, la sécurité personnelle et les choix éclairés.'
+      fr: 'Favorise le respect de soi, les relations saines, la sécurité personnelle et les choix éclairés.',
+      sw: 'Inakuza kujiheshimu, mahusiano salama, usalama binafsi na maamuzi sahihi.'
     },
     keywords: [
       'body', 'health', 'healthy', 'hygiene', 'puberty', 'reproduction', 'sexuality',
@@ -343,12 +370,14 @@ export const DEFAULT_CBC_LIBRARY_ITEMS: CbcLibraryItem[] = [
     title: {
       en: 'Genocide Studies',
       rw: 'Amateka ya Jenoside yakorewe Abatutsi',
-      fr: 'Études sur le génocide'
+      fr: 'Études sur le génocide',
+      sw: 'Masomo ya Mauaji ya Kimbari'
     },
     shortExplanation: {
       en: 'Reinforces unity, human dignity, and rejection of discrimination and divisionism.',
       rw: "Gushimangira ubumwe, agaciro ka muntu no kurwanya amacakubiri n'ivangura.",
-      fr: "Renforce l'unité, la dignité humaine et le rejet de la discrimination et du divisionnisme."
+      fr: "Renforce l'unité, la dignité humaine et le rejet de la discrimination et du divisionnisme.",
+      sw: 'Inaimarisha umoja, utu wa binadamu na kukataa ubaguzi na mgawanyiko.'
     },
     keywords: [
       'genocide', 'unity', 'reconciliation', 'history', 'rwanda', 'memorial',
@@ -436,6 +465,7 @@ export const normalizeCbcCompetencesLibrary = (
     if (!titleEn) return;
     const titleRw = sanitizeLocalizedText(entry.title?.rw, def?.title.rw || titleEn, 160);
     const titleFr = sanitizeLocalizedText(entry.title?.fr, def?.title.fr || titleEn, 160);
+    const titleSw = sanitizeLocalizedText(entry.title?.sw, def?.title.sw || titleEn, 160);
 
     const expEn = sanitizeLocalizedText(
       entry.shortExplanation?.en,
@@ -452,12 +482,17 @@ export const normalizeCbcCompetencesLibrary = (
       def?.shortExplanation.fr || expEn,
       400
     );
+    const expSw = sanitizeLocalizedText(
+      entry.shortExplanation?.sw,
+      def?.shortExplanation.sw || expEn,
+      400
+    );
 
     normalizedItems.push({
       id,
       category,
-      title: { en: titleEn, rw: titleRw, fr: titleFr },
-      shortExplanation: { en: expEn, rw: expRw, fr: expFr },
+      title: { en: titleEn, rw: titleRw, fr: titleFr, sw: titleSw },
+      shortExplanation: { en: expEn, rw: expRw, fr: expFr, sw: expSw },
       keywords: sanitizeKeywords(entry.keywords, def?.keywords || []),
       isCore: typeof entry.isCore === 'boolean' ? entry.isCore : Boolean(def?.isCore),
       enabled: entry.enabled !== false,
@@ -759,18 +794,22 @@ export const formatAutomaticCbcColumn = (
       ? 'a) Ubushobozi Rusange:'
       : langMode === 'fr'
         ? 'a) Compétences Génériques :'
-        : langMode === 'bi'
-          ? 'a) Generic Competences / Ubushobozi Rusange:'
-          : 'a) Generic Competences:';
+        : langMode === 'sw'
+          ? 'a) Umahiri wa Jumla:'
+          : langMode === 'bi'
+            ? 'a) Generic Competences / Ubushobozi Rusange:'
+            : 'a) Generic Competences:';
 
   const crossCuttingHeading =
     langMode === 'rw'
       ? 'b) Insanganyamatsiko Zambukiranya Amasomo:'
       : langMode === 'fr'
         ? 'b) Thèmes Transversaux :'
-        : langMode === 'bi'
-          ? 'b) Cross-Cutting Issues / Insanganyamatsiko:'
-          : 'b) Cross-Cutting Issues:';
+        : langMode === 'sw'
+          ? 'b) Masuala Mtambuka:'
+          : langMode === 'bi'
+            ? 'b) Cross-Cutting Issues / Insanganyamatsiko:'
+            : 'b) Cross-Cutting Issues:';
 
   const genericEntries = selection.genericCompetences.map((item) => ({
     title: pickTitle(item),
@@ -906,18 +945,22 @@ export const formatAutomaticCbcForStage = (
       ? 'a) Ubushobozi Rusange:'
       : langMode === 'fr'
         ? 'a) Compétences Génériques :'
-        : langMode === 'bi'
-          ? 'a) Generic Competences / Ubushobozi Rusange:'
-          : 'a) Generic Competences:';
+        : langMode === 'sw'
+          ? 'a) Umahiri wa Jumla:'
+          : langMode === 'bi'
+            ? 'a) Generic Competences / Ubushobozi Rusange:'
+            : 'a) Generic Competences:';
 
   const crossCuttingHeading =
     langMode === 'rw'
       ? 'b) Insanganyamatsiko Zambukiranya Amasomo:'
       : langMode === 'fr'
         ? 'b) Thèmes Transversaux :'
-        : langMode === 'bi'
-          ? 'b) Cross-Cutting Issues / Insanganyamatsiko:'
-          : 'b) Cross-Cutting Issues:';
+        : langMode === 'sw'
+          ? 'b) Masuala Mtambuka:'
+          : langMode === 'bi'
+            ? 'b) Cross-Cutting Issues / Insanganyamatsiko:'
+            : 'b) Cross-Cutting Issues:';
 
   const genericEntries = genericItems.map((item) => ({
     title: pickTitle(item),

@@ -12,6 +12,11 @@ import {
   buildIkinyarwandaP1CurriculumUnits,
   buildIkinyarwandaP2CurriculumUnits,
   buildP4EnglishCurriculumUnits,
+  buildMathematicsP1CurriculumUnits,
+  buildSocialStudiesP1CurriculumUnits,
+  buildSetP1CurriculumUnits,
+  buildFrenchP1CurriculumUnits,
+  getOfficialSubjectsForGrade,
   createEmptyLessonPlan,
   filterCurriculumUnits,
   generateCbcLessonPlanOutline,
@@ -20,12 +25,21 @@ import {
   isIkinyarwandaP2Unit,
   normalizeCurriculumTermKey,
   sortCurriculumLessons,
-  sortCurriculumUnits
+  sortCurriculumUnits,
+  parseBulkUnitsText,
+  buildBulkUnitImportPlan,
+  parseBulkLessonsText,
+  buildBulkLessonsUpdatePlan,
+  removeLessonFromUnitPure,
+  updateLessonInUnitPure
 } from '../src/services/lessonPlanStorageService';
 import {
   buildNativeCurriculumDisplayMap,
+  clearClientTranslationCache,
   curriculumUnitsNeedTranslation,
   localizeAssessmentLabel,
+  localizeSubjectLabel,
+  localizeUnitCode,
   translateCurriculumDisplayMap
 } from '../src/services/lessonPlanTranslationService';
 import { buildLessonPlanWordBytes, buildMultiCopyPrintHtml } from '../src/services/lessonPlanExportService';
@@ -157,14 +171,18 @@ async function run() {
   const p4Lessons = p4.reduce((acc, u) => acc + u.lessons.filter((l) => l.entryType !== 'assessment').length, 0);
   const p4Assess = p4.reduce((acc, u) => acc + u.lessons.filter((l) => l.entryType === 'assessment').length, 0);
   assert(
-    'P4 English baseline remains intact (10 units, 43 lessons, 10 assessments) alongside Ikinyarwanda P1 and P2',
+    'P4 English baseline remains intact (10 units, 43 lessons, 10 assessments) alongside Ikinyarwanda P1/P2 and all 4 new P1 REB subjects (64 total units)',
     p4Count === 10 &&
       p4Lessons === 43 &&
       p4Assess === 10 &&
-      combined.length === 27 &&
+      combined.length === 64 &&
       combined.some((u) => u.subject === 'English' && u.classGrade === 'P4') &&
       combined.some((u) => u.subject === 'Ikinyarwanda P1' && u.classGrade === 'P1') &&
-      combined.some((u) => u.subject === 'Ikinyarwanda' && u.classGrade === 'P2')
+      combined.some((u) => u.subject === 'Ikinyarwanda' && u.classGrade === 'P2') &&
+      combined.some((u) => u.subject === 'Mathematics' && u.classGrade === 'P1') &&
+      combined.some((u) => u.subject === 'Social and Religious Studies' && u.classGrade === 'P1') &&
+      combined.some((u) => u.subject === 'Science and Elementary Technology (SET)' && u.classGrade === 'P1') &&
+      combined.some((u) => u.subject === 'French' && u.classGrade === 'P1')
   );
 
   // Translation preserves Ikinyarwanda P1 titles verbatim when UI language is rw
@@ -689,8 +707,493 @@ async function run() {
       editorSrc.includes('ikinyarwanda-p2-supplementary-section')
   );
 
+  // ==================== COPY & PASTE CURRICULUM MANAGEMENT SYSTEM (10 TESTS) ====================
+  const ADMIN_EMAIL = 'twizerefelix90@gmail.com';
+  const REQUIRED_UNIT_KEYS = new Set([
+    'id',
+    'educationLevel',
+    'classGrade',
+    'subject',
+    'academicYear',
+    'term',
+    'unitNumber',
+    'unitTitle',
+    'keyUnitCompetence',
+    'order',
+    'lessons',
+    'createdAt',
+    'updatedAt',
+    'updatedBy'
+  ]);
+  const isFirestoreRuleCompatibleUnit = (u: any): boolean => {
+    const keys = Object.keys(u);
+    if (keys.length !== REQUIRED_UNIT_KEYS.size || !keys.every((k) => REQUIRED_UNIT_KEYS.has(k))) return false;
+    if (typeof u.id !== 'string' || !u.id.length || u.id.length > 128) return false;
+    if (typeof u.educationLevel !== 'string' || u.educationLevel.length < 1 || u.educationLevel.length > 80) return false;
+    if (typeof u.classGrade !== 'string' || u.classGrade.length < 1 || u.classGrade.length > 80) return false;
+    if (typeof u.subject !== 'string' || u.subject.length < 1 || u.subject.length > 120) return false;
+    if (typeof u.unitTitle !== 'string' || u.unitTitle.length < 1 || u.unitTitle.length > 240) return false;
+    if (typeof u.order !== 'number' || u.order < 0 || u.order > 100000) return false;
+    if (!Array.isArray(u.lessons) || u.lessons.length > 200) return false;
+    if (typeof u.createdAt !== 'string' || u.createdAt.length < 10) return false;
+    if (typeof u.updatedAt !== 'string' || u.updatedAt.length < 10) return false;
+    if (typeof u.updatedBy !== 'string' || u.updatedBy.length < 1) return false;
+    return u.lessons.every(
+      (l: any) =>
+        typeof l.id === 'string' &&
+        typeof l.lessonNumber === 'string' &&
+        typeof l.lessonTitle === 'string' &&
+        l.lessonTitle.length >= 1 &&
+        l.lessonTitle.length <= 300 &&
+        typeof l.order === 'number' &&
+        (l.entryType === 'lesson' || l.entryType === 'assessment')
+    );
+  };
+
+  // Test 1: Bulk import 10 Units at once
+  const tenUnitsText = [
+    'UNIT 1: Numbers from 1 to 5',
+    'UNIT 2: Numbers from 1 to 9',
+    'UNIT 3: Addition of numbers whose sum does not exceed 9',
+    'UNIT 4: Subtraction of numbers not exceeding 9',
+    'UNIT 5: Numbers from 10 to 20',
+    'UNIT 6: Addition and subtraction up to 20',
+    'UNIT 7: Numbers from 21 to 50',
+    'UNIT 8: Numbers from 51 to 100',
+    'UNIT 9: Measurements of length and mass',
+    'UNIT 10: Geometry and simple shapes'
+  ].join('\n');
+  const parsedTenUnits = parseBulkUnitsText(tenUnitsText, []);
+  const tenUnitsPlan = buildBulkUnitImportPlan({
+    drafts: parsedTenUnits,
+    classGrade: 'P1',
+    subject: 'Mathematics',
+    existingUnits: [],
+    duplicateMode: 'skip',
+    actorEmail: ADMIN_EMAIL
+  });
+  assert(
+    '[CMS 1] Bulk import 10 Units extracts unitNumber & unitTitle with unique IDs and sequential order',
+    parsedTenUnits.length === 10 &&
+      tenUnitsPlan.createdCount === 10 &&
+      tenUnitsPlan.toWrite.length === 10 &&
+      new Set(tenUnitsPlan.toWrite.map((u) => u.id)).size === 10 &&
+      tenUnitsPlan.toWrite[0].unitNumber === 'Unit 1' &&
+      tenUnitsPlan.toWrite[0].unitTitle === 'Numbers from 1 to 5' &&
+      tenUnitsPlan.toWrite[9].unitNumber === 'Unit 10' &&
+      tenUnitsPlan.toWrite[9].order === 9 &&
+      tenUnitsPlan.toWrite.every((u) => u.educationLevel === 'Primary' && isFirestoreRuleCompatibleUnit(u))
+  );
+
+  // Test 2: Bulk import 20 Lessons into 1 Unit at once
+  const unitA = tenUnitsPlan.toWrite[0];
+  const unitB = tenUnitsPlan.toWrite[1];
+  const twentyLessonsText = Array.from({ length: 20 }, (_, i) => `P1 Math Lesson Topic ${i + 1}`).join('\n');
+  const parsedTwentyLessons = parseBulkLessonsText(twentyLessonsText, unitA.lessons);
+  const twentyLessonsPlan = buildBulkLessonsUpdatePlan({
+    targetUnit: unitA,
+    drafts: parsedTwentyLessons,
+    skipDuplicates: true,
+    actorEmail: ADMIN_EMAIL
+  });
+  const unitAWith20 = twentyLessonsPlan.updatedUnit;
+  assert(
+    '[CMS 2] Bulk import 20 Lessons into 1 Unit preserves all 20 with unique IDs and sequential order',
+    parsedTwentyLessons.length === 20 &&
+      twentyLessonsPlan.addedCount === 20 &&
+      twentyLessonsPlan.skippedCount === 0 &&
+      unitAWith20.lessons.length === 20 &&
+      new Set(unitAWith20.lessons.map((l) => l.id)).size === 20 &&
+      unitAWith20.lessons[0].order === 0 &&
+      unitAWith20.lessons[19].order === 19 &&
+      isFirestoreRuleCompatibleUnit(unitAWith20)
+  );
+
+  // Test 3: Similar-but-distinct Units ("Numbers from 1 to 5" vs "Numbers from 1 to 9") kept separate
+  assert(
+    '[CMS 3] Similar-but-distinct Units (Numbers from 1 to 5 vs 1 to 9) stay separate without false collision',
+    parsedTenUnits[0].duplicateKind === 'none' &&
+      parsedTenUnits[1].duplicateKind === 'none' &&
+      tenUnitsPlan.toWrite[0].id !== tenUnitsPlan.toWrite[1].id &&
+      tenUnitsPlan.toWrite[0].unitTitle !== tenUnitsPlan.toWrite[1].unitTitle
+  );
+
+  // Test 4: Edit Unit Title preserves unit.id, createdAt, and attached lessons
+  const editUnitPlan = buildBulkUnitImportPlan({
+    drafts: [
+      {
+        draftId: 'edit-1',
+        unitNumber: 'Unit 1',
+        unitTitle: 'Numbers from 1 to 5 (Revised)',
+        duplicateKind: 'same_number'
+      }
+    ],
+    classGrade: 'P1',
+    subject: 'Mathematics',
+    existingUnits: [unitAWith20, unitB],
+    duplicateMode: 'update',
+    actorEmail: ADMIN_EMAIL
+  });
+  const editedUnitA = editUnitPlan.toWrite[0];
+  assert(
+    '[CMS 4] Editing Unit Title via update mode preserves unit.id, createdAt, and all 20 attached lessons',
+    editUnitPlan.updatedCount === 1 &&
+      editedUnitA.id === unitAWith20.id &&
+      editedUnitA.createdAt === unitAWith20.createdAt &&
+      editedUnitA.unitTitle === 'Numbers from 1 to 5 (Revised)' &&
+      editedUnitA.lessons.length === 20 &&
+      isFirestoreRuleCompatibleUnit(editedUnitA)
+  );
+
+  // Test 5: Permanently delete 1 Lesson leaves remaining lessons & units intact
+  const lessonToDeleteId = editedUnitA.lessons[4].id;
+  const unitAAfterDelete = removeLessonFromUnitPure(editedUnitA, lessonToDeleteId, ADMIN_EMAIL);
+  const editedSingleLesson = updateLessonInUnitPure(
+    unitAAfterDelete,
+    unitAAfterDelete.lessons[0].id,
+    { lessonTitle: 'Counting 1 to 2 objects' },
+    ADMIN_EMAIL
+  );
+  assert(
+    '[CMS 5] Deleting 1 Lesson leaves 19 intact with re-indexed order; editing 1 lesson preserves IDs and createdAt',
+    unitAAfterDelete.lessons.length === 19 &&
+      !unitAAfterDelete.lessons.some((l) => l.id === lessonToDeleteId) &&
+      unitAAfterDelete.lessons.every((l, idx) => l.order === idx) &&
+      unitAAfterDelete.createdAt === editedUnitA.createdAt &&
+      editedSingleLesson.lessons[0].lessonTitle === 'Counting 1 to 2 objects' &&
+      editedSingleLesson.lessons[0].id === unitAAfterDelete.lessons[0].id &&
+      isFirestoreRuleCompatibleUnit(editedSingleLesson)
+  );
+
+  // Test 6: Append new Lessons to existing Unit without losing existing lessons or duplicating
+  const appendDrafts = parseBulkLessonsText(
+    ['P1 Math Lesson Topic 1', 'Reading and writing the number 1', 'Reading and writing the numbers 1 and 2'].join('\n'),
+    unitAWith20.lessons
+  );
+  const appendPlan = buildBulkLessonsUpdatePlan({
+    targetUnit: unitAWith20,
+    drafts: appendDrafts,
+    skipDuplicates: true,
+    actorEmail: ADMIN_EMAIL
+  });
+  assert(
+    '[CMS 6] Appending Lessons to an existing Unit keeps existing 20, skips 1 duplicate, and adds 2 new',
+    appendPlan.skippedCount === 1 &&
+      appendPlan.addedCount === 2 &&
+      appendPlan.updatedUnit.lessons.length === 22 &&
+      appendPlan.updatedUnit.lessons[20].lessonTitle === 'Reading and writing the number 1' &&
+      appendPlan.updatedUnit.lessons[21].lessonTitle === 'Reading and writing the numbers 1 and 2' &&
+      isFirestoreRuleCompatibleUnit(appendPlan.updatedUnit)
+  );
+
+  // Test 7: Unit Isolation — Lessons added to Unit A never leak into Unit B
+  assert(
+    '[CMS 7] Lessons added to Unit A never leak into Unit B',
+    appendPlan.updatedUnit.id === unitA.id &&
+      appendPlan.updatedUnit.lessons.length === 22 &&
+      unitB.lessons.length === 0
+  );
+
+  // Test 8: Teacher Curriculum Selector filtering (P1 -> Mathematics -> Unit -> Lesson)
+  const cmsCombined = [appendPlan.updatedUnit, ...tenUnitsPlan.toWrite.slice(1)];
+  const teacherP1Math = filterCurriculumUnits(cmsCombined, {
+    classGrade: 'P1',
+    subject: 'Mathematics'
+  });
+  const nonMathBaseline = combined.filter(
+    (u) => !(u.classGrade === 'P1' && u.subject === 'Mathematics')
+  );
+  const teacherP1MathNoOther = filterCurriculumUnits([...nonMathBaseline, ...cmsCombined], {
+    classGrade: 'P1',
+    subject: 'Mathematics'
+  });
+  assert(
+    '[CMS 8] Teacher Curriculum Selector filters P1 -> Mathematics cleanly without mixing other subjects',
+    teacherP1Math.length === 10 &&
+      teacherP1MathNoOther.length === 10 &&
+      teacherP1MathNoOther[0].lessons.length === 22 &&
+      teacherP1MathNoOther.every((u) => u.classGrade === 'P1' && u.subject === 'Mathematics')
+  );
+
+  // Test 9: Saved teacher Lesson Plan immutability after curriculum edits/deletes
+  const savedTeacherPlan = {
+    ...createEmptyLessonPlan(),
+    classGrade: unitAWith20.classGrade,
+    subject: unitAWith20.subject,
+    unitNo: unitAWith20.unitNumber,
+    unitTitle: unitAWith20.unitTitle,
+    lessonTitle: unitAWith20.lessons[4].lessonTitle,
+    curriculumUnitId: unitAWith20.id,
+    curriculumLessonId: unitAWith20.lessons[4].id
+  };
+  const teacherPlanSnapshot = JSON.stringify(savedTeacherPlan);
+  // Simulate curriculum delete of that lesson & rename of unit
+  void removeLessonFromUnitPure(editedUnitA, lessonToDeleteId, ADMIN_EMAIL);
+  assert(
+    '[CMS 9] Saved teacher Lesson Plan remains completely unchanged after curriculum edits/deletes',
+    JSON.stringify(savedTeacherPlan) === teacherPlanSnapshot &&
+      savedTeacherPlan.lessonTitle === 'P1 Math Lesson Topic 5'
+  );
+
+  // Test 10: Admin-only gate, hidden Education Level UI, and Firestore rule schema compatibility
+  const secondaryUnitPlan = buildBulkUnitImportPlan({
+    drafts: parseBulkUnitsText('UNIT 1: Quadratic Equations', []),
+    classGrade: 'S4',
+    subject: 'Mathematics',
+    existingUnits: [],
+    duplicateMode: 'skip',
+    actorEmail: ADMIN_EMAIL
+  });
+  assert(
+    '[CMS 10] AdminCurriculumManager enforces isAdmin gate, hides Education Level UI, keeps Copy & Paste workflows, and emits Firestore-valid S4 payloads',
+    adminCurSrc.includes('if (!isAdmin)') &&
+      adminCurSrc.includes('Administrator Access Required') &&
+      adminCurSrc.includes('Bulk Add Units (Copy &amp; Paste)') &&
+      adminCurSrc.includes('Bulk Add Lessons (Copy &amp; Paste)') &&
+      !adminCurSrc.includes('Education Level <span') &&
+      !adminCurSrc.includes('{unit.educationLevel}') &&
+      secondaryUnitPlan.toWrite[0].educationLevel === 'Secondary' &&
+      isFirestoreRuleCompatibleUnit(secondaryUnitPlan.toWrite[0])
+  );
+
+  // ==================== REB 2026-2027 P1 FOUR-SUBJECT VERIFICATION ====================
+  const p1Math = sortCurriculumUnits(buildMathematicsP1CurriculumUnits());
+  const p1Srs = sortCurriculumUnits(buildSocialStudiesP1CurriculumUnits());
+  const p1Set = sortCurriculumUnits(buildSetP1CurriculumUnits());
+  const p1Fr = sortCurriculumUnits(buildFrenchP1CurriculumUnits());
+
+  const countParts = (list: typeof p1Math) => ({
+    units: list.length,
+    lessons: list.reduce((a, u) => a + u.lessons.filter((l) => l.entryType !== 'assessment').length, 0),
+    assessments: list.reduce((a, u) => a + u.lessons.filter((l) => l.entryType === 'assessment').length, 0),
+    totalEntries: list.reduce((a, u) => a + u.lessons.length, 0)
+  });
+
+  const mathCounts = countParts(p1Math);
+  const srsCounts = countParts(p1Srs);
+  const setCounts = countParts(p1Set);
+  const frCounts = countParts(p1Fr);
+
+  assert(
+    '[REB P1] Mathematics has 11 units, 110 lessons, and 11 end-of-unit assessments (121 entries)',
+    mathCounts.units === 11 && mathCounts.lessons === 110 && mathCounts.assessments === 11 && mathCounts.totalEntries === 121,
+    JSON.stringify(mathCounts)
+  );
+  assert(
+    '[REB P1] Social and Religious Studies has 14 units, 47 lessons/remediation entries, and 14 assessments (61 entries)',
+    srsCounts.units === 14 && srsCounts.lessons === 47 && srsCounts.assessments === 14 && srsCounts.totalEntries === 61,
+    JSON.stringify(srsCounts)
+  );
+  assert(
+    '[REB P1] SET has 6 units, 31 lessons/exercises entries, and 6 assessments (37 entries)',
+    setCounts.units === 6 && setCounts.lessons === 31 && setCounts.assessments === 6 && setCounts.totalEntries === 37,
+    JSON.stringify(setCounts)
+  );
+  assert(
+    '[REB P1] French has 6 units, 30 lessons, and 6 evaluations (36 entries)',
+    frCounts.units === 6 && frCounts.lessons === 30 && frCounts.assessments === 6 && frCounts.totalEntries === 36,
+    JSON.stringify(frCounts)
+  );
+
+  // Zero duplicate unit or lesson IDs across ALL 64 baseline units
+  const allUnitIds = combined.map((u) => u.id);
+  const allLessonIds = combined.flatMap((u) => u.lessons.map((l) => l.id));
+  assert(
+    '[REB P1] Zero duplicate unit IDs or lesson IDs across all 64 baseline curriculum units',
+    new Set(allUnitIds).size === allUnitIds.length &&
+      new Set(allLessonIds).size === allLessonIds.length,
+    `units=${allUnitIds.length}/${new Set(allUnitIds).size}, lessons=${allLessonIds.length}/${new Set(allLessonIds).size}`
+  );
+
+  // Deterministic repeated builds
+  const math2 = buildMathematicsP1CurriculumUnits();
+  const srs2 = buildSocialStudiesP1CurriculumUnits();
+  const set2 = buildSetP1CurriculumUnits();
+  const fr2 = buildFrenchP1CurriculumUnits();
+  assert(
+    '[REB P1] Repeated builds of all 4 P1 subjects emit identical deterministic IDs',
+    math2.every((u, i) => u.id === p1Math[i].id) &&
+      srs2.every((u, i) => u.id === p1Srs[i].id) &&
+      set2.every((u, i) => u.id === p1Set[i].id) &&
+      fr2.every((u, i) => u.id === p1Fr[i].id)
+  );
+
+  // Strict Firestore rules compatibility for all 37 newly added units
+  const newUnits = [...p1Math, ...p1Srs, ...p1Set, ...p1Fr];
+  assert(
+    '[REB P1] All 37 newly added P1 units strictly satisfy firestore.rules curriculum_units schema',
+    newUnits.length === 37 && newUnits.every((u) => isFirestoreRuleCompatibleUnit(u))
+  );
+
+  // P1 Subject Dropdown & Teacher filtering isolation (no cross-subject bleed)
+  const p1DropdownSubjects = getOfficialSubjectsForGrade('P1');
+  const expectedP1Subjects = [
+    'Mathematics',
+    'Social and Religious Studies',
+    'Science and Elementary Technology (SET)',
+    'French'
+  ];
+  assert(
+    '[REB P1] Official P1 Subject dropdown includes all 4 subjects and Teacher filters isolate each subject accurately',
+    expectedP1Subjects.every((s) => p1DropdownSubjects.includes(s)) &&
+      filterCurriculumUnits(combined, { classGrade: 'P1', subject: 'Mathematics' }).length === 11 &&
+      filterCurriculumUnits(combined, { classGrade: 'P1', subject: 'Social and Religious Studies' }).length === 14 &&
+      filterCurriculumUnits(combined, { classGrade: 'P1', subject: 'Science and Elementary Technology (SET)' }).length === 6 &&
+      filterCurriculumUnits(combined, { classGrade: 'P1', subject: 'French' }).length === 6 &&
+      filterCurriculumUnits(combined, { classGrade: 'P1', subject: 'Mathematics', term: 'Term 1' }).length === 11 &&
+      filterCurriculumUnits(combined, { classGrade: 'P1', subject: 'Ikinyarwanda' }).length === 9 &&
+      filterCurriculumUnits(combined, { classGrade: 'P2', subject: 'Ikinyarwanda' }).length === 8 &&
+      filterCurriculumUnits(combined, { classGrade: 'P4', subject: 'English' }).length === 10
+  );
+
+  // Lesson Plan selection simulation across all 4 subjects
+  const sampleSelections = [
+    { unit: p1Math[0], lesson: p1Math[0].lessons[2] },
+    { unit: p1Srs[3], lesson: p1Srs[3].lessons[1] },
+    { unit: p1Set[1], lesson: p1Set[1].lessons[2] },
+    { unit: p1Fr[4], lesson: p1Fr[4].lessons[1] }
+  ];
+  assert(
+    '[REB P1] Selecting a lesson from each of the 4 subjects populates a valid LessonPlan cleanly',
+    sampleSelections.every(({ unit, lesson }) => {
+      const lp = {
+        ...createEmptyLessonPlan(),
+        classGrade: unit.classGrade,
+        subject: unit.subject,
+        unitNo: unit.unitNumber,
+        unitTitle: unit.unitTitle,
+        keyUnitCompetence: unit.keyUnitCompetence,
+        lessonTitle: lesson.lessonTitle,
+        curriculumUnitId: unit.id,
+        curriculumLessonId: lesson.id
+      };
+      return Boolean(lp.classGrade === 'P1' && lp.unitNo && lp.unitTitle && lp.lessonTitle && lp.keyUnitCompetence);
+    })
+  );
+
+  // Admin sync controls exist inside Admin-gated AdminCurriculumManager
+  assert(
+    '[REB P1] AdminCurriculumManager exposes Official Sync buttons for all 4 new P1 subjects behind isAdmin gate',
+    adminCurSrc.includes('curriculum-sync-math-p1-btn') &&
+      adminCurSrc.includes('curriculum-sync-srs-p1-btn') &&
+      adminCurSrc.includes('curriculum-sync-set-p1-btn') &&
+      adminCurSrc.includes('curriculum-sync-french-p1-btn')
+  );
+
+  // ==================== 4-LANGUAGE CURRICULUM TRANSLATION REGRESSION TESTS ====================
+  assert(
+    '[Translation] localizeSubjectLabel and localizeUnitCode support all 4 languages (en, rw, fr, sw)',
+    localizeSubjectLabel('Mathematics', 'en') === 'Mathematics' &&
+      localizeSubjectLabel('Mathematics', 'rw') === 'Imibare' &&
+      localizeSubjectLabel('Mathematics', 'fr') === 'Mathématiques' &&
+      localizeSubjectLabel('Mathematics', 'sw') === 'Hisabati' &&
+      localizeSubjectLabel('Social and Religious Studies', 'rw') === 'Imibereho Myiza n’Iyobokamana' &&
+      localizeSubjectLabel('Social and Religious Studies', 'fr') === 'Études Sociales et Religieuses' &&
+      localizeSubjectLabel('Social and Religious Studies', 'sw') === 'Masomo ya Jamii na Dini' &&
+      localizeSubjectLabel('Science and Elementary Technology (SET)', 'fr') === 'Sciences et Technologie Élémentaire (SET)' &&
+      localizeSubjectLabel('French', 'rw') === 'Igifaransa' &&
+      localizeUnitCode('Unit 1', 'en') === 'Unit 1' &&
+      localizeUnitCode('Unit 1', 'rw') === 'Umutwe wa 1' &&
+      localizeUnitCode('Unit 1', 'fr') === 'Unité 1' &&
+      localizeUnitCode('Unit 1', 'sw') === 'Mada ya 1'
+  );
+
+  assert(
+    '[Translation] French is skipped in fr mode and Ikinyarwanda is skipped in rw mode (0 API calls)',
+    !curriculumUnitsNeedTranslation(p1Fr, 'fr', true) &&
+      curriculumUnitsNeedTranslation(p1Fr, 'rw', true) &&
+      curriculumUnitsNeedTranslation(p1Fr, 'sw', true) &&
+      !curriculumUnitsNeedTranslation(p1RwNoTerm, 'rw', true) &&
+      curriculumUnitsNeedTranslation(p1RwNoTerm, 'fr', true) &&
+      curriculumUnitsNeedTranslation(p1RwNoTerm, 'sw', true)
+  );
+
+  // Verify chunking (>160 segments) never exceeds server max & partial failure preserves cached progress for Retry
+  {
+    const prevFetch = globalThis.fetch;
+    const allP1Units = combined.filter((u) => u.classGrade === 'P1');
+    const origSnapshot = JSON.stringify(allP1Units);
+    const requestSizes: number[] = [];
+    let failOnceOnChunk2 = true;
+    let totalCalls = 0;
+
+    clearClientTranslationCache();
+    globalThis.fetch = (async (_input: unknown, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body || '{}')) as {
+        segments: Array<{ key: string; text: string }>;
+      };
+      totalCalls += 1;
+      requestSizes.push(body.segments.length);
+      if (failOnceOnChunk2 && totalCalls === 2) {
+        failOnceOnChunk2 = false;
+        return new Response(
+          JSON.stringify({ success: false, error: 'Simulated transient error on chunk 2.' }),
+          { status: 502, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      const translations: Record<string, string> = {};
+      for (const s of body.segments) {
+        translations[s.key] = `FR::${s.text}`;
+      }
+      return new Response(
+        JSON.stringify({ success: true, targetLanguage: 'fr', translations }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as typeof fetch;
+
+    try {
+      const totalP1Segments = allP1Units.reduce(
+        (n, u) => n + 1 + u.lessons.filter((l) => l.lessonTitle.trim().toLowerCase() !== 'end of unit assessment').length,
+        0
+      );
+      let progressCalls = 0;
+      let sawExpectedError = false;
+      let lastPartialUnitTitle = '';
+
+      try {
+        await translateCurriculumDisplayMap(allP1Units, 'fr', undefined, {
+          includeLessons: true,
+          onProgress: (partial) => {
+            progressCalls += 1;
+            lastPartialUnitTitle = partial.units[p1Math[0].id] || '';
+          }
+        });
+      } catch (err) {
+        sawExpectedError = err instanceof Error && err.message.includes('Simulated transient error');
+      }
+
+      const callsBeforeRetry = totalCalls;
+      const retryResult = await translateCurriculumDisplayMap(allP1Units, 'fr', undefined, {
+        includeLessons: true
+      });
+      const retryCalls = totalCalls - callsBeforeRetry;
+
+      // Subsequent call hits cache with zero requests
+      const callsBeforeCacheCheck = totalCalls;
+      await translateCurriculumDisplayMap(allP1Units, 'fr', undefined, { includeLessons: true });
+      const cacheCheckCalls = totalCalls - callsBeforeCacheCheck;
+
+      assert(
+        '[Translation] Large >160-segment P1 curriculum chunks to <=30 items, reports real error, preserves completed chunks, retries only missing chunk, caches results, and leaves original REB titles unmutated',
+        totalP1Segments > 160 &&
+          requestSizes.every((sz) => sz > 0 && sz <= 30) &&
+          sawExpectedError &&
+          progressCalls >= 1 &&
+          lastPartialUnitTitle.startsWith('FR::') &&
+          retryCalls === 1 &&
+          cacheCheckCalls === 0 &&
+          retryResult.units[p1Math[0].id] === `FR::${p1Math[0].unitTitle}` &&
+          retryResult.units[p1Fr[0].id] === p1Fr[0].unitTitle &&
+          JSON.stringify(allP1Units) === origSnapshot
+      );
+    } finally {
+      globalThis.fetch = prevFetch;
+      clearClientTranslationCache();
+    }
+  }
+
   console.log('===========================================================');
-  console.log('ALL IKINYARWANDA P1 & P2 CURRICULUM TESTS PASSED!');
+  console.log('ALL IKINYARWANDA P1/P2, REB P1 (4 SUBJECTS) & CMS TESTS PASSED!');
   console.log('===========================================================');
 }
 

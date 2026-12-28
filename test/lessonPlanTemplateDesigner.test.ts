@@ -392,12 +392,16 @@ async function run() {
 
   // 12. CreateLessonPlanView exposes ZERO Admin Template Designer controls
   const teacherEditorHtml = renderToStaticMarkup(
-    React.createElement(CreateLessonPlanView, {
-      initialPlan: samplePlan,
-      onSavePlan: async () => ({ success: true }),
-      onPrintPreview: () => {},
-      onCancelOrNew: () => {}
-    })
+    React.createElement(
+      AuthProvider,
+      null,
+      React.createElement(CreateLessonPlanView, {
+        initialPlan: samplePlan,
+        onSavePlan: async () => ({ success: true }),
+        onPrintPreview: () => {},
+        onCancelOrNew: () => {}
+      })
+    )
   );
   assert(
     'CreateLessonPlanView hides Admin Template Designer controls and hides Timing/Description/Generic Competences from teacher form',

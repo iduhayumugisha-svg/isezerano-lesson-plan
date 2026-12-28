@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import {
   getFixedStageLabel,
   normalizeLessonPlanStages,
+  resolveSpecialNeedsDisplayText,
   type LessonPlan
 } from '../services/lessonPlanStorageService';
 import {
@@ -567,19 +568,25 @@ export const LessonPlanDocument: React.FC<LessonPlanDocumentProps> = ({
   ];
 
   const contextRows: Array<{ label: string; value: string; bold?: boolean }> = [
-    { label: labels.specialNeeds, value: plan.specialNeedsLearners || '—' },
+    { label: labels.specialNeeds, value: resolveSpecialNeedsDisplayText(plan) || '—' },
     { label: labels.unitTopic, value: plan.unitTopic || plan.unitTitle || '—' },
     { label: labels.keyUnitCompetence, value: plan.keyUnitCompetence || '—' },
     { label: labels.lessonTitle, value: plan.lessonTitle || '—', bold: true },
     { label: labels.learningObjectives, value: plan.learningObjectives || '—' },
     {
       label: isExplicitVenueSubject(plan.subject || '')
-        ? getLessonVenueFieldLabel(plan.subject || '', langMode === 'rw' ? 'rw' : 'en')
+        ? getLessonVenueFieldLabel(
+            plan.subject || '',
+            langMode === 'rw' ? 'rw' : langMode === 'sw' ? 'sw' : 'en'
+          )
         : labels.lessonLocation,
       value: plan.lessonLocation
         ? localizeLessonVenueValue(
             plan.lessonLocation,
-            detectLessonVenueLanguage(plan.subject || '', langMode === 'rw' ? 'rw' : 'en')
+            detectLessonVenueLanguage(
+              plan.subject || '',
+              langMode === 'rw' ? 'rw' : langMode === 'sw' ? 'sw' : 'en'
+            )
           )
         : '—'
     },
@@ -890,7 +897,9 @@ export const PrintLessonPlanModal: React.FC<PrintLessonPlanModalProps> = ({
   templateOverride
 }) => {
   const initialPlanLang: LessonPlanLanguage =
-    plan?.language === 'rw' || plan?.language === 'fr' ? plan.language : 'en';
+    plan?.language === 'rw' || plan?.language === 'fr' || plan?.language === 'sw'
+      ? plan.language
+      : 'en';
   const [langMode, setLangMode] = useState<ExportLangMode>(initialPlanLang);
   const [cbcLibrary, setCbcLibrary] = useState<CbcCompetencesLibrary>(() => getCachedCbcLibrarySync());
   const [loadedTemplate, setLoadedTemplate] = useState<LessonPlanTemplateConfig>(() => getCachedTemplateSync());
@@ -971,7 +980,9 @@ export const PrintLessonPlanModal: React.FC<PrintLessonPlanModalProps> = ({
 
   useEffect(() => {
     const nextLang: LessonPlanLanguage =
-      plan?.language === 'rw' || plan?.language === 'fr' ? plan.language : 'en';
+      plan?.language === 'rw' || plan?.language === 'fr' || plan?.language === 'sw'
+        ? plan.language
+        : 'en';
     abortRef.current?.abort();
     const normalized: LessonPlan = normalizeLessonPlanStages({ ...plan, language: nextLang });
     setActivePlan(normalized);
@@ -1481,6 +1492,17 @@ export const PrintLessonPlanModal: React.FC<PrintLessonPlanModalProps> = ({
                     title="French (Français)"
                   >
                     FR
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleLangModeChange('sw')}
+                    disabled={isTranslating || isBusyExport}
+                    className={`px-2 py-1 rounded-md font-bold transition-colors cursor-pointer disabled:opacity-60 ${
+                      langMode === 'sw' ? 'bg-teal-700 text-white shadow-xs' : 'text-slate-300 hover:text-white'
+                    }`}
+                    title="Kiswahili"
+                  >
+                    SW
                   </button>
                   <button
                     type="button"

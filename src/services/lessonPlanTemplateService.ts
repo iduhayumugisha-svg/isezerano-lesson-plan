@@ -1,6 +1,7 @@
 import {
   getFixedStageLabel,
   normalizeLessonPlanStages,
+  resolveSpecialNeedsDisplayText,
   type LessonPlan
 } from './lessonPlanStorageService';
 import {
@@ -2044,7 +2045,7 @@ export const moveTemplateSection = (
 export const resolveTemplateLabel = (
   template: LessonPlanTemplateConfig | null | undefined,
   key: TemplateLabelKey,
-  langMode: 'en' | 'rw' | 'fr' | 'bi',
+  langMode: 'en' | 'rw' | 'fr' | 'sw' | 'bi',
   localizedFallback: string
 ): string => {
   if (!template) return localizedFallback;
@@ -2058,6 +2059,11 @@ export const resolveTemplateLabel = (
   }
   if (langMode === 'fr' && template.labelOverridesFr?.[key]?.trim()) {
     return template.labelOverridesFr[key]!.trim();
+  }
+  if (langMode === 'sw') {
+    const swOverride = (template as { labelOverridesSw?: Partial<Record<TemplateLabelKey, string>> })
+      .labelOverridesSw?.[key];
+    if (swOverride?.trim()) return swOverride.trim();
   }
   if (langMode === 'en') {
     return customEn !== undefined && customEn.trim() ? customEn : localizedFallback;
@@ -2419,18 +2425,22 @@ export const resolveAllTemplateLabels = (
       ? 'a) Ubushobozi Rusange:'
       : langMode === 'fr'
         ? 'a) Compétences Génériques :'
-        : langMode === 'bi'
-          ? 'a) Generic Competences / Ubushobozi Rusange:'
-          : 'a) Generic Competences:';
+        : langMode === 'sw'
+          ? 'a) Umahiri wa Jumla:'
+          : langMode === 'bi'
+            ? 'a) Generic Competences / Ubushobozi Rusange:'
+            : 'a) Generic Competences:';
 
   const cbcCciFallback =
     langMode === 'rw'
       ? 'b) Insanganyamatsiko Zambukiranya Amasomo:'
       : langMode === 'fr'
         ? 'b) Thèmes Transversaux :'
-        : langMode === 'bi'
-          ? 'b) Cross-Cutting Issues / Insanganyamatsiko:'
-          : 'b) Cross-Cutting Issues:';
+        : langMode === 'sw'
+          ? 'b) Masuala Mtambuka:'
+          : langMode === 'bi'
+            ? 'b) Cross-Cutting Issues / Insanganyamatsiko:'
+            : 'b) Cross-Cutting Issues:';
 
   return {
     docTitle: get('docTitle', baseLabels.docTitle || 'LESSON PLAN'),
@@ -2519,6 +2529,10 @@ export const resolveCustomBlockText = (
 ): string => {
   if (langMode === 'rw' && section.textRw?.trim()) return section.textRw.trim();
   if (langMode === 'fr' && section.textFr?.trim()) return section.textFr.trim();
+  if (langMode === 'sw') {
+    const swText = (section as { textSw?: string }).textSw;
+    if (swText?.trim()) return swText.trim();
+  }
   return section.text ?? '';
 };
 
@@ -2583,7 +2597,13 @@ export const resolveTemplateCellContent = (
       return { kind: 'text', text: '' };
     }
     if (key === 'lessonLocation' && isExplicitVenueSubject(plan.subject || '')) {
-      return { kind: 'text', text: getLessonVenueFieldLabel(plan.subject || '', langMode === 'rw' ? 'rw' : 'en') };
+      return {
+        kind: 'text',
+        text: getLessonVenueFieldLabel(
+          plan.subject || '',
+          langMode === 'rw' ? 'rw' : langMode === 'sw' ? 'sw' : 'en'
+        )
+      };
     }
     const text =
       (typeof cell.staticText === 'string' && cell.staticText.trim()
@@ -2626,7 +2646,7 @@ export const resolveTemplateCellContent = (
       };
     }
     case 'specialNeeds':
-      return { kind: 'multiline', text: plan.specialNeedsLearners || '—' };
+      return { kind: 'multiline', text: resolveSpecialNeedsDisplayText(plan) || '—' };
     case 'unitTopic':
       return { kind: 'multiline', text: plan.unitTopic || plan.unitTitle || '—' };
     case 'keyUnitCompetence':
@@ -2636,7 +2656,10 @@ export const resolveTemplateCellContent = (
     case 'learningObjectives':
       return { kind: 'multiline', text: plan.learningObjectives || '—' };
     case 'lessonLocation': {
-      const venueLang = detectLessonVenueLanguage(plan.subject || '', langMode === 'rw' ? 'rw' : 'en');
+      const venueLang = detectLessonVenueLanguage(
+        plan.subject || '',
+        langMode === 'rw' ? 'rw' : langMode === 'sw' ? 'sw' : 'en'
+      );
       const localizedVenue = plan.lessonLocation
         ? localizeLessonVenueValue(plan.lessonLocation, venueLang)
         : '';
@@ -2778,12 +2801,13 @@ export const getSamplePreviewLessonPlan = (): LessonPlan => ({
 
 // ==================== DYNAMIC SUBJECT-LANGUAGE LESSON VENUE ====================
 
-export type LessonVenueLanguage = 'rw' | 'en';
+export type LessonVenueLanguage = 'rw' | 'en' | 'sw';
 
 export interface LessonVenueOption {
   key: 'classroom' | 'playground' | 'garden' | 'library';
   rw: string;
   en: string;
+  sw: string;
   legacy?: ReadonlyArray<string>;
 }
 
@@ -2792,24 +2816,28 @@ export const LESSON_VENUE_OPTIONS: ReadonlyArray<LessonVenueOption> = [
     key: 'classroom',
     rw: 'Mu ishuri',
     en: 'In the classroom',
+    sw: 'Darasani',
     legacy: ['Mu ishuri (Classroom)']
   },
   {
     key: 'playground',
     rw: "Ku kibuga cy'ishuri",
     en: 'On the school playground',
+    sw: 'Uwanja wa shule',
     legacy: ['Ku kibuga cy’ishuri (School Playground)', "Ku kibuga cy'ishuri (School Playground)"]
   },
   {
     key: 'garden',
     rw: "Mu busitani bw'ishuri",
     en: 'In the school garden',
+    sw: 'Bustani ya shule',
     legacy: ['Mu busitani bw’ishuri (School Garden)', "Mu busitani bw'ishuri (School Garden)"]
   },
   {
     key: 'library',
     rw: 'Mu isomero',
     en: 'In the school library',
+    sw: 'Maktaba ya shule',
     legacy: ['Mu isomero (School Library)']
   }
 ];
@@ -2819,12 +2847,13 @@ const normalizeVenueString = (value: string): string =>
 
 /**
  * Returns the explicit venue language when the subject name clearly identifies
- * Ikinyarwanda ('rw') or English ('en'), or null otherwise.
+ * Ikinyarwanda ('rw'), Kiswahili ('sw'), or English ('en'), or null otherwise.
  */
 export const detectExplicitVenueSubjectLanguage = (subject: string): LessonVenueLanguage | null => {
   const clean = normalizeVenueString(subject);
   if (!clean) return null;
   if (clean.includes('ikinyarwanda') || clean.includes('kinyarwanda')) return 'rw';
+  if (clean.includes('kiswahili') || clean.includes('swahili')) return 'sw';
   if (clean.includes('english') || clean.includes('icyongereza')) return 'en';
   return null;
 };
@@ -2838,13 +2867,20 @@ export const detectLessonVenueLanguage = (
 ): LessonVenueLanguage => {
   const explicit = detectExplicitVenueSubjectLanguage(subject);
   if (explicit) return explicit;
-  return fallbackLang === 'rw' ? 'rw' : 'en';
+  if (fallbackLang === 'rw') return 'rw';
+  if (fallbackLang === 'sw') return 'sw';
+  return 'en';
 };
 
 export const getLessonVenueFieldLabel = (
   subject: string,
   fallbackLang: string = 'en'
-): string => (detectLessonVenueLanguage(subject, fallbackLang) === 'rw' ? 'Aho isomo ribera' : 'Lesson Venue');
+): string => {
+  const lang = detectLessonVenueLanguage(subject, fallbackLang);
+  if (lang === 'rw') return 'Aho isomo ribera';
+  if (lang === 'sw') return 'Mahali pa Somo';
+  return 'Lesson Venue';
+};
 
 export const getLessonVenueOptions = (lang: LessonVenueLanguage): ReadonlyArray<string> =>
   LESSON_VENUE_OPTIONS.map((opt) => opt[lang]);
@@ -2856,6 +2892,7 @@ export const findMatchingVenueOption = (value: string): LessonVenueOption | unde
     (opt) =>
       normalizeVenueString(opt.rw) === norm ||
       normalizeVenueString(opt.en) === norm ||
+      normalizeVenueString(opt.sw) === norm ||
       (opt.legacy || []).some((l) => normalizeVenueString(l) === norm)
   );
 };

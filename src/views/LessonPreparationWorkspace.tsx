@@ -104,7 +104,7 @@ export const LessonPreparationWorkspace: React.FC<LessonPreparationWorkspaceProp
 
   const handleEditPlan = (plan: LessonPlan) => {
     const planLang: LessonPlanLanguage =
-      plan.language === 'rw' || plan.language === 'fr' ? plan.language : 'en';
+      plan.language === 'rw' || plan.language === 'fr' || plan.language === 'sw' ? plan.language : 'en';
     setLessonLanguage(planLang);
     setEditingPlan(plan);
     onNavigate('create');

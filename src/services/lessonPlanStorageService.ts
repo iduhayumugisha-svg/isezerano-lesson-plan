@@ -113,6 +113,7 @@ export interface LessonPlan {
 
   // Objectives & Context (Table 2 in official format)
   specialNeedsLearners: string; // Ubwoko bw'abanyeshuri bafite ibyifuzo byihariye muri iri somo n'umubare wabo muri buri cyiciro
+  specialNeedsCategories?: SpecialNeedsSelection[]; // Structured SEN category selections and learner counts (>= 1)
   unitTopic: string; // Umutwe w'isomo / Inyigisho
   keyUnitCompetence: string; // Ubushobozi bw'ingenzi bugamijwe ku mutwe
   lessonTitle: string; // Umutwe w'isomo
@@ -150,8 +151,8 @@ export interface LessonPlan {
   nextLessonPreparation?: string;
 
   // Language & curriculum relationship metadata (optional for backward compatibility)
-  language?: 'en' | 'rw' | 'fr';
-  sourceLanguage?: 'en' | 'rw' | 'fr';
+  language?: 'en' | 'rw' | 'fr' | 'sw';
+  sourceLanguage?: 'en' | 'rw' | 'fr' | 'sw';
   curriculumUnitId?: string;
   curriculumLessonId?: string;
   sourceUnitTitle?: string;
@@ -253,28 +254,31 @@ export const FIXED_THREE_STAGE_KEYS: readonly FixedStageKey[] = [
 
 export const getFixedStageLabel = (
   stageKey: FixedStageKey,
-  lang: 'en' | 'rw' | 'fr' | 'bi' = 'en'
+  lang: 'en' | 'rw' | 'fr' | 'sw' | 'bi' = 'en'
 ): string => {
   if (stageKey === 'introduction') {
     if (lang === 'rw') return 'Intangiriro';
     if (lang === 'fr') return 'Introduction';
+    if (lang === 'sw') return 'Utangulizi';
     if (lang === 'bi') return 'Introduction / Intangiriro';
     return 'Introduction';
   }
   if (stageKey === 'development') {
     if (lang === 'rw') return 'Isomo nyirizina';
     if (lang === 'fr') return 'Développement';
+    if (lang === 'sw') return 'Uendelezaji';
     if (lang === 'bi') return 'Development / Isomo nyirizina';
     return 'Development';
   }
   if (lang === 'rw') return 'Umusuzo';
   if (lang === 'fr') return 'Conclusion';
+  if (lang === 'sw') return 'Hitimisho';
   if (lang === 'bi') return 'Conclusion / Umusuzo';
   return 'Conclusion';
 };
 
 export const createDefaultThreeStages = (
-  lang: 'en' | 'rw' | 'fr' = 'en',
+  lang: 'en' | 'rw' | 'fr' | 'sw' = 'en',
   totalDuration?: string
 ): LessonStage[] => {
   const durationNum = totalDuration ? parseInt(totalDuration.replace(/\D/g, ''), 10) || 40 : 40;
@@ -323,11 +327,11 @@ const classifyLegacyStageKey = (
     return stage.stageKey;
   }
   const name = (stage.stageName || '').toLowerCase();
-  if (/intro|intangiriro|warm[- ]?up|starter|hook/.test(name)) return 'introduction';
-  if (/conclu|umusuzo|umwanzuro|summary|wrap[- ]?up|eval|isuzuma|closing|plenary/.test(name)) {
+  if (/intro|intangiriro|utangulizi|warm[- ]?up|starter|hook/.test(name)) return 'introduction';
+  if (/conclu|umusuzo|umwanzuro|hitimisho|summary|wrap[- ]?up|eval|isuzuma|tathmini|closing|plenary/.test(name)) {
     return 'conclusion';
   }
-  if (/develop|isomo nyirizina|d[ée]velop|body|main|practice|applic|activity|exploration/.test(name)) {
+  if (/develop|isomo nyirizina|uendelezaji|d[ée]velop|body|main|practice|applic|activity|exploration/.test(name)) {
     return 'development';
   }
   if (total === 3) {
@@ -365,7 +369,7 @@ export interface StageMigrationResult {
  */
 export const normalizeStagesToThreeStages = (
   rawStages: LessonStage[] | undefined | null,
-  lang: 'en' | 'rw' | 'fr' = 'en',
+  lang: 'en' | 'rw' | 'fr' | 'sw' = 'en',
   totalDuration?: string,
   existingArchive?: LessonStage[],
   existingCbcArchive?: string
@@ -493,8 +497,10 @@ export const normalizeStagesToThreeStages = (
  * while non-destructively preserving any legacy multi-stage or manual CBC data.
  */
 export const normalizeLessonPlanStages = (plan: LessonPlan): LessonPlan => {
-  const lang: 'en' | 'rw' | 'fr' =
-    plan.language === 'rw' || plan.language === 'fr' ? plan.language : 'en';
+  const lang: 'en' | 'rw' | 'fr' | 'sw' =
+    plan.language === 'rw' || plan.language === 'fr' || plan.language === 'sw'
+      ? plan.language
+      : 'en';
   const result = normalizeStagesToThreeStages(
     plan.stages,
     lang,
@@ -846,7 +852,7 @@ interface GenerateOptions {
   duration?: string;
   term?: string;
   educationLevel?: EducationLevel | '';
-  language?: 'en' | 'rw' | 'fr';
+  language?: 'en' | 'rw' | 'fr' | 'sw';
 }
 
 /**
@@ -871,28 +877,34 @@ export function generateCbcLessonPlanOutline(options: GenerateOptions): Partial<
   const topicLower = topicOrTitle.toLowerCase();
   const gradeUpper = classGrade.trim().toUpperCase();
 
-  // Subject language takes strict precedence so activities never mix two languages.
-  const lessonLang: 'rw' | 'en' | 'fr' =
+  // Subject language takes strict precedence so activities never mix languages.
+  const lessonLang: 'rw' | 'en' | 'fr' | 'sw' =
     subjectLower.includes('ikinyarwanda') || subjectLower.includes('kinyarwanda')
       ? 'rw'
-      : subjectLower.includes('english') || subjectLower.includes('icyongereza')
-        ? 'en'
-        : subjectLower.includes('français') || subjectLower.includes('francais') || subjectLower.includes('french')
-          ? 'fr'
-          : language === 'rw'
-            ? 'rw'
-            : language === 'fr'
-              ? 'fr'
-              : 'en';
+      : subjectLower.includes('kiswahili') || subjectLower.includes('swahili')
+        ? 'sw'
+        : subjectLower.includes('english') || subjectLower.includes('icyongereza')
+          ? 'en'
+          : subjectLower.includes('français') || subjectLower.includes('francais') || subjectLower.includes('french')
+            ? 'fr'
+            : language === 'rw'
+              ? 'rw'
+              : language === 'fr'
+                ? 'fr'
+                : language === 'sw'
+                  ? 'sw'
+                  : 'en';
 
   const isKinyarwanda = lessonLang === 'rw';
   const isFrench = lessonLang === 'fr';
+  const isKiswahili = lessonLang === 'sw';
   const isLowerPrimary = /^(P1|P2|P3)$/i.test(gradeUpper);
   const isAssessmentTopic =
     topicLower.includes('isuzuma') ||
     topicLower.includes('end of unit assessment') ||
     topicLower.includes('assessment') ||
-    topicLower.includes('évaluation');
+    topicLower.includes('évaluation') ||
+    topicLower.includes('tathmini');
   const isMathSubject =
     subjectLower.includes('math') ||
     subjectLower.includes('imibare') ||
@@ -986,6 +998,16 @@ export function generateCbcLessonPlanOutline(options: GenerateOptions): Partial<
     references = `Programme national CBC (REB / MINEDUC), Guide de l'enseignant et livre de l'élève.`;
     specialNeeds = `Les apprenants ayant des difficultés d'apprentissage bénéficient d'un soutien personnalisé et sont intégrés au sein de groupes hétérogènes.`;
     evaluation = `La majorité des apprenants ont atteint les objectifs pédagogiques. Ils ont participé activement aux activités sur ${topicOrTitle}. Une remédiation ciblée sera proposée aux élèves en difficulté.`;
+  } else if (isKiswahili) {
+    keyCompetence = `Kutumia maarifa na stadi kuhusu "${topicOrTitle}" katika mazingira halisi na utatuzi wa matatizo ya kila siku.`;
+    objectives =
+      `Wanafunzi wataweza kutambua, kueleza na kufafanua dhana kuu za ${topicOrTitle}.\n` +
+      `Wanafunzi wataweza kutumia na kuonyesha stadi zinazohusiana na ${topicOrTitle} kupitia mazoezi ya vitendo.\n` +
+      `Wanafunzi wataweza kujibu maswali kuhusu ${topicOrTitle} kwa usahihi huku wakishirikiana kwa heshima na wenzao.`;
+    materials = `Kitabu cha mwanafunzi, ubao, chaki, chati, picha za maelezo, kadi za maneno na vifaa halisi vya darasani.`;
+    references = `Mtaala wa Rwanda Unaolenga Umahiri (MINEDUC / REB), Mwongozo wa Mwalimu na Kitabu cha Mwanafunzi.`;
+    specialNeeds = `Wanafunzi wenye changamoto za kujifunza hupewa usaidizi wa karibu kutoka kwa mwalimu na hushirikishwa na wenzao katika vikundi vyenye uwezo mseto.`;
+    evaluation = `Wanafunzi wengi walifikia malengo ya somo kwa kukamilisha vizuri shughuli kuhusu ${topicOrTitle}. Wale wanaohitaji msaada wa ziada watapewa mazoezi ya marudio.`;
   } else {
     keyCompetence = `Apply foundational concepts and skills related to "${topicOrTitle}" in practical situations and problem-solving scenarios.`;
     objectives =
@@ -1138,6 +1160,70 @@ export function generateCbcLessonPlanOutline(options: GenerateOptions): Partial<
       `Compléter individuellement la question ou l'exercice d'évaluation rapide.`,
       `Noter le devoir à domicile dans leurs cahiers.`
     ];
+  } else if (isKiswahili) {
+    introTeacher = [
+      `Kuwakaribisha wanafunzi, kukagua mahudhurio na kuhakikisha darasa liko tayari kwa somo.`,
+      `Kuuliza maswali mafupi ya marudio yanayounganisha somo lililopita na "${topicOrTitle}".`,
+      `Kuonyesha picha au kuuliza swali la kuchochea fikra ili kutambulisha "${topicOrTitle}" na malengo ya somo.`
+    ];
+    introLearner = [
+      `Kujibu salamu za mwalimu na kuandaa vifaa vya kujifunzia.`,
+      `Kukumbuka na kujibu maswali ya marudio kuhusu somo lililopita.`,
+      `Kutazama kichocheo kilichoonyeshwa na kushirikisha mawazo yao kuhusu "${topicOrTitle}".`
+    ];
+    if (isAssessmentTopic) {
+      devTeacher = [
+        `Kueleza madhumuni, muda na maelekezo ya wazi kwa tathmini ya "${topicOrTitle}".`,
+        `Kuonyesha mfano mmoja ubaoni ili kufafanua namna sahihi ya kujibu maswali.`,
+        `Kugawa karatasi za tathmini au kuandika maswali ya kusoma, kuandika na ufahamu ubaoni.`,
+        `Kuuliza maswali ya uhakiki kuhakikisha kila mwanafunzi ameelewa maelekezo kabla ya kuanza.`,
+        `Kusimamia wanafunzi wakifanya kazi binafsi na kuwasaidia wenye mahitaji maalum.`,
+        `Kukusanya kazi zilizokamilika au kuwaongoza wanafunzi kukaguana inapofaa.`,
+        `Kurekebisha kila swali ubaoni na kufafanua majibu sahihi.`,
+        `Kurekodi matokeo, kutoa maoni ya kujenga na kupanga mazoezi ya msaada.`
+      ];
+      devLearner = [
+        `Kusikiliza kwa makini madhumuni na maelekezo ya tathmini ya "${topicOrTitle}".`,
+        `Kufuatilia mfano uliotolewa ubaoni ili kuelewa namna ya kujibu.`,
+        `Kusoma kila swali la tathmini kwa utulivu kabla ya kuandika.`,
+        `Kuuliza maswali ya ufafanuzi iwapo kuna jambo lisiloeleweka.`,
+        `Kufanya kazi za tathmini binafsi kuonyesha uelewa wao wa mada.`,
+        `Kukabidhi kazi au kushiriki katika ukaguzi wa wenzao kulingana na maelekezo.`,
+        `Kufuatilia masahihisho ubaoni na kurekebisha makosa katika madaftari yao.`,
+        `Kupokea maoni ya mwalimu na kufanya mazoezi katika sehemu zilizowatatiza.`
+      ];
+    } else {
+      devTeacher = [
+        `Kutambulisha na kuonyesha dhana kuu na msamiati muhimu wa "${topicOrTitle}".`,
+        `Kueleza mada hatua kwa hatua kwa kutumia mifano halisi inayofaa kiwango cha wanafunzi.`,
+        `Kuonyesha vifaa vya kufundishia kama vitabu, kadi za maneno, chati au picha.`,
+        `Kuuliza maswali ya wazi yanayoongoza wanafunzi kufikiri kwa kina na kuelewa zaidi.`,
+        `Kuonyesha mfano wa jinsi ya kufanya zoezi la kusoma, kuandika au kutatua swali ubaoni.`,
+        `Kuwapanga wanafunzi katika jozi au vikundi vidogo vyenye uwezo mseto na majukumu bayana.`,
+        `Kuzunguka darasani kusimamia mazoezi ya vitendo na kuwasaidia wanafunzi wanaohitaji msaada.`,
+        `Kuwakaribisha wanafunzi au vikundi kuwasilisha majibu yao, kusahihisha na kutoa maoni ya kujenga.`
+      ];
+      devLearner = [
+        `Kutazama maonyesho na kunakili dhana kuu na msamiati wa "${topicOrTitle}".`,
+        `Kusikiliza kwa makini mifano ya mwalimu na kuuliza maswali palipo na utata.`,
+        `Kuchunguza vitabu, chati, kadi za maneno au picha zilizotolewa.`,
+        `Kujibu maswali ya mwongozo kwa kutumia maarifa yao ya awali na ushahidi wa somo.`,
+        `Kufuatilia kwa makini mfano wa ubaoni ili kuelewa hatua za kazi inayotarajiwa.`,
+        `Kujadili mawazo kwa ushirikiano na kupeana zamu katika jozi au vikundi vidogo.`,
+        `Kukamilisha mazoezi ya vitendo binafsi au pamoja na wanakikundi.`,
+        `Kuwasilisha majibu darasani, kusikiliza maoni na kurekebisha makosa katika madaftari yao.`
+      ];
+    }
+    concTeacher = [
+      `Kuwaongoza wanafunzi kufanya muhtasari wa mambo muhimu ya "${topicOrTitle}" kwa maneno yao.`,
+      `Kutoa tathmini fupi ya mwisho (maswali ya mdomo au ya maandishi) kuhakiki malengo ya somo.`,
+      `Kutoa kazi ya nyumbani iliyo wazi na kuwapongeza wanafunzi kwa ushiriki mzuri.`
+    ];
+    concLearner = [
+      `Kutoa muhtasari mfupi wa yale waliyojifunza kuhusu "${topicOrTitle}".`,
+      `Kujibu maswali mafupi ya tathmini binafsi.`,
+      `Kunakili kazi ya nyumbani katika madaftari yao na kupanga vifaa vyao.`
+    ];
   } else {
     // Pure English (subject-tailored: Assessment, Math, Science, English Literacy, General)
     introTeacher = [
@@ -1286,12 +1372,16 @@ export function generateCbcLessonPlanOutline(options: GenerateOptions): Partial<
           : 'Ikibaho, ibishushanyo, ibikoresho bifatika'
         : isFrench
           ? 'Tableau noir, cartes illustrées'
-          : 'Chalkboard, visual prompts, realia',
+          : isKiswahili
+            ? 'Ubao, chati, kadi za picha, vifaa halisi'
+            : 'Chalkboard, visual prompts, realia',
       assessment: isKinyarwanda
         ? 'Ibibazo byo mu magambo'
         : isFrench
           ? 'Questions orales diagnostiques'
-          : 'Oral questions & diagnostic check'
+          : isKiswahili
+            ? 'Maswali ya mdomo na ukaguzi wa awali'
+            : 'Oral questions & diagnostic check'
     },
     {
       id: `stage-development-${Date.now()}`,
@@ -1306,14 +1396,18 @@ export function generateCbcLessonPlanOutline(options: GenerateOptions): Partial<
           : "Igitabo cy'umunyeshuri, amakarita, ikibaho, amakaye"
         : isFrench
           ? "Manuel de l'élève, fiches, cahiers"
-          : "Student's Book, charts, worksheets, notebooks",
+          : isKiswahili
+            ? 'Kitabu cha mwanafunzi, chati, karatasi za kazi, madaftari'
+            : "Student's Book, charts, worksheets, notebooks",
       assessment: isKinyarwanda
         ? isAssessmentTopic
           ? "Ikosora ry'isuzuma n'ubusesenguzi bw'ibisubizo"
           : "Ikurikirana ry'imyitozo mu matsinda no gusoma cyangwa kwandika"
         : isFrench
           ? 'Observation du travail de groupe et présentation'
-          : 'Observation of pair/group work, presentation & accuracy check'
+          : isKiswahili
+            ? 'Uchunguzi wa kazi za vikundi, uwasilishaji na ukaguzi wa usahihi'
+            : 'Observation of pair/group work, presentation & accuracy check'
     },
     {
       id: `stage-conclusion-${Date.now()}`,
@@ -1322,12 +1416,20 @@ export function generateCbcLessonPlanOutline(options: GenerateOptions): Partial<
       duration: `${concTime} min`,
       teacherActivities: formatNumbered(concTeacher),
       learnerActivities: formatNumbered(concLearner),
-      materials: isKinyarwanda ? 'Ikibaho, amakaye' : isFrench ? 'Tableau noir, cahiers' : 'Chalkboard, notebooks',
+      materials: isKinyarwanda
+        ? 'Ikibaho, amakaye'
+        : isFrench
+          ? 'Tableau noir, cahiers'
+          : isKiswahili
+            ? 'Ubao, madaftari'
+            : 'Chalkboard, notebooks',
       assessment: isKinyarwanda
         ? "Isuzuma rigufi n'umukoro wo mu rugo"
         : isFrench
           ? 'Évaluation formative et devoirs'
-          : 'Formative exit questions & homework'
+          : isKiswahili
+            ? 'Maswali mafupi ya tathmini na kazi ya nyumbani'
+            : 'Formative exit questions & homework'
     }
   ];
 
@@ -2824,13 +2926,785 @@ export const buildIkinyarwandaP2CurriculumUnits = (
   });
 };
 
+/**
+ * REB P1 Mathematics curriculum (2026-2027 Scheme of Work & 2026 Third Edition Syllabus):
+ * Primary -> P1 -> Mathematics (11 Units, 110 Lessons, 11 Assessments = 121 entries; 165 header periods, 166 row sum).
+ * Uses deterministic IDs so syncing multiple times never creates duplicates.
+ */
+const MATHEMATICS_P1_RAW_UNITS: ReadonlyArray<{
+  unitNo: number;
+  unitNumber: string;
+  unitTitle: string;
+  keyUnitCompetence: string;
+  lessons: ReadonlyArray<{ lessonNumber: string; lessonTitle: string; entryType?: 'lesson' | 'assessment' }>;
+}> = [
+  {
+    unitNo: 1,
+    unitNumber: 'Unit 1',
+    unitTitle: 'Numbers from 1 to 5',
+    keyUnitCompetence:
+      'Pupils will be able to count, read, write, order, compare, add, and subtract whole numbers from 1 to 5.',
+    lessons: [
+      { lessonNumber: 'Lesson 1', lessonTitle: 'Introduction of the unit' },
+      { lessonNumber: 'Lesson 2', lessonTitle: 'Counting 1 to 2 objects' },
+      { lessonNumber: 'Lesson 3', lessonTitle: 'Reading and writing the number 1' },
+      { lessonNumber: 'Lesson 4', lessonTitle: 'Reading and writing the numbers 1 and 2' },
+      { lessonNumber: 'Lesson 5', lessonTitle: 'Counting 1 to 3 objects' },
+      { lessonNumber: 'Lesson 6', lessonTitle: 'Reading and writing the numbers 1, 2, and 3' },
+      { lessonNumber: 'Lesson 7', lessonTitle: 'Counting 1 to 4 objects' },
+      { lessonNumber: 'Lesson 8', lessonTitle: 'Reading and writing the numbers 1, 2, 3, and 4' },
+      { lessonNumber: 'Lesson 9', lessonTitle: 'Counting 1 to 5 objects' },
+      { lessonNumber: 'Lesson 10', lessonTitle: 'Reading and writing the numbers 1, 2, 3, 4, and 5' },
+      { lessonNumber: 'Lesson 11', lessonTitle: 'Comparing numbers of 5 or fewer than 5 objects' },
+      { lessonNumber: 'Lesson 12', lessonTitle: 'Ascending order of numbers from 1 to 5' },
+      { lessonNumber: 'Lesson 13', lessonTitle: 'Descending order of numbers from 1 to 5' },
+      { lessonNumber: 'Lesson 14', lessonTitle: 'Addition of numbers whose sum is less than or equal to 5' },
+      { lessonNumber: 'Lesson 15', lessonTitle: 'Word problems on the addition of numbers whose sum does not exceed 5' },
+      { lessonNumber: 'Lesson 16', lessonTitle: 'Subtraction of numbers less than 5' },
+      { lessonNumber: 'Lesson 17', lessonTitle: 'Word problem on subtraction of numbers less than 5' },
+      { lessonNumber: '', lessonTitle: 'End unit assessment', entryType: 'assessment' }
+    ]
+  },
+  {
+    unitNo: 2,
+    unitNumber: 'Unit 2',
+    unitTitle: 'Numbers from 1 to 9',
+    keyUnitCompetence:
+      'Pupils will be able to count, read, write, order, compare, add, and subtract whole numbers from 1 to 9.',
+    lessons: [
+      { lessonNumber: 'Lesson 1', lessonTitle: 'Introduction of the unit' },
+      { lessonNumber: 'Lesson 2', lessonTitle: 'Counting 1 to 6 objects' },
+      { lessonNumber: 'Lesson 3', lessonTitle: 'Reading and writing the numbers from 1 to 6' },
+      { lessonNumber: 'Lesson 4', lessonTitle: 'Counting 1 to 7 objects' },
+      { lessonNumber: 'Lesson 5', lessonTitle: 'Reading and writing the numbers from 1 to 7' },
+      { lessonNumber: 'Lesson 6', lessonTitle: 'Counting 1 to 8 objects' },
+      { lessonNumber: 'Lesson 7', lessonTitle: 'Reading and writing the numbers from 1 to 8' },
+      { lessonNumber: 'Lesson 8', lessonTitle: 'Counting 1 to 9 objects' },
+      { lessonNumber: 'Lesson 9', lessonTitle: 'Reading and writing the numbers from 1 to 9' },
+      { lessonNumber: 'Lesson 10', lessonTitle: 'Comparing numbers of 9 or fewer than 9 objects' },
+      { lessonNumber: 'Lesson 11', lessonTitle: 'Comparing numbers from 1 to 9' },
+      { lessonNumber: 'Lesson 12', lessonTitle: 'Ascending order of numbers from 1 to 9' },
+      { lessonNumber: 'Lesson 13', lessonTitle: 'Descending order of numbers from 9 to 1' },
+      { lessonNumber: 'Lesson 14', lessonTitle: 'Addition of numbers whose sum does not exceed 9' },
+      { lessonNumber: 'Lesson 15', lessonTitle: 'Word problems on the addition of numbers whose sum does not exceed 9' },
+      { lessonNumber: 'Lesson 16', lessonTitle: 'Subtraction of numbers whose difference is less than 9' },
+      { lessonNumber: 'Lesson 17', lessonTitle: 'Word problems on subtraction of numbers less than 9' },
+      { lessonNumber: '', lessonTitle: 'End unit assessment', entryType: 'assessment' }
+    ]
+  },
+  {
+    unitNo: 3,
+    unitNumber: 'Unit 3',
+    unitTitle: 'Numbers from 0 to 10',
+    keyUnitCompetence:
+      'Pupils will be able to count, read, write, order, compare, add, and subtract whole numbers from 0 to 10.',
+    lessons: [
+      { lessonNumber: 'Lesson 1', lessonTitle: 'Introduction of the unit and the concept of zero' },
+      { lessonNumber: 'Lesson 2', lessonTitle: 'Counting, reading, and writing the numbers from 0 to 10' },
+      { lessonNumber: 'Lesson 3', lessonTitle: 'Comparing numbers from 1 to 10' },
+      { lessonNumber: 'Lesson 4', lessonTitle: 'Addition and subtraction of numbers less than or equal to 10' },
+      { lessonNumber: '', lessonTitle: 'End of unit assessment', entryType: 'assessment' }
+    ]
+  },
+  {
+    unitNo: 4,
+    unitNumber: 'Unit 4',
+    unitTitle: 'Numbers from 0 to 20',
+    keyUnitCompetence:
+      'Pupils will be able to count, read, write, order, compare, add, and subtract whole numbers from 0 up to 20.',
+    lessons: [
+      { lessonNumber: 'Lesson 1', lessonTitle: 'Introduction of the unit' },
+      { lessonNumber: 'Lesson 2', lessonTitle: 'Counting 1 to 20 objects' },
+      { lessonNumber: 'Lesson 3', lessonTitle: 'Reading and writing the numbers from 0 to 20' },
+      { lessonNumber: 'Lesson 4', lessonTitle: 'Decomposition of numbers from 10 to 20 into ones and tens' },
+      { lessonNumber: 'Lesson 5', lessonTitle: 'Comparing numbers from 0 to 20' },
+      { lessonNumber: 'Lesson 6', lessonTitle: 'Ascending and descending order of numbers from 0 to 20' },
+      { lessonNumber: 'Lesson 7', lessonTitle: 'Addition of numbers whose sum does not exceed 20' },
+      { lessonNumber: 'Lesson 8', lessonTitle: 'Word problems on the addition of numbers whose sum does not exceed 20' },
+      { lessonNumber: 'Lesson 9', lessonTitle: 'Subtraction of numbers less than 20' },
+      { lessonNumber: 'Lesson 10', lessonTitle: 'Addition and subtraction of 2 numbers less than 20' },
+      { lessonNumber: 'Lesson 11', lessonTitle: 'Word problem on subtraction of numbers less than 20' },
+      { lessonNumber: '', lessonTitle: 'End unit assessment', entryType: 'assessment' }
+    ]
+  },
+  {
+    unitNo: 5,
+    unitNumber: 'Unit 5',
+    unitTitle: 'Numbers from 0 to 50',
+    keyUnitCompetence:
+      'Pupils will be able to count, read, write, order, compare, add, and subtract whole numbers from 0 up to 50.',
+    lessons: [
+      { lessonNumber: 'Lesson 1', lessonTitle: 'Introduction of the unit' },
+      { lessonNumber: 'Lesson 2', lessonTitle: 'Counting 1 to 30 objects' },
+      { lessonNumber: 'Lesson 3', lessonTitle: 'Reading and writing numbers from 0 to 30' },
+      { lessonNumber: 'Lesson 4', lessonTitle: 'Counting 1 to 40 objects' },
+      { lessonNumber: 'Lesson 5', lessonTitle: 'Reading and writing numbers from 0 to 40' },
+      { lessonNumber: 'Lesson 6', lessonTitle: 'Counting 1 to 50 objects' },
+      { lessonNumber: 'Lesson 7', lessonTitle: 'Reading and writing the numbers from 0 to 50' },
+      { lessonNumber: 'Lesson 8', lessonTitle: 'Decomposition of numbers from 10 to 50 into ones and tens' },
+      { lessonNumber: 'Lesson 9', lessonTitle: 'Comparing numbers from 0 to 50 and arranging them in ascending and descending order' },
+      { lessonNumber: 'Lesson 10', lessonTitle: 'Addition of numbers whose sum does not exceed 50' },
+      { lessonNumber: 'Lesson 11', lessonTitle: 'Word problems involving the addition of numbers whose sum does not exceed 50' },
+      { lessonNumber: 'Lesson 12', lessonTitle: 'Subtraction of numbers less than 50' },
+      { lessonNumber: 'Lesson 13', lessonTitle: 'Word problem involving subtraction of numbers less than 50' },
+      { lessonNumber: '', lessonTitle: 'End of unit assessment', entryType: 'assessment' }
+    ]
+  },
+  {
+    unitNo: 6,
+    unitNumber: 'Unit 6',
+    unitTitle: 'Numbers from 0 to 100',
+    keyUnitCompetence:
+      'Pupils will be able to count, read, write, order, compare, add and subtract whole numbers from 0 up to 99.',
+    lessons: [
+      { lessonNumber: 'Lesson 1', lessonTitle: 'Introduction of the unit' },
+      { lessonNumber: 'Lesson 2', lessonTitle: 'Counting 1 to 60 objects' },
+      { lessonNumber: 'Lesson 3', lessonTitle: 'Reading and writing the numbers from 0 to 60' },
+      { lessonNumber: 'Lesson 4', lessonTitle: 'Counting 1 to 70 objects' },
+      { lessonNumber: 'Lesson 5', lessonTitle: 'Reading and writing the numbers from 0 to 70' },
+      { lessonNumber: 'Lesson 6', lessonTitle: 'Counting 1 to 80 objects' },
+      { lessonNumber: 'Lesson 7', lessonTitle: 'Reading and writing numbers from 0 to 80' },
+      { lessonNumber: 'Lesson 8', lessonTitle: 'Counting 1 to 99 objects' },
+      { lessonNumber: 'Lesson 9', lessonTitle: 'Reading and writing the numbers from 0 to 99' },
+      { lessonNumber: 'Lesson 10', lessonTitle: 'Counting 1 to 100 objects and reading and writing numbers from 0 to 99' },
+      { lessonNumber: 'Lesson 11', lessonTitle: 'Decomposition of 2-digit numbers from 10 to 99 into ones and tens' },
+      { lessonNumber: 'Lesson 12', lessonTitle: 'Comparing and arranging in ascending and descending orders numbers from 1 to 99' },
+      { lessonNumber: 'Lesson 13', lessonTitle: 'Addition and Word problems on addition of numbers whose sum does not exceed 99' },
+      { lessonNumber: 'Lesson 14', lessonTitle: 'Subtraction of numbers less than 99 and word problems' },
+      { lessonNumber: '', lessonTitle: 'End unit assessment', entryType: 'assessment' }
+    ]
+  },
+  {
+    unitNo: 7,
+    unitNumber: 'Unit 7',
+    unitTitle: 'Number Patterns',
+    keyUnitCompetence:
+      'Pupils will be able to find the missing number in a number pattern of 1-digit numbers or 2-digits numbers.',
+    lessons: [
+      { lessonNumber: 'Lesson 1', lessonTitle: 'Introductory activity' },
+      { lessonNumber: 'Lesson 2', lessonTitle: 'Ordinal numbers' },
+      { lessonNumber: 'Lesson 3', lessonTitle: 'Meaning of a number pattern and common difference in a number pattern involving addition' },
+      { lessonNumber: 'Lesson 4', lessonTitle: 'Completing a missing number in a number pattern (repeated addition)' },
+      { lessonNumber: 'Lesson 5', lessonTitle: 'Meaning of a number pattern and common difference in a number pattern involving subtraction' },
+      { lessonNumber: 'Lesson 6', lessonTitle: 'Completing a missing number in a pattern (repeated subtraction)' },
+      { lessonNumber: '', lessonTitle: 'End unit assessment', entryType: 'assessment' }
+    ]
+  },
+  {
+    unitNo: 8,
+    unitNumber: 'Unit 8',
+    unitTitle: 'Measuring the length less than or equal to 10 m',
+    keyUnitCompetence:
+      'Pupils will be able to measure and compare length of various objects having the length not exceeding 10 m, add and subtract length less than or equal to 10m.',
+    lessons: [
+      { lessonNumber: 'Lesson 1', lessonTitle: 'Introduction of the unit' },
+      { lessonNumber: 'Lesson 2', lessonTitle: 'Concept of lengths' },
+      { lessonNumber: 'Lesson 3', lessonTitle: 'Instruments of measuring the length of objects' },
+      { lessonNumber: 'Lesson 4', lessonTitle: 'Reading and writing meter “m”' },
+      { lessonNumber: 'Lesson 5', lessonTitle: 'Measuring lengths of 10 m using a meter ruler' },
+      { lessonNumber: 'Lesson 6', lessonTitle: 'Comparing lengths less than 10 m' },
+      { lessonNumber: 'Lesson 7', lessonTitle: 'Addition of lengths whose sum does not exceed 10 m and word problems' },
+      { lessonNumber: 'Lesson 8', lessonTitle: 'Subtraction of lengths whose difference does not exceed 10 m and word problems' },
+      { lessonNumber: '', lessonTitle: 'End of unit assessment', entryType: 'assessment' }
+    ]
+  },
+  {
+    unitNo: 9,
+    unitNumber: 'Unit 9',
+    unitTitle: 'Rwandan currency from 1Frw to 100Frw',
+    keyUnitCompetence:
+      'Pupils will be able to differentiate Rwandan currency from 1Frw to 100Frw and solve various problems involving the use of Rwandan currency from 1Frw to 100Frw.',
+    lessons: [
+      { lessonNumber: 'Lesson 1', lessonTitle: 'Introduction of the unit' },
+      { lessonNumber: 'Lesson 2', lessonTitle: 'Rwandan Coins and their values and features' },
+      { lessonNumber: 'Lesson 3', lessonTitle: 'Exchange of Rwandan currency from 1Frw up to 100Frw' },
+      { lessonNumber: 'Lesson 4', lessonTitle: 'Addition of Rwandan currency from 1Frw up to 100Frw' },
+      { lessonNumber: 'Lesson 5', lessonTitle: 'Word problems involving addition of Rwandan currency from 1Frw up to 100Frw' },
+      { lessonNumber: 'Lesson 6', lessonTitle: 'Subtraction of Rwandan currency from 1Frw up to 100Frw' },
+      { lessonNumber: 'Lesson 7', lessonTitle: 'Word problems involving subtraction of Rwandan currency from 1Frw up to 100Frw' },
+      { lessonNumber: 'Lesson 8', lessonTitle: 'Selecting items to buy from the given table' },
+      { lessonNumber: '', lessonTitle: 'End of Unit assessment', entryType: 'assessment' }
+    ]
+  },
+  {
+    unitNo: 10,
+    unitNumber: 'Unit 10',
+    unitTitle: 'Location of objects, and lines',
+    keyUnitCompetence:
+      'Pupils will be able to locate objects on or out of the line and define types of lines.',
+    lessons: [
+      { lessonNumber: 'Lesson 1', lessonTitle: 'Introduction of the unit' },
+      { lessonNumber: 'Lesson 2', lessonTitle: 'Location of a point: In front of, between, back of/behind, on, above, Left side, right side of the line' },
+      { lessonNumber: 'Lesson 3', lessonTitle: 'Types of lines: Horizontal, vertical, and oblique straight lines' },
+      { lessonNumber: 'Lesson 4', lessonTitle: 'Types of lines: Closed, open, zigzag and curved lines' },
+      { lessonNumber: '', lessonTitle: 'End of unit assessment', entryType: 'assessment' }
+    ]
+  },
+  {
+    unitNo: 11,
+    unitNumber: 'Unit 11',
+    unitTitle: 'Right angle, square and rectangle',
+    keyUnitCompetence:
+      'Pupils will be able to identify the right angle, square and rectangle from other shapes and accurately draw them.',
+    lessons: [
+      { lessonNumber: 'Lesson 1', lessonTitle: 'Introductory activity' },
+      { lessonNumber: 'Lesson 2', lessonTitle: 'Right angle and its characteristics' },
+      { lessonNumber: 'Lesson 3', lessonTitle: 'Drawing the Right angle on a gridded sheet of paper' },
+      { lessonNumber: 'Lesson 4', lessonTitle: 'A square and its characteristics' },
+      { lessonNumber: 'Lesson 5', lessonTitle: 'Drawing a square on a gridded sheet of paper' },
+      { lessonNumber: 'Lesson 6', lessonTitle: 'A rectangle and its characteristics' },
+      { lessonNumber: 'Lesson 7', lessonTitle: 'Drawing a rectangle on a gridded sheet of paper' },
+      { lessonNumber: 'Lesson 8', lessonTitle: 'Identifying square and rectangle from other shapes and describing them' },
+      { lessonNumber: '', lessonTitle: 'End of unit Assessment', entryType: 'assessment' }
+    ]
+  }
+];
+
+export const buildMathematicsP1CurriculumUnits = (
+  actorEmail = 'twizerefelix90@gmail.com'
+): CurriculumUnit[] => {
+  const baselineCreatedAt = '2026-12-28T07:45:00.000Z';
+  return MATHEMATICS_P1_RAW_UNITS.map((u, idx) => {
+    const unitId = `u-primary-p1-mathematics-unit-${u.unitNo}`;
+    const lessons: CurriculumLesson[] = u.lessons.map((l, lIdx) => ({
+      id: l.entryType === 'assessment'
+        ? `l-p1-math-u${u.unitNo}-assessment`
+        : `l-p1-math-u${u.unitNo}-${lIdx + 1}`,
+      lessonNumber: l.entryType === 'assessment' ? '' : l.lessonNumber,
+      lessonTitle: l.lessonTitle,
+      order: lIdx,
+      entryType: l.entryType || 'lesson'
+    }));
+    return normalizeCurriculumUnit(
+      {
+        id: unitId,
+        educationLevel: 'Primary',
+        classGrade: 'P1',
+        subject: 'Mathematics',
+        academicYear: '',
+        term: '',
+        unitNumber: u.unitNumber,
+        unitTitle: u.unitTitle,
+        keyUnitCompetence: u.keyUnitCompetence,
+        order: idx,
+        lessons,
+        createdAt: baselineCreatedAt
+      },
+      actorEmail,
+      baselineCreatedAt
+    );
+  });
+};
+
+/**
+ * REB P1 Social and Religious Studies curriculum (2026-2027 P1 SST Scheme of Work & 2025 Second Edition Syllabus):
+ * Primary -> P1 -> Social and Religious Studies (14 Units, 46 teaching/remediation rows + 14 End-of-Unit Assessments + 1 Remediation row = 61 entries; 60 SoW periods / 69 Syllabus periods).
+ * Unit sequence follows the official 2026-2027 P1 SST Scheme of Work (Term 1 -> Term 2 -> Term 3).
+ * Uses deterministic IDs so syncing multiple times never creates duplicates.
+ */
+const SOCIAL_STUDIES_P1_RAW_UNITS: ReadonlyArray<{
+  unitNo: number;
+  unitNumber: string;
+  unitTitle: string;
+  keyUnitCompetence: string;
+  lessons: ReadonlyArray<{ idSuffix?: string; lessonNumber: string; lessonTitle: string; entryType?: 'lesson' | 'assessment' }>;
+}> = [
+  {
+    unitNo: 1,
+    unitNumber: 'Unit 1',
+    unitTitle: 'My family members',
+    keyUnitCompetence: 'Name the family members of the nuclear family',
+    lessons: [
+      { lessonNumber: 'Lesson 1', lessonTitle: 'Family members' },
+      { lessonNumber: 'Lesson 2', lessonTitle: 'Nuclear family' },
+      { lessonNumber: 'Lesson 3', lessonTitle: 'Roles and responsibilities of each family members: Parents, Children' },
+      { lessonNumber: '', lessonTitle: 'End of unit assessment / Remedial session', entryType: 'assessment' }
+    ]
+  },
+  {
+    unitNo: 2,
+    unitNumber: 'Unit 2',
+    unitTitle: 'Local government organization',
+    keyUnitCompetence: 'To identify the village leaders and their duties',
+    lessons: [
+      { lessonNumber: 'Lesson 1', lessonTitle: 'Name of my village - Village leaders' },
+      { lessonNumber: '', lessonTitle: 'End unit assessment and remediation', entryType: 'assessment' }
+    ]
+  },
+  {
+    unitNo: 3,
+    unitNumber: 'Unit 3',
+    unitTitle: 'God’s Creation',
+    keyUnitCompetence: 'A learner will be able to explain how and when God created the world',
+    lessons: [
+      { lessonNumber: 'Lesson 1', lessonTitle: 'God created the world in the first 4 days' },
+      { lessonNumber: 'Lesson 2', lessonTitle: 'God created the world in first 2 days of creation' },
+      { lessonNumber: 'Lessons 3 and 4', lessonTitle: 'God created human and the difference between humans and other creatures' },
+      { lessonNumber: 'Lesson 5', lessonTitle: 'Importance of God’s Creation' },
+      { lessonNumber: '', lessonTitle: 'End of unit assessment and remedial', entryType: 'assessment' }
+    ]
+  },
+  {
+    unitNo: 4,
+    unitNumber: 'Unit 4',
+    unitTitle: 'National symbols',
+    keyUnitCompetence:
+      'Sing the Rwanda national anthem, say the Rwanda national motto and distinguish the Rwanda national flag from other flags',
+    lessons: [
+      { lessonNumber: 'Lesson 1', lessonTitle: 'The Rwanda national anthem - Rwanda Nziza' },
+      { lessonNumber: 'Lesson 2', lessonTitle: 'Rwanda national flag - Stripes of Rwanda national flag' },
+      { lessonNumber: 'Lesson 3', lessonTitle: 'Names of the colours of Rwanda national flag from top to bottom - National Coat of Arms' },
+      { lessonNumber: '', lessonTitle: 'End-of-unit assessment and remediation', entryType: 'assessment' }
+    ]
+  },
+  {
+    unitNo: 5,
+    unitNumber: 'Unit 5',
+    unitTitle: 'School leaders and school symbols',
+    keyUnitCompetence: 'Distinguish school symbols from symbols of other schools and their school leaders',
+    lessons: [
+      { lessonNumber: 'Lesson 1', lessonTitle: 'School leaders' },
+      { lessonNumber: 'Lesson 2', lessonTitle: 'Roles of school leaders' },
+      { lessonNumber: 'Lesson 3', lessonTitle: 'School symbols' },
+      { lessonNumber: '', lessonTitle: 'End unit assessment and remedial', entryType: 'assessment' }
+    ]
+  },
+  {
+    unitNo: 6,
+    unitNumber: 'Unit 6',
+    unitTitle: 'Prayers',
+    keyUnitCompetence: 'A Learner will be able to perform personal prayers.',
+    lessons: [
+      { lessonNumber: 'Lesson 1', lessonTitle: 'Meaning of a prayer' },
+      { lessonNumber: 'Lesson 2', lessonTitle: 'Moments for prayer' },
+      { lessonNumber: 'Lesson 3', lessonTitle: 'Importance of Prayer (5 importance)' },
+      { lessonNumber: 'Lesson 4', lessonTitle: 'Importance of Prayer (next importance)' },
+      { lessonNumber: 'Lesson 5', lessonTitle: 'Importance of Prayer (next importance)' },
+      { lessonNumber: '', lessonTitle: 'End unit assessment and remedial', entryType: 'assessment' }
+    ]
+  },
+  {
+    unitNo: 7,
+    unitNumber: 'Unit 7',
+    unitTitle: 'Personal Hygiene',
+    keyUnitCompetence: 'Apply proper personal hygiene',
+    lessons: [
+      { lessonNumber: 'Lesson 1', lessonTitle: 'Hygiene of the body' },
+      { lessonNumber: 'Lesson 2', lessonTitle: 'Materials used for personal hygiene' },
+      { lessonNumber: 'Lesson 3', lessonTitle: 'Hygiene at home and at school' },
+      { lessonNumber: '', lessonTitle: 'End unit assessment and remedial', entryType: 'assessment' }
+    ]
+  },
+  {
+    unitNo: 8,
+    unitNumber: 'Unit 8',
+    unitTitle: 'Living in harmony and good behaviours',
+    keyUnitCompetence: 'Apply honesty and respect',
+    lessons: [
+      { lessonNumber: 'Lesson 1', lessonTitle: 'Peaceful living' },
+      { lessonNumber: 'Lesson 2', lessonTitle: 'Supporting each other' },
+      { lessonNumber: 'Lesson 3', lessonTitle: 'Sharing' },
+      { lessonNumber: '', lessonTitle: 'End of unit assessment and remedial', entryType: 'assessment' }
+    ]
+  },
+  {
+    unitNo: 9,
+    unitNumber: 'Unit 9',
+    unitTitle: 'Politeness',
+    keyUnitCompetence: 'Show good behaviours',
+    lessons: [
+      { lessonNumber: 'Lesson 1', lessonTitle: 'Show good behaviours to the visitors / At table' },
+      { lessonNumber: 'Lesson 2', lessonTitle: 'In speech' },
+      { lessonNumber: 'Lesson 3', lessonTitle: 'In greeting' },
+      { lessonNumber: '', lessonTitle: 'End unit assessment and remedial', entryType: 'assessment' }
+    ]
+  },
+  {
+    unitNo: 10,
+    unitNumber: 'Unit 10',
+    unitTitle: 'Family property',
+    keyUnitCompetence: 'State the types of family property and how they are managed.',
+    lessons: [
+      { lessonNumber: 'Lesson 1', lessonTitle: 'Basic necessities of the family' },
+      { lessonNumber: 'Lesson 2', lessonTitle: 'Money and its importance' },
+      { lessonNumber: 'Lesson 3', lessonTitle: 'Proper management of personal and family properties' },
+      { lessonNumber: '', lessonTitle: 'End of unit assessment and remedial', entryType: 'assessment' }
+    ]
+  },
+  {
+    unitNo: 11,
+    unitNumber: 'Unit 11',
+    unitTitle: 'Promotion of Peace and Honesty',
+    keyUnitCompetence: 'The learner will be able to practice good actions that promote peace and integrity',
+    lessons: [
+      { lessonNumber: 'Lesson 1', lessonTitle: 'Meaning of peace and honesty' },
+      { lessonNumber: 'Lesson 2', lessonTitle: 'Signs of peace and honesty' },
+      { lessonNumber: 'Lesson 3', lessonTitle: 'Consequences of lack of peace' },
+      { lessonNumber: 'Lesson 4', lessonTitle: 'Importance of peace and honesty' },
+      { lessonNumber: 'Lesson 5', lessonTitle: 'Consequences of a lack of integrity' },
+      { lessonNumber: 'Lesson 6', lessonTitle: 'Importance of peace' },
+      { lessonNumber: 'Lesson 7', lessonTitle: 'Importance of integrity' },
+      { lessonNumber: '', lessonTitle: 'End unit assessment and remedial', entryType: 'assessment' }
+    ]
+  },
+  {
+    unitNo: 12,
+    unitNumber: 'Unit 12',
+    unitTitle: 'Environment',
+    keyUnitCompetence: 'Identify and take care of school and home surroundings',
+    lessons: [
+      { lessonNumber: 'Lesson 1', lessonTitle: 'Home surroundings' },
+      { lessonNumber: 'Lesson 2', lessonTitle: 'School Surroundings' },
+      { lessonNumber: 'Lesson 3', lessonTitle: 'School surrounding (school rules)' },
+      { lessonNumber: '', lessonTitle: 'End of unit assessment', entryType: 'assessment' }
+    ]
+  },
+  {
+    unitNo: 13,
+    unitNumber: 'Unit 13',
+    unitTitle: 'Transport and Communication',
+    keyUnitCompetence: 'To use the road and communication equipment well',
+    lessons: [
+      { lessonNumber: 'Lesson 1', lessonTitle: 'Types of roads' },
+      { lessonNumber: 'Lesson 2', lessonTitle: 'Importance of the road' },
+      { lessonNumber: 'Lessons 3 and 4', lessonTitle: 'Communication equipment' },
+      { lessonNumber: '', lessonTitle: 'End of unit assessment and remedial', entryType: 'assessment' }
+    ]
+  },
+  {
+    unitNo: 14,
+    unitNumber: 'Unit 14',
+    unitTitle: 'Family historical events',
+    keyUnitCompetence: 'To identify different family historical events and their importance.',
+    lessons: [
+      { lessonNumber: 'Lesson 1', lessonTitle: 'Introduction to historical events' },
+      { lessonNumber: 'Lesson 2', lessonTitle: 'Family historical events' },
+      { lessonNumber: '', lessonTitle: 'End unit assessment', entryType: 'assessment' },
+      { idSuffix: 'remediation', lessonNumber: 'Lesson 2', lessonTitle: 'Remediation', entryType: 'lesson' }
+    ]
+  }
+];
+
+export const buildSocialStudiesP1CurriculumUnits = (
+  actorEmail = 'twizerefelix90@gmail.com'
+): CurriculumUnit[] => {
+  const baselineCreatedAt = '2026-12-28T07:45:00.000Z';
+  return SOCIAL_STUDIES_P1_RAW_UNITS.map((u, idx) => {
+    const unitId = `u-primary-p1-srs-unit-${u.unitNo}`;
+    const lessons: CurriculumLesson[] = u.lessons.map((l, lIdx) => ({
+      id: l.idSuffix
+        ? `l-p1-srs-u${u.unitNo}-${l.idSuffix}`
+        : l.entryType === 'assessment'
+          ? `l-p1-srs-u${u.unitNo}-assessment`
+          : `l-p1-srs-u${u.unitNo}-${lIdx + 1}`,
+      lessonNumber: l.entryType === 'assessment' ? '' : l.lessonNumber,
+      lessonTitle: l.lessonTitle,
+      order: lIdx,
+      entryType: l.entryType || 'lesson'
+    }));
+    return normalizeCurriculumUnit(
+      {
+        id: unitId,
+        educationLevel: 'Primary',
+        classGrade: 'P1',
+        subject: 'Social and Religious Studies',
+        academicYear: '',
+        term: '',
+        unitNumber: u.unitNumber,
+        unitTitle: u.unitTitle,
+        keyUnitCompetence: u.keyUnitCompetence,
+        order: idx,
+        lessons,
+        createdAt: baselineCreatedAt
+      },
+      actorEmail,
+      baselineCreatedAt
+    );
+  });
+};
+
+/**
+ * REB P1 Science and Elementary Technology (SET) curriculum (2026-2027 Scheme of Work & 2026 Second Edition Syllabus):
+ * Primary -> P1 -> Science and Elementary Technology (SET) (6 Units, 31 lessons/exercises + 6 Assessments = 37 entries; 66 periods).
+ * Uses deterministic IDs so syncing multiple times never creates duplicates.
+ */
+const SET_P1_RAW_UNITS: ReadonlyArray<{
+  unitNo: number;
+  unitNumber: string;
+  unitTitle: string;
+  keyUnitCompetence: string;
+  lessons: ReadonlyArray<{ lessonNumber: string; lessonTitle: string; entryType?: 'lesson' | 'assessment' }>;
+}> = [
+  {
+    unitNo: 1,
+    unitNumber: 'Unit 1',
+    unitTitle: 'Materials Used at School and at Home',
+    keyUnitCompetence: 'Name things we use at home and at school and identify their uses',
+    lessons: [
+      { lessonNumber: 'Lesson 1', lessonTitle: 'Writing materials' },
+      { lessonNumber: 'Lesson 2', lessonTitle: 'Drawing materials' },
+      { lessonNumber: 'Lesson 3 & 4', lessonTitle: 'Reading materials and Time telling materials' },
+      { lessonNumber: 'Lesson 5', lessonTitle: 'Storing materials' },
+      { lessonNumber: 'Lesson 6', lessonTitle: 'Cleaning materials' },
+      { lessonNumber: 'Lesson 7', lessonTitle: 'Kitchen and dining materials' },
+      { lessonNumber: 'Lesson 8 & 9', lessonTitle: 'Sitting room materials and Bedroom materials' },
+      { lessonNumber: 'Lesson 10 & 11', lessonTitle: 'Home storage and home cleaning materials' },
+      { lessonNumber: '', lessonTitle: 'End of unit assessment and remedial session', entryType: 'assessment' }
+    ]
+  },
+  {
+    unitNo: 2,
+    unitNumber: 'Unit 2',
+    unitTitle: 'ICT Tools',
+    keyUnitCompetence: 'Identify various ICT tools, their uses and use a radio and a television effectively.',
+    lessons: [
+      { lessonNumber: 'Lesson 1', lessonTitle: 'Names of ICT tools' },
+      { lessonNumber: 'Lesson 2', lessonTitle: 'Uses of ICT tools' },
+      { lessonNumber: 'Lesson 3', lessonTitle: 'Using a radio' },
+      { lessonNumber: 'Lesson 4', lessonTitle: 'Using a television' },
+      { lessonNumber: '', lessonTitle: 'End of unit assessment and remedial session', entryType: 'assessment' }
+    ]
+  },
+  {
+    unitNo: 3,
+    unitNumber: 'Unit 3',
+    unitTitle: 'Water',
+    keyUnitCompetence: 'Name where water comes from and why water is important.',
+    lessons: [
+      { lessonNumber: 'Lesson 1', lessonTitle: 'Sources of water' },
+      { lessonNumber: 'Lesson 2', lessonTitle: 'Types of water' },
+      { lessonNumber: 'Lesson 3', lessonTitle: 'Importance of water' },
+      { lessonNumber: '', lessonTitle: 'Exercises/activities on the content' },
+      { lessonNumber: '', lessonTitle: 'End of unit assessment and remedial session', entryType: 'assessment' }
+    ]
+  },
+  {
+    unitNo: 4,
+    unitNumber: 'Unit 4',
+    unitTitle: 'Animals',
+    keyUnitCompetence: 'Identify domestic, wild and aquatic animals and their importance.',
+    lessons: [
+      { lessonNumber: 'Lesson 1', lessonTitle: 'Domestic animals and their importance' },
+      { lessonNumber: 'Lesson 2', lessonTitle: 'Wild animals and their importance' },
+      { lessonNumber: 'Lesson 3', lessonTitle: 'Aquatic animals' },
+      { lessonNumber: '', lessonTitle: 'Exercises/activities on the content' },
+      { lessonNumber: '', lessonTitle: 'End of unit assessment and remedial session', entryType: 'assessment' }
+    ]
+  },
+  {
+    unitNo: 5,
+    unitNumber: 'Unit 5',
+    unitTitle: 'Plants',
+    keyUnitCompetence: 'Name plants that people grow and plants that grow on their own.',
+    lessons: [
+      { lessonNumber: 'Lesson 1', lessonTitle: 'Cultivated plants' },
+      { lessonNumber: 'Lesson 2', lessonTitle: 'Non-cultivated plants' },
+      { lessonNumber: '', lessonTitle: 'Exercises/activities on the content' },
+      { lessonNumber: '', lessonTitle: 'End of unit assessment', entryType: 'assessment' }
+    ]
+  },
+  {
+    unitNo: 6,
+    unitNumber: 'Unit 6',
+    unitTitle: 'Main Parts of the Human Body',
+    keyUnitCompetence: 'Name main body parts, say what they do, and keep them clean.',
+    lessons: [
+      { lessonNumber: 'Lesson 1', lessonTitle: 'Main parts of human body' },
+      { lessonNumber: 'Lesson 2', lessonTitle: 'Parts of the head' },
+      { lessonNumber: 'Lesson 3', lessonTitle: 'Taking care of human body parts: Washing our body' },
+      { lessonNumber: 'Lesson 4', lessonTitle: 'Taking care of human body parts: Washing hands' },
+      { lessonNumber: 'Lesson 5', lessonTitle: 'Taking care of human body parts: Brushing the teeth' },
+      { lessonNumber: 'Lesson 6', lessonTitle: 'Taking care of human body parts: Cleaning the nose' },
+      { lessonNumber: 'Lesson 7', lessonTitle: 'Taking care of human body parts: Doing sports' },
+      { lessonNumber: '', lessonTitle: 'Exercises/activities on the content' },
+      { lessonNumber: '', lessonTitle: 'End of unit assessment and remedial session', entryType: 'assessment' }
+    ]
+  }
+];
+
+export const buildSetP1CurriculumUnits = (
+  actorEmail = 'twizerefelix90@gmail.com'
+): CurriculumUnit[] => {
+  const baselineCreatedAt = '2026-12-28T07:45:00.000Z';
+  return SET_P1_RAW_UNITS.map((u, idx) => {
+    const unitId = `u-primary-p1-set-unit-${u.unitNo}`;
+    const lessons: CurriculumLesson[] = u.lessons.map((l, lIdx) => ({
+      id: l.entryType === 'assessment'
+        ? `l-p1-set-u${u.unitNo}-assessment`
+        : `l-p1-set-u${u.unitNo}-${lIdx + 1}`,
+      lessonNumber: l.entryType === 'assessment' ? '' : l.lessonNumber,
+      lessonTitle: l.lessonTitle,
+      order: lIdx,
+      entryType: l.entryType || 'lesson'
+    }));
+    return normalizeCurriculumUnit(
+      {
+        id: unitId,
+        educationLevel: 'Primary',
+        classGrade: 'P1',
+        subject: 'Science and Elementary Technology (SET)',
+        academicYear: '',
+        term: '',
+        unitNumber: u.unitNumber,
+        unitTitle: u.unitTitle,
+        keyUnitCompetence: u.keyUnitCompetence,
+        order: idx,
+        lessons,
+        createdAt: baselineCreatedAt
+      },
+      actorEmail,
+      baselineCreatedAt
+    );
+  });
+};
+
+/**
+ * REB P1 French curriculum (2026-2027 Répartition des contenus & 2026 Nouvelle édition Programme de français):
+ * Primary -> P1 -> French (6 Unités, 30 Leçons + 6 Évaluations = 36 entries; 66 header périodes / 69 row sum).
+ * Uses deterministic IDs so syncing multiple times never creates duplicates.
+ */
+const FRENCH_P1_RAW_UNITS: ReadonlyArray<{
+  unitNo: number;
+  unitNumber: string;
+  unitTitle: string;
+  keyUnitCompetence: string;
+  lessons: ReadonlyArray<{ lessonNumber: string; lessonTitle: string; entryType?: 'lesson' | 'assessment' }>;
+}> = [
+  {
+    unitNo: 1,
+    unitNumber: 'Unité 1',
+    unitTitle: 'Salutations',
+    keyUnitCompetence: 'Utiliser des formules simples de salutation et de politesse pour entrer en contact.',
+    lessons: [
+      { lessonNumber: 'Leçon 1', lessonTitle: 'Mise en route' },
+      { lessonNumber: 'Leçon 2', lessonTitle: 'J’observe et j’écoute' },
+      { lessonNumber: 'Leçon 3', lessonTitle: 'Vocabulaire' },
+      { lessonNumber: 'Leçon 4', lessonTitle: 'Grammaire et phonétique' },
+      { lessonNumber: 'Leçon 5', lessonTitle: 'Production orale' },
+      { lessonNumber: '', lessonTitle: 'Leçon 6 – Évaluation de l’unité', entryType: 'assessment' }
+    ]
+  },
+  {
+    unitNo: 2,
+    unitNumber: 'Unité 2',
+    unitTitle: 'Se présenter',
+    keyUnitCompetence: 'Se présenter aux membres de sa famille et aux membres de sa classe.',
+    lessons: [
+      { lessonNumber: 'Leçon 1', lessonTitle: 'Mise en route' },
+      { lessonNumber: 'Leçon 2', lessonTitle: 'Je lis et j’écoute' },
+      { lessonNumber: 'Leçon 3', lessonTitle: 'Vocabulaire' },
+      { lessonNumber: 'Leçon 4', lessonTitle: 'Grammaire et phonétique' },
+      { lessonNumber: 'Leçon 5', lessonTitle: 'Production orale' },
+      { lessonNumber: '', lessonTitle: 'Leçon 6 – Évaluation', entryType: 'assessment' }
+    ]
+  },
+  {
+    unitNo: 3,
+    unitNumber: 'Unité 3',
+    unitTitle: 'Poser des questions',
+    keyUnitCompetence: 'Poser des questions en employant les mots interrogatifs.',
+    lessons: [
+      { lessonNumber: 'Leçon 1', lessonTitle: 'Mise en route' },
+      { lessonNumber: 'Leçon 2', lessonTitle: 'J’observe et j’écoute' },
+      { lessonNumber: 'Leçon 3', lessonTitle: 'Vocabulaire' },
+      { lessonNumber: 'Leçon 4', lessonTitle: 'Grammaire et phonétique' },
+      { lessonNumber: 'Leçon 5', lessonTitle: 'Interaction orale' },
+      { lessonNumber: '', lessonTitle: 'Leçon 6 – Évaluation', entryType: 'assessment' }
+    ]
+  },
+  {
+    unitNo: 4,
+    unitNumber: 'Unité 4',
+    unitTitle: 'Présenter quelqu’un',
+    keyUnitCompetence:
+      'Être capable de présenter une personne (réelle ou imaginaire) en utilisant des expressions simples.',
+    lessons: [
+      { lessonNumber: 'Leçon 1', lessonTitle: 'Mise en route' },
+      { lessonNumber: 'Leçon 2', lessonTitle: 'J’observe/J’écoute et je réponds' },
+      { lessonNumber: 'Leçon 3', lessonTitle: 'Vocabulaire' },
+      { lessonNumber: 'Leçon 4', lessonTitle: 'Grammaire et phonétique' },
+      { lessonNumber: 'Leçon 5', lessonTitle: 'Interaction orale' },
+      { lessonNumber: '', lessonTitle: 'Leçon 6 – Évaluation', entryType: 'assessment' }
+    ]
+  },
+  {
+    unitNo: 5,
+    unitNumber: 'Unité 5',
+    unitTitle: 'Ma famille',
+    keyUnitCompetence: 'Nommer et présenter les membres de la famille simple.',
+    lessons: [
+      { lessonNumber: 'Leçon 1', lessonTitle: 'Mise en route' },
+      { lessonNumber: 'Leçon 2', lessonTitle: 'J’observe et j’écoute' },
+      { lessonNumber: 'Leçon 3', lessonTitle: 'Vocabulaire' },
+      { lessonNumber: 'Leçon 4', lessonTitle: 'Grammaire et phonétique' },
+      { lessonNumber: 'Leçon 5', lessonTitle: 'Production orale' },
+      { lessonNumber: '', lessonTitle: 'Leçon 6 – Évaluation', entryType: 'assessment' }
+    ]
+  },
+  {
+    unitNo: 6,
+    unitNumber: 'Unité 6',
+    unitTitle: 'Les objets de la classe',
+    keyUnitCompetence:
+      'Identifier, nommer et utiliser les objets de la classe à l’oral dans des situations de communication simple.',
+    lessons: [
+      { lessonNumber: 'Leçon 1', lessonTitle: 'Mise en route' },
+      { lessonNumber: 'Leçon 2', lessonTitle: 'J’observe et j’écoute' },
+      { lessonNumber: 'Leçon 3', lessonTitle: 'Vocabulaire' },
+      { lessonNumber: 'Leçon 4', lessonTitle: 'Grammaire et phonétique' },
+      { lessonNumber: 'Leçon 5', lessonTitle: 'Production orale' },
+      { lessonNumber: '', lessonTitle: 'Leçon 6 – Évaluation', entryType: 'assessment' }
+    ]
+  }
+];
+
+export const buildFrenchP1CurriculumUnits = (
+  actorEmail = 'twizerefelix90@gmail.com'
+): CurriculumUnit[] => {
+  const baselineCreatedAt = '2026-12-28T07:45:00.000Z';
+  return FRENCH_P1_RAW_UNITS.map((u, idx) => {
+    const unitId = `u-primary-p1-french-unit-${u.unitNo}`;
+    const lessons: CurriculumLesson[] = u.lessons.map((l, lIdx) => ({
+      id: l.entryType === 'assessment'
+        ? `l-p1-fr-u${u.unitNo}-assessment`
+        : `l-p1-fr-u${u.unitNo}-${lIdx + 1}`,
+      lessonNumber: l.entryType === 'assessment' ? '' : l.lessonNumber,
+      lessonTitle: l.lessonTitle,
+      order: lIdx,
+      entryType: l.entryType || 'lesson'
+    }));
+    return normalizeCurriculumUnit(
+      {
+        id: unitId,
+        educationLevel: 'Primary',
+        classGrade: 'P1',
+        subject: 'French',
+        academicYear: '',
+        term: '',
+        unitNumber: u.unitNumber,
+        unitTitle: u.unitTitle,
+        keyUnitCompetence: u.keyUnitCompetence,
+        order: idx,
+        lessons,
+        createdAt: baselineCreatedAt
+      },
+      actorEmail,
+      baselineCreatedAt
+    );
+  });
+};
+
 export const buildAllBaselineCurriculumUnits = (
   actorEmail = 'twizerefelix90@gmail.com'
 ): CurriculumUnit[] =>
   sortCurriculumUnits([
     ...buildP4EnglishCurriculumUnits(actorEmail),
     ...buildIkinyarwandaP1CurriculumUnits(actorEmail),
-    ...buildIkinyarwandaP2CurriculumUnits(actorEmail)
+    ...buildIkinyarwandaP2CurriculumUnits(actorEmail),
+    ...buildMathematicsP1CurriculumUnits(actorEmail),
+    ...buildSocialStudiesP1CurriculumUnits(actorEmail),
+    ...buildSetP1CurriculumUnits(actorEmail),
+    ...buildFrenchP1CurriculumUnits(actorEmail)
   ]);
 
 const hasIkinyarwandaP1 = (units: CurriculumUnit[]): boolean =>
@@ -2842,6 +3716,15 @@ const hasIkinyarwandaP1 = (units: CurriculumUnit[]): boolean =>
 
 const hasIkinyarwandaP2 = (units: CurriculumUnit[]): boolean =>
   units.some((u) => isIkinyarwandaP2Unit(u));
+
+const hasP1SubjectUnits = (units: CurriculumUnit[], targetSubject: string): boolean => {
+  const needle = targetSubject.trim().toLowerCase();
+  return units.some(
+    (u) =>
+      u.classGrade.trim().toUpperCase() === 'P1' &&
+      u.subject.trim().toLowerCase() === needle
+  );
+};
 
 export interface CurriculumSnapshot {
   taxonomy: CurriculumTaxonomy;
@@ -2858,7 +3741,7 @@ const getBaselineCurriculumTaxonomy = (): CurriculumTaxonomy =>
       subjects: [...ALL_OFFICIAL_REB_SUBJECTS, 'Ikinyarwanda P1'],
       academicYears: [],
       terms: [],
-      updatedAt: '2026-12-27T04:15:00.000Z',
+      updatedAt: '2026-12-28T07:45:00.000Z',
       updatedBy: 'twizerefelix90@gmail.com'
     },
     'twizerefelix90@gmail.com'
@@ -2894,7 +3777,7 @@ export const loadCurriculumSnapshot = async (): Promise<CurriculumSnapshot> => {
     });
 
     if (items.length === 0) {
-      // Firestore is reachable & empty — display verified baselines (P4 English + Ikinyarwanda P1)
+      // Firestore is reachable & empty — display verified baselines
       // until the administrator persists/imports units to Firestore.
       const baseUnits = buildAllBaselineCurriculumUnits();
       const baseTax = taxSnap.exists()
@@ -2912,7 +3795,11 @@ export const loadCurriculumSnapshot = async (): Promise<CurriculumSnapshot> => {
 
     const missingBaselines: CurriculumUnit[] = [
       ...(!hasIkinyarwandaP1(items) ? buildIkinyarwandaP1CurriculumUnits() : []),
-      ...(!hasIkinyarwandaP2(items) ? buildIkinyarwandaP2CurriculumUnits() : [])
+      ...(!hasIkinyarwandaP2(items) ? buildIkinyarwandaP2CurriculumUnits() : []),
+      ...(!hasP1SubjectUnits(items, 'Mathematics') ? buildMathematicsP1CurriculumUnits() : []),
+      ...(!hasP1SubjectUnits(items, 'Social and Religious Studies') ? buildSocialStudiesP1CurriculumUnits() : []),
+      ...(!hasP1SubjectUnits(items, 'Science and Elementary Technology (SET)') ? buildSetP1CurriculumUnits() : []),
+      ...(!hasP1SubjectUnits(items, 'French') ? buildFrenchP1CurriculumUnits() : [])
     ];
 
     if (missingBaselines.length > 0) {
@@ -3056,6 +3943,767 @@ export const bulkImportCurriculumUnits = async (
   const nextTaxonomy = mergeUnitsIntoTaxonomy(currentTaxonomy, units, actorEmail);
   await saveCurriculumTaxonomy(nextTaxonomy, actorEmail);
   return { importedCount: units.length, taxonomy: nextTaxonomy };
+};
+
+// ==================== COPY & PASTE BULK UNIT & LESSON HELPERS ====================
+
+export type BulkUnitDuplicateMode = 'skip' | 'update' | 'add_new';
+
+export type BulkUnitDuplicateKind =
+  | 'none'
+  | 'in_batch'
+  | 'same_number_and_title'
+  | 'same_title'
+  | 'same_number';
+
+export interface ParsedBulkUnitDraft {
+  draftId: string;
+  unitNumber: string;
+  unitTitle: string;
+  duplicateKind: BulkUnitDuplicateKind;
+  matchedExistingId?: string;
+  matchedExistingTitle?: string;
+}
+
+export type BulkLessonDuplicateKind = 'none' | 'in_unit' | 'in_batch';
+
+export interface ParsedBulkLessonDraft {
+  draftId: string;
+  lessonNumber: string;
+  lessonTitle: string;
+  entryType: 'lesson' | 'assessment';
+  duplicateKind: BulkLessonDuplicateKind;
+}
+
+const normalizeCompareText = (value?: string): string =>
+  String(value || '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+
+const normalizeUnitOrdinalKey = (unitNumber?: string): string => {
+  const m = String(unitNumber || '').trim().match(/(\d+[a-z]?)/i);
+  return m ? m[1].toLowerCase() : '';
+};
+
+const makeScopedBulkId = (prefix: string, seed: string, index: number): string => {
+  const base = seed
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 42);
+  const rand = Math.random().toString(36).slice(2, 7);
+  return sanitizeCurriculumId(`${prefix}-${base ? `${base}-` : ''}${Date.now()}-${index}-${rand}`, prefix);
+};
+
+export const extractUnitNumberAndTitle = (rawLine: string): { unitNumber: string; unitTitle: string } => {
+  const cleaned = String(rawLine || '').replace(/\s+/g, ' ').trim();
+  if (!cleaned) return { unitNumber: '', unitTitle: '' };
+
+  // Patterns like: "UNIT 1: Numbers from 1 to 5", "Unit 2 - Shapes", "Umutwe wa 1: Umuco", "Unité 3: ..."
+  const labelled = cleaned.match(
+    /^(unit[eé]?|umutwe(?:\s+wa)?)\s+(\d+[a-z]?)\s*[:.\-–—]\s*(.+)$/i
+  );
+  if (labelled) {
+    const rawPrefix = labelled[1].trim();
+    const num = labelled[2].trim();
+    const title = labelled[3].trim();
+    const normalizedPrefix = /^umutwe/i.test(rawPrefix)
+      ? 'Umutwe wa'
+      : /^unit[eé]$/i.test(rawPrefix) && /[eé]$/i.test(rawPrefix)
+        ? 'Unité'
+        : 'Unit';
+    return {
+      unitNumber: `${normalizedPrefix} ${num}`.slice(0, CURRICULUM_LIMITS.maxUnitNumberLen),
+      unitTitle: title.slice(0, CURRICULUM_LIMITS.maxUnitTitleLen)
+    };
+  }
+
+  // Patterns like: "1. Numbers from 1 to 5" or "1: Numbers from 1 to 5"
+  const numbered = cleaned.match(/^(\d+[a-z]?)\s*[:.)\-–—]\s+(.+)$/);
+  if (numbered) {
+    return {
+      unitNumber: `Unit ${numbered[1].trim()}`.slice(0, CURRICULUM_LIMITS.maxUnitNumberLen),
+      unitTitle: numbered[2].trim().slice(0, CURRICULUM_LIMITS.maxUnitTitleLen)
+    };
+  }
+
+  // Strip bullet prefix if pasted from a bullet list
+  const unbulleted = cleaned.replace(/^[-•*]\s+/, '').trim();
+  return {
+    unitNumber: '',
+    unitTitle: unbulleted.slice(0, CURRICULUM_LIMITS.maxUnitTitleLen)
+  };
+};
+
+const classifyUnitAgainstExisting = (
+  unitNumber: string,
+  unitTitle: string,
+  existingUnits: CurriculumUnit[]
+): { kind: BulkUnitDuplicateKind; match?: CurriculumUnit } => {
+  const normTitle = normalizeCompareText(unitTitle);
+  const normNum = normalizeUnitOrdinalKey(unitNumber);
+  if (!normTitle) return { kind: 'none' };
+
+  const exactBoth = existingUnits.find(
+    (u) =>
+      normalizeCompareText(u.unitTitle) === normTitle &&
+      Boolean(normNum) &&
+      normalizeUnitOrdinalKey(u.unitNumber) === normNum
+  );
+  if (exactBoth) return { kind: 'same_number_and_title', match: exactBoth };
+
+  const sameTitle = existingUnits.find((u) => normalizeCompareText(u.unitTitle) === normTitle);
+  if (sameTitle) return { kind: 'same_title', match: sameTitle };
+
+  if (normNum) {
+    const sameNumber = existingUnits.find((u) => normalizeUnitOrdinalKey(u.unitNumber) === normNum);
+    if (sameNumber) return { kind: 'same_number', match: sameNumber };
+  }
+
+  return { kind: 'none' };
+};
+
+export const recheckBulkUnitDrafts = (
+  drafts: ParsedBulkUnitDraft[],
+  existingUnitsInClassSubject: CurriculumUnit[]
+): ParsedBulkUnitDraft[] => {
+  const seenTitles = new Set<string>();
+  return drafts.map((d) => {
+    const titleKey = normalizeCompareText(d.unitTitle);
+    if (!titleKey) {
+      return { ...d, duplicateKind: 'none', matchedExistingId: undefined, matchedExistingTitle: undefined };
+    }
+    const existingCheck = classifyUnitAgainstExisting(d.unitNumber, d.unitTitle, existingUnitsInClassSubject);
+    if (seenTitles.has(titleKey)) {
+      return {
+        ...d,
+        duplicateKind: 'in_batch',
+        matchedExistingId: existingCheck.match?.id,
+        matchedExistingTitle: existingCheck.match?.unitTitle
+      };
+    }
+    seenTitles.add(titleKey);
+    return {
+      ...d,
+      duplicateKind: existingCheck.kind,
+      matchedExistingId: existingCheck.match?.id,
+      matchedExistingTitle: existingCheck.match?.unitTitle
+    };
+  });
+};
+
+export const parseBulkUnitsText = (
+  rawText: string,
+  existingUnitsInClassSubject: CurriculumUnit[] = []
+): ParsedBulkUnitDraft[] => {
+  const lines = String(rawText || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const rawDrafts: ParsedBulkUnitDraft[] = [];
+  lines.forEach((line, idx) => {
+    const { unitNumber, unitTitle } = extractUnitNumberAndTitle(line);
+    if (!unitTitle) return;
+    rawDrafts.push({
+      draftId: makeScopedBulkId('udraft', unitTitle, idx),
+      unitNumber,
+      unitTitle,
+      duplicateKind: 'none'
+    });
+  });
+
+  return recheckBulkUnitDrafts(rawDrafts, existingUnitsInClassSubject);
+};
+
+export interface BuildBulkUnitImportPlanParams {
+  drafts: ParsedBulkUnitDraft[];
+  classGrade: string;
+  subject: string;
+  academicYear?: string;
+  term?: string;
+  existingUnits: CurriculumUnit[];
+  duplicateMode: BulkUnitDuplicateMode;
+  actorEmail: string;
+}
+
+export interface BulkUnitImportPlan {
+  toWrite: CurriculumUnit[];
+  createdCount: number;
+  updatedCount: number;
+  skippedCount: number;
+}
+
+export const buildBulkUnitImportPlan = ({
+  drafts,
+  classGrade,
+  subject,
+  academicYear = '',
+  term = '',
+  existingUnits,
+  duplicateMode,
+  actorEmail
+}: BuildBulkUnitImportPlanParams): BulkUnitImportPlan => {
+  const cleanClass = classGrade.trim().slice(0, CURRICULUM_LIMITS.maxClassLen);
+  const cleanSubject = subject.trim().slice(0, CURRICULUM_LIMITS.maxSubjectLen);
+  const cleanYear = academicYear.trim().slice(0, CURRICULUM_LIMITS.maxYearLen);
+  const cleanTerm = term.trim().slice(0, CURRICULUM_LIMITS.maxTermLen);
+  const silentLevel = inferEducationLevelFromGrade(cleanClass) || 'Primary';
+
+  const groupExisting = existingUnits.filter(
+    (u) =>
+      normFilterVal(u.classGrade) === normFilterVal(cleanClass) &&
+      subjectMatchesFilter(u.subject, cleanSubject)
+  );
+
+  let nextOrder = groupExisting.reduce((max, u) => Math.max(max, u.order), -1) + 1;
+  const seenBatchTitleKeys = new Set<string>();
+  const usedIds = new Set(existingUnits.map((u) => u.id));
+  const toWrite: CurriculumUnit[] = [];
+  let createdCount = 0;
+  let updatedCount = 0;
+  let skippedCount = 0;
+
+  drafts.forEach((draft, idx) => {
+    const cleanTitle = draft.unitTitle.trim().slice(0, CURRICULUM_LIMITS.maxUnitTitleLen);
+    const cleanNum = draft.unitNumber.trim().slice(0, CURRICULUM_LIMITS.maxUnitNumberLen);
+    if (!cleanTitle) {
+      skippedCount += 1;
+      return;
+    }
+
+    const titleKey = normalizeCompareText(cleanTitle);
+    const isBatchDup = seenBatchTitleKeys.has(titleKey);
+    if (isBatchDup && duplicateMode !== 'add_new') {
+      skippedCount += 1;
+      return;
+    }
+    seenBatchTitleKeys.add(titleKey);
+
+    const matchInfo = classifyUnitAgainstExisting(cleanNum, cleanTitle, groupExisting);
+    const existing = matchInfo.match;
+
+    if (
+      existing &&
+      (matchInfo.kind === 'same_number_and_title' || matchInfo.kind === 'same_title') &&
+      duplicateMode === 'skip'
+    ) {
+      skippedCount += 1;
+      return;
+    }
+
+    if (existing && duplicateMode === 'update') {
+      const updated = normalizeCurriculumUnit(
+        {
+          ...existing,
+          educationLevel: existing.educationLevel || silentLevel,
+          classGrade: cleanClass,
+          subject: cleanSubject,
+          academicYear: cleanYear || existing.academicYear,
+          term: cleanTerm || existing.term,
+          unitNumber: cleanNum || existing.unitNumber,
+          unitTitle: cleanTitle,
+          lessons: existing.lessons
+        },
+        actorEmail || 'admin',
+        existing.createdAt
+      );
+      toWrite.push(updated);
+      updatedCount += 1;
+      return;
+    }
+
+    let newId = makeScopedBulkId('u', `${cleanClass}-${cleanSubject}-${cleanTitle}`, idx);
+    let bump = 0;
+    while (usedIds.has(newId)) {
+      bump += 1;
+      newId = makeScopedBulkId('u', `${cleanClass}-${cleanSubject}-${bump}`, idx + bump);
+    }
+    usedIds.add(newId);
+
+    const created = normalizeCurriculumUnit(
+      {
+        id: newId,
+        educationLevel: silentLevel,
+        classGrade: cleanClass,
+        subject: cleanSubject,
+        academicYear: cleanYear,
+        term: cleanTerm,
+        unitNumber: cleanNum,
+        unitTitle: cleanTitle,
+        keyUnitCompetence: '',
+        order: nextOrder,
+        lessons: []
+      },
+      actorEmail || 'admin'
+    );
+    nextOrder += 1;
+    toWrite.push(created);
+    createdCount += 1;
+  });
+
+  return { toWrite, createdCount, updatedCount, skippedCount };
+};
+
+export const commitBulkUnitImport = async (
+  params: BuildBulkUnitImportPlanParams & { currentTaxonomy: CurriculumTaxonomy }
+): Promise<{
+  savedUnits: CurriculumUnit[];
+  createdCount: number;
+  updatedCount: number;
+  skippedCount: number;
+  taxonomy: CurriculumTaxonomy;
+}> => {
+  const { currentTaxonomy, actorEmail, ...planParams } = params;
+  const plan = buildBulkUnitImportPlan({ ...planParams, actorEmail });
+  if (plan.toWrite.length === 0) {
+    return {
+      savedUnits: [],
+      createdCount: 0,
+      updatedCount: 0,
+      skippedCount: plan.skippedCount,
+      taxonomy: currentTaxonomy
+    };
+  }
+
+  const { initFirestoreAsync } = await import('../config/firebase');
+  const db = await initFirestoreAsync();
+  if (!db) {
+    throw new Error('Firebase Firestore is not initialized. Please check your connection.');
+  }
+  const { doc, writeBatch } = await import('firebase/firestore');
+  const CHUNK_SIZE = 400;
+  for (let i = 0; i < plan.toWrite.length; i += CHUNK_SIZE) {
+    const chunk = plan.toWrite.slice(i, i + CHUNK_SIZE);
+    const batch = writeBatch(db);
+    for (const unit of chunk) {
+      batch.set(doc(db, CURRICULUM_UNITS_COLLECTION, unit.id), unit);
+    }
+    await batch.commit();
+  }
+
+  const nextTaxonomy = mergeUnitsIntoTaxonomy(currentTaxonomy, plan.toWrite, actorEmail || 'admin');
+  await saveCurriculumTaxonomy(nextTaxonomy, actorEmail || 'admin');
+
+  return {
+    savedUnits: plan.toWrite,
+    createdCount: plan.createdCount,
+    updatedCount: plan.updatedCount,
+    skippedCount: plan.skippedCount,
+    taxonomy: nextTaxonomy
+  };
+};
+
+export const extractLessonNumberAndTitle = (
+  rawLine: string
+): { lessonNumber: string; lessonTitle: string; entryType: 'lesson' | 'assessment' } => {
+  const cleaned = String(rawLine || '').replace(/\s+/g, ' ').trim();
+  if (!cleaned) return { lessonNumber: '', lessonTitle: '', entryType: 'lesson' };
+
+  const unbulleted = cleaned.replace(/^[-•*]\s+/, '').trim();
+
+  // Check dotted lesson numbers like "1.1 Talking about hobbies" or "1.2: Reading"
+  const dottedMatch = unbulleted.match(/^(\d+\.\d+[a-z]?)\s*[:.\-–—]?\s+(.+)$/i);
+  if (dottedMatch) {
+    const title = dottedMatch[2].trim().slice(0, CURRICULUM_LIMITS.maxLessonTitleLen);
+    const isAssess = title.toLowerCase() === 'end of unit assessment';
+    return {
+      lessonNumber: isAssess ? '' : dottedMatch[1].trim().slice(0, 40),
+      lessonTitle: title,
+      entryType: isAssess ? 'assessment' : 'lesson'
+    };
+  }
+
+  // Strip simple list prefixes like "1. ", "2) ", "1 - " while letting auto-numbering remain clean
+  const simpleNumMatch = unbulleted.match(/^(\d+)\s*[.)\-–—]\s+(.+)$/);
+  if (simpleNumMatch) {
+    const title = simpleNumMatch[2].trim().slice(0, CURRICULUM_LIMITS.maxLessonTitleLen);
+    const isAssess = title.toLowerCase() === 'end of unit assessment';
+    return {
+      lessonNumber: '',
+      lessonTitle: title,
+      entryType: isAssess ? 'assessment' : 'lesson'
+    };
+  }
+
+  const title = unbulleted.slice(0, CURRICULUM_LIMITS.maxLessonTitleLen);
+  const isAssess = title.toLowerCase() === 'end of unit assessment';
+  return {
+    lessonNumber: '',
+    lessonTitle: title,
+    entryType: isAssess ? 'assessment' : 'lesson'
+  };
+};
+
+export const recheckBulkLessonDrafts = (
+  drafts: ParsedBulkLessonDraft[],
+  existingLessons: CurriculumLesson[]
+): ParsedBulkLessonDraft[] => {
+  const existingKeys = new Set(
+    existingLessons.map(
+      (l) => `${normalizeCompareText(l.lessonTitle)}||${isCurriculumAssessment(l) ? 'assessment' : 'lesson'}`
+    )
+  );
+  const seenBatchKeys = new Set<string>();
+  return drafts.map((d) => {
+    const titleKey = normalizeCompareText(d.lessonTitle);
+    const entryKey = `${titleKey}||${d.entryType}`;
+    if (!titleKey) return { ...d, duplicateKind: 'none' };
+    if (existingKeys.has(entryKey)) {
+      return { ...d, duplicateKind: 'in_unit' };
+    }
+    if (seenBatchKeys.has(entryKey)) {
+      return { ...d, duplicateKind: 'in_batch' };
+    }
+    seenBatchKeys.add(entryKey);
+    return { ...d, duplicateKind: 'none' };
+  });
+};
+
+export const parseBulkLessonsText = (
+  rawText: string,
+  existingLessons: CurriculumLesson[] = []
+): ParsedBulkLessonDraft[] => {
+  const lines = String(rawText || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const rawDrafts: ParsedBulkLessonDraft[] = [];
+  lines.forEach((line, idx) => {
+    const { lessonNumber, lessonTitle, entryType } = extractLessonNumberAndTitle(line);
+    if (!lessonTitle) return;
+    rawDrafts.push({
+      draftId: makeScopedBulkId('ldraft', lessonTitle, idx),
+      lessonNumber,
+      lessonTitle,
+      entryType,
+      duplicateKind: 'none'
+    });
+  });
+
+  return recheckBulkLessonDrafts(rawDrafts, existingLessons);
+};
+
+export interface BuildBulkLessonsUpdatePlanParams {
+  targetUnit: CurriculumUnit;
+  drafts: ParsedBulkLessonDraft[];
+  skipDuplicates: boolean;
+  actorEmail: string;
+}
+
+export interface BulkLessonsUpdatePlan {
+  updatedUnit: CurriculumUnit;
+  addedCount: number;
+  skippedCount: number;
+  truncatedCount: number;
+}
+
+export const buildBulkLessonsUpdatePlan = ({
+  targetUnit,
+  drafts,
+  skipDuplicates,
+  actorEmail
+}: BuildBulkLessonsUpdatePlanParams): BulkLessonsUpdatePlan => {
+  const existingSorted = sortCurriculumLessons(targetUnit.lessons).map((l, idx) => ({
+    ...l,
+    order: idx
+  }));
+  const existingKeys = new Set(
+    existingSorted.map(
+      (l) => `${normalizeCompareText(l.lessonTitle)}||${isCurriculumAssessment(l) ? 'assessment' : 'lesson'}`
+    )
+  );
+  const usedLessonIds = new Set(existingSorted.map((l) => l.id));
+  const seenBatchKeys = new Set<string>();
+  const nextLessons: CurriculumLesson[] = [...existingSorted];
+  let lessonCounter = existingSorted.filter((l) => !isCurriculumAssessment(l)).length;
+  let addedCount = 0;
+  let skippedCount = 0;
+  let truncatedCount = 0;
+
+  drafts.forEach((draft, idx) => {
+    const cleanTitle = draft.lessonTitle.trim().slice(0, CURRICULUM_LIMITS.maxLessonTitleLen);
+    if (!cleanTitle) {
+      skippedCount += 1;
+      return;
+    }
+    const entryType: 'lesson' | 'assessment' =
+      draft.entryType === 'assessment' || cleanTitle.toLowerCase() === 'end of unit assessment'
+        ? 'assessment'
+        : 'lesson';
+    const entryKey = `${normalizeCompareText(cleanTitle)}||${entryType}`;
+
+    if (skipDuplicates && (existingKeys.has(entryKey) || seenBatchKeys.has(entryKey))) {
+      skippedCount += 1;
+      return;
+    }
+
+    if (nextLessons.length >= CURRICULUM_LIMITS.maxLessonsPerUnit) {
+      truncatedCount += 1;
+      return;
+    }
+
+    seenBatchKeys.add(entryKey);
+    let newId = makeScopedBulkId('l', targetUnit.id, idx);
+    let bump = 0;
+    while (usedLessonIds.has(newId)) {
+      bump += 1;
+      newId = makeScopedBulkId('l', `${targetUnit.id}-${bump}`, idx + bump);
+    }
+    usedLessonIds.add(newId);
+
+    if (entryType === 'lesson') {
+      lessonCounter += 1;
+    }
+    nextLessons.push({
+      id: newId,
+      lessonNumber:
+        entryType === 'assessment'
+          ? ''
+          : (draft.lessonNumber.trim() || String(lessonCounter)).slice(0, 40),
+      lessonTitle: cleanTitle,
+      order: nextLessons.length,
+      entryType
+    });
+    addedCount += 1;
+  });
+
+  const silentLevel =
+    targetUnit.educationLevel?.trim() || inferEducationLevelFromGrade(targetUnit.classGrade) || 'Primary';
+
+  const updatedUnit = normalizeCurriculumUnit(
+    {
+      ...targetUnit,
+      educationLevel: silentLevel,
+      lessons: nextLessons
+    },
+    actorEmail || 'admin',
+    targetUnit.createdAt
+  );
+
+  return { updatedUnit, addedCount, skippedCount, truncatedCount };
+};
+
+export const commitBulkLessonsToUnit = async (
+  params: BuildBulkLessonsUpdatePlanParams
+): Promise<BulkLessonsUpdatePlan> => {
+  const plan = buildBulkLessonsUpdatePlan(params);
+  if (plan.addedCount === 0) {
+    return plan;
+  }
+  const savedUnit = await saveCurriculumUnit(
+    plan.updatedUnit,
+    params.actorEmail || 'admin',
+    params.targetUnit.createdAt
+  );
+  return { ...plan, updatedUnit: savedUnit };
+};
+
+export const removeLessonFromUnitPure = (
+  unit: CurriculumUnit,
+  lessonId: string,
+  actorEmail = 'admin'
+): CurriculumUnit => {
+  const remaining = sortCurriculumLessons(unit.lessons)
+    .filter((l) => l.id !== lessonId)
+    .map((l, idx) => ({ ...l, order: idx }));
+  const silentLevel =
+    unit.educationLevel?.trim() || inferEducationLevelFromGrade(unit.classGrade) || 'Primary';
+  return normalizeCurriculumUnit(
+    { ...unit, educationLevel: silentLevel, lessons: remaining },
+    actorEmail,
+    unit.createdAt
+  );
+};
+
+export const updateLessonInUnitPure = (
+  unit: CurriculumUnit,
+  lessonId: string,
+  updates: Partial<Pick<CurriculumLesson, 'lessonNumber' | 'lessonTitle' | 'entryType'>>,
+  actorEmail = 'admin'
+): CurriculumUnit => {
+  const updatedLessons = sortCurriculumLessons(unit.lessons).map((l, idx) => {
+    if (l.id !== lessonId) return { ...l, order: idx };
+    const nextTitle =
+      updates.lessonTitle !== undefined ? updates.lessonTitle.trim() : l.lessonTitle;
+    const nextType: 'lesson' | 'assessment' =
+      updates.entryType ||
+      (nextTitle.toLowerCase() === 'end of unit assessment' ? 'assessment' : l.entryType || 'lesson');
+    return {
+      ...l,
+      lessonNumber:
+        nextType === 'assessment'
+          ? ''
+          : (updates.lessonNumber !== undefined ? updates.lessonNumber.trim() : l.lessonNumber),
+      lessonTitle: nextTitle,
+      entryType: nextType,
+      order: idx
+    };
+  });
+  const silentLevel =
+    unit.educationLevel?.trim() || inferEducationLevelFromGrade(unit.classGrade) || 'Primary';
+  return normalizeCurriculumUnit(
+    { ...unit, educationLevel: silentLevel, lessons: updatedLessons },
+    actorEmail,
+    unit.createdAt
+  );
+};
+
+export const deleteCurriculumLessonFromUnit = async (
+  unit: CurriculumUnit,
+  lessonId: string,
+  actorEmail: string
+): Promise<CurriculumUnit> => {
+  const nextUnit = removeLessonFromUnitPure(unit, lessonId, actorEmail || 'admin');
+  return saveCurriculumUnit(nextUnit, actorEmail || 'admin', unit.createdAt);
+};
+
+export const updateCurriculumLessonInUnit = async (
+  unit: CurriculumUnit,
+  lessonId: string,
+  updates: Partial<Pick<CurriculumLesson, 'lessonNumber' | 'lessonTitle' | 'entryType'>>,
+  actorEmail: string
+): Promise<CurriculumUnit> => {
+  if (updates.lessonTitle !== undefined && !updates.lessonTitle.trim()) {
+    throw new Error('Lesson Title cannot be empty.');
+  }
+  const nextUnit = updateLessonInUnitPure(unit, lessonId, updates, actorEmail || 'admin');
+  return saveCurriculumUnit(nextUnit, actorEmail || 'admin', unit.createdAt);
+};
+
+export const renameCurriculumSubjectInClass = async (params: {
+  classGrade: string;
+  oldSubject: string;
+  newSubject: string;
+  allUnits: CurriculumUnit[];
+  currentTaxonomy: CurriculumTaxonomy;
+  actorEmail: string;
+}): Promise<{ updatedUnits: CurriculumUnit[]; taxonomy: CurriculumTaxonomy }> => {
+  const cleanClass = params.classGrade.trim();
+  const cleanOld = params.oldSubject.trim();
+  const cleanNew = params.newSubject.trim().slice(0, CURRICULUM_LIMITS.maxSubjectLen);
+  if (!cleanClass || !cleanOld || !cleanNew) {
+    throw new Error('Class, current Subject name, and new Subject name are required.');
+  }
+
+  const affected = params.allUnits.filter(
+    (u) =>
+      normFilterVal(u.classGrade) === normFilterVal(cleanClass) &&
+      normFilterVal(u.subject) === normFilterVal(cleanOld)
+  );
+
+  const otherSubjectExistsInClass = params.allUnits.some(
+    (u) =>
+      normFilterVal(u.classGrade) === normFilterVal(cleanClass) &&
+      normFilterVal(u.subject) === normFilterVal(cleanNew) &&
+      normFilterVal(u.subject) !== normFilterVal(cleanOld)
+  );
+  if (otherSubjectExistsInClass) {
+    throw new Error(`Subject "${cleanNew}" already exists in ${cleanClass}.`);
+  }
+
+  const updatedUnits: CurriculumUnit[] = [];
+  if (affected.length > 0) {
+    const { initFirestoreAsync } = await import('../config/firebase');
+    const db = await initFirestoreAsync();
+    if (!db) {
+      throw new Error('Firebase Firestore is not initialized. Please check your connection.');
+    }
+    const { doc, writeBatch } = await import('firebase/firestore');
+    const CHUNK_SIZE = 400;
+    for (let i = 0; i < affected.length; i += CHUNK_SIZE) {
+      const chunk = affected.slice(i, i + CHUNK_SIZE);
+      const batch = writeBatch(db);
+      for (const u of chunk) {
+        const silentLevel =
+          u.educationLevel?.trim() || inferEducationLevelFromGrade(u.classGrade) || 'Primary';
+        const next = normalizeCurriculumUnit(
+          { ...u, educationLevel: silentLevel, subject: cleanNew },
+          params.actorEmail || 'admin',
+          u.createdAt
+        );
+        batch.set(doc(db, CURRICULUM_UNITS_COLLECTION, next.id), next);
+        updatedUnits.push(next);
+      }
+      await batch.commit();
+    }
+  }
+
+  const stillUsedElsewhere = params.allUnits.some(
+    (u) =>
+      normFilterVal(u.classGrade) !== normFilterVal(cleanClass) &&
+      normFilterVal(u.subject) === normFilterVal(cleanOld)
+  );
+  const nextSubjects = [
+    ...params.currentTaxonomy.subjects.filter(
+      (s) => stillUsedElsewhere || normFilterVal(s) !== normFilterVal(cleanOld)
+    ),
+    cleanNew
+  ];
+  const nextTaxonomy = await saveCurriculumTaxonomy(
+    { ...params.currentTaxonomy, subjects: nextSubjects },
+    params.actorEmail || 'admin'
+  );
+
+  return { updatedUnits, taxonomy: nextTaxonomy };
+};
+
+export const deleteCurriculumSubjectInClass = async (params: {
+  classGrade: string;
+  subject: string;
+  allUnits: CurriculumUnit[];
+  currentTaxonomy: CurriculumTaxonomy;
+  deleteUnits: boolean;
+  actorEmail: string;
+}): Promise<{ deletedUnitIds: string[]; taxonomy: CurriculumTaxonomy }> => {
+  const cleanClass = params.classGrade.trim();
+  const cleanSubject = params.subject.trim();
+  const matching = params.allUnits.filter(
+    (u) =>
+      normFilterVal(u.classGrade) === normFilterVal(cleanClass) &&
+      normFilterVal(u.subject) === normFilterVal(cleanSubject)
+  );
+
+  const deletedUnitIds: string[] = [];
+  if (params.deleteUnits && matching.length > 0) {
+    const { initFirestoreAsync } = await import('../config/firebase');
+    const db = await initFirestoreAsync();
+    if (!db) {
+      throw new Error('Firebase Firestore is not initialized. Please check your connection.');
+    }
+    const { doc, writeBatch } = await import('firebase/firestore');
+    const CHUNK_SIZE = 400;
+    for (let i = 0; i < matching.length; i += CHUNK_SIZE) {
+      const chunk = matching.slice(i, i + CHUNK_SIZE);
+      const batch = writeBatch(db);
+      for (const u of chunk) {
+        batch.delete(doc(db, CURRICULUM_UNITS_COLLECTION, sanitizeCurriculumId(u.id, 'u')));
+        deletedUnitIds.push(u.id);
+      }
+      await batch.commit();
+    }
+  }
+
+  const remainingUnits = params.allUnits.filter((u) => !deletedUnitIds.includes(u.id));
+  const stillUsed = remainingUnits.some(
+    (u) => normFilterVal(u.subject) === normFilterVal(cleanSubject)
+  );
+  let nextTaxonomy = params.currentTaxonomy;
+  if (!stillUsed) {
+    nextTaxonomy = await saveCurriculumTaxonomy(
+      {
+        ...params.currentTaxonomy,
+        subjects: params.currentTaxonomy.subjects.filter(
+          (s) => normFilterVal(s) !== normFilterVal(cleanSubject)
+        )
+      },
+      params.actorEmail || 'admin'
+    );
+  }
+
+  return { deletedUnitIds, taxonomy: nextTaxonomy };
 };
 
 // --- Merged from src/services/activityBankService.ts ---
@@ -3464,7 +5112,7 @@ export const applyActivityBankEntryToLessonPlan = (
   entry: ActivityBankEntry,
   selection: ActivityBankSelection,
   mode: 'replace' | 'append' = 'replace',
-  language: 'en' | 'rw' | 'fr' = 'en'
+  language: 'en' | 'rw' | 'fr' | 'sw' = 'en'
 ): LessonPlan => {
   const normalized = normalizeLessonPlanStages(plan);
   const nextStages = normalized.stages.map((stage, idx) => {
@@ -3527,3 +5175,126 @@ export const applyActivityBankEntryToLessonPlan = (
     stages: nextStages
   };
 };
+
+// ==================== STRUCTURED SPECIAL EDUCATIONAL NEEDS ====================
+
+export type SpecialNeedsCategoryId =
+  | 'visual_impairment'
+  | 'hearing_impairment'
+  | 'physical_mobility'
+  | 'intellectual_disabilities'
+  | 'specific_learning_difficulties';
+
+export interface SpecialNeedsCategoryOption {
+  id: SpecialNeedsCategoryId;
+  label: string;
+}
+
+export interface SpecialNeedsSelection {
+  categoryId: SpecialNeedsCategoryId;
+  count: number;
+}
+
+export const SPECIAL_NEEDS_CATEGORIES: ReadonlyArray<SpecialNeedsCategoryOption> = [
+  { id: 'visual_impairment', label: 'Visual impairment' },
+  { id: 'hearing_impairment', label: 'Hearing impairment' },
+  { id: 'physical_mobility', label: 'Physical disabilities / mobility difficulties' },
+  { id: 'intellectual_disabilities', label: 'Intellectual disabilities' },
+  { id: 'specific_learning_difficulties', label: 'Specific learning difficulties' }
+];
+
+const SPECIAL_NEEDS_ORDER_MAP = new Map<SpecialNeedsCategoryId, number>(
+  SPECIAL_NEEDS_CATEGORIES.map((c, idx) => [c.id, idx])
+);
+
+const SPECIAL_NEEDS_LABEL_MAP = new Map<SpecialNeedsCategoryId, string>(
+  SPECIAL_NEEDS_CATEGORIES.map((c) => [c.id, c.label])
+);
+
+const SPECIAL_NEEDS_LABEL_TO_ID = new Map<string, SpecialNeedsCategoryId>(
+  SPECIAL_NEEDS_CATEGORIES.map((c) => [c.label.toLowerCase(), c.id])
+);
+
+/**
+ * Validates and normalizes a learner count to a positive integer (>= 1).
+ * Returns null for empty, non-numeric, zero, negative, or non-finite values.
+ */
+export const normalizeSpecialNeedsCount = (value: unknown): number | null => {
+  if (value === null || value === undefined || value === '') return null;
+  const num = typeof value === 'number' ? value : Number(String(value).trim());
+  if (!Number.isFinite(num)) return null;
+  const intVal = Math.floor(num);
+  return intVal >= 1 ? intVal : null;
+};
+
+/**
+ * Deduplicates, validates (integer >= 1), and sorts SEN selections into the canonical 5-category order.
+ */
+export const normalizeSpecialNeedsSelections = (
+  items?: ReadonlyArray<Partial<SpecialNeedsSelection>> | null
+): SpecialNeedsSelection[] => {
+  if (!Array.isArray(items) || items.length === 0) return [];
+  const byId = new Map<SpecialNeedsCategoryId, number>();
+  for (const item of items) {
+    if (!item || !item.categoryId || !SPECIAL_NEEDS_LABEL_MAP.has(item.categoryId)) continue;
+    const validCount = normalizeSpecialNeedsCount(item.count);
+    if (validCount === null) continue;
+    byId.set(item.categoryId, validCount);
+  }
+  return Array.from(byId.entries())
+    .sort((a, b) => (SPECIAL_NEEDS_ORDER_MAP.get(a[0]) ?? 99) - (SPECIAL_NEEDS_ORDER_MAP.get(b[0]) ?? 99))
+    .map(([categoryId, count]) => ({ categoryId, count }));
+};
+
+/**
+ * Formats selected SEN categories into the required single English sentence:
+ * "Visual impairment – 2 learners; Hearing impairment – 1 learner; Specific learning difficulties – 3 learners."
+ * Returns empty string when no category is selected.
+ */
+export const formatSpecialNeedsSelections = (
+  items?: ReadonlyArray<Partial<SpecialNeedsSelection>> | null
+): string => {
+  const normalized = normalizeSpecialNeedsSelections(items);
+  if (normalized.length === 0) return '';
+  const parts = normalized.map(({ categoryId, count }) => {
+    const label = SPECIAL_NEEDS_LABEL_MAP.get(categoryId) || categoryId;
+    return `${label} – ${count} ${count === 1 ? 'learner' : 'learners'}`;
+  });
+  return `${parts.join('; ')}.`;
+};
+
+/**
+ * Attempts to parse an existing formatted SEN sentence back into structured selections
+ * so older saved plans formatted with the 5 standard categories reopen seamlessly.
+ */
+export const parseSpecialNeedsFromText = (text?: string | null): SpecialNeedsSelection[] => {
+  if (!text || typeof text !== 'string') return [];
+  const cleaned = text.trim().replace(/\.+$/, '');
+  if (!cleaned) return [];
+  const segments = cleaned.split(';').map((s) => s.trim()).filter(Boolean);
+  const parsed: SpecialNeedsSelection[] = [];
+  for (const seg of segments) {
+    const match = seg.match(/^(.+?)\s*[–—-]\s*(\d+)\s+learners?$/i);
+    if (!match) continue;
+    const labelKey = match[1].trim().toLowerCase();
+    const categoryId = SPECIAL_NEEDS_LABEL_TO_ID.get(labelKey);
+    const count = normalizeSpecialNeedsCount(match[2]);
+    if (categoryId && count !== null) {
+      parsed.push({ categoryId, count });
+    }
+  }
+  return normalizeSpecialNeedsSelections(parsed);
+};
+
+/**
+ * Resolves the exact Special Educational Needs text for Preview, Final Document, Print & Word/PDF export.
+ * Prioritizes structured selected categories when present; otherwise falls back to legacy free-text value.
+ */
+export const resolveSpecialNeedsDisplayText = (
+  plan: Pick<LessonPlan, 'specialNeedsLearners' | 'specialNeedsCategories'>
+): string => {
+  const formatted = formatSpecialNeedsSelections(plan.specialNeedsCategories);
+  if (formatted) return formatted;
+  return (plan.specialNeedsLearners || '').trim();
+};
+

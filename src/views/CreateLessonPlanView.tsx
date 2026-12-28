@@ -30,8 +30,6 @@ import {
   sortCurriculumUnits,
   ActivityBankEntry,
   ActivityBankSelection,
-  applyActivityBankEntryToLessonPlan,
-  renumberActivityText,
   ACTIVITY_BANK_STAGE_ORDER,
   ActivityBankStageKey,
   buildEmptyActivitySelection,
@@ -43,7 +41,14 @@ import {
   deleteActivityBankEntry,
   loadActivityBankEntries,
   saveActivityBankEntry,
-  stripLeadingStepPrefix
+  stripLeadingStepPrefix,
+  SPECIAL_NEEDS_CATEGORIES,
+  SpecialNeedsCategoryId,
+  SpecialNeedsSelection,
+  formatSpecialNeedsSelections,
+  normalizeSpecialNeedsCount,
+  normalizeSpecialNeedsSelections,
+  parseSpecialNeedsFromText
 } from '../services/lessonPlanStorageService';
 import {
   formatAutomaticCbcColumn,
@@ -109,13 +114,16 @@ import {
   getLessonPlanUiStrings,
   hasTranslatableLessonContent,
   localizeAssessmentLabel,
+  localizeSubjectLabel,
   localizeTermLabel,
+  localizeUnitCode,
   translateCurriculumDisplayMap,
   translateLessonPlan
 } from '../services/lessonPlanTranslationService';
 import {
   LessonPlanAdSlot
 } from '../components/LessonPlanAdSlot';
+import { useAuth } from '../context/AuthContext';
 
 const CUSTOM_VENUE_OPTION_VALUE = '__custom__';
 
@@ -183,7 +191,11 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
   onLanguageChange
 }) => {
   const initialLang: LessonPlanLanguage =
-    initialPlan?.language === 'rw' || initialPlan?.language === 'fr' ? initialPlan.language : 'en';
+    initialPlan?.language === 'rw' ||
+    initialPlan?.language === 'fr' ||
+    initialPlan?.language === 'sw'
+      ? initialPlan.language
+      : 'en';
   const [selectedLanguage, setSelectedLanguage] = useState<LessonPlanLanguage>(initialLang);
   const t = lessonPlanTranslations[selectedLanguage] || lessonPlanTranslations.en;
   const ui = getLessonPlanUiStrings(selectedLanguage);
@@ -281,11 +293,16 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
   const [selTerm, setSelTerm] = useState(initialPlan?.term || '');
   const [selUnitId, setSelUnitId] = useState(initialPlan?.curriculumUnitId || '');
   const [selLessonId, setSelLessonId] = useState(initialPlan?.curriculumLessonId || '');
+  const [senDraftCounts, setSenDraftCounts] = useState<Partial<Record<SpecialNeedsCategoryId, string>>>({});
 
   // Keep synced when editing a different saved plan
   useEffect(() => {
     const nextLang: LessonPlanLanguage =
-      initialPlan?.language === 'rw' || initialPlan?.language === 'fr' ? initialPlan.language : 'en';
+      initialPlan?.language === 'rw' ||
+      initialPlan?.language === 'fr' ||
+      initialPlan?.language === 'sw'
+        ? initialPlan.language
+        : 'en';
     contentAbortRef.current?.abort();
     setIsTranslating(false);
     setTranslatingTargetLang(null);
@@ -304,6 +321,7 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
       setSelTerm(initialPlan.term ? localizeTermLabel(initialPlan.term, 'en') : '');
       setSelUnitId(initialPlan.curriculumUnitId || '');
       setSelLessonId(initialPlan.curriculumLessonId || '');
+      setSenDraftCounts({});
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialPlan?.id]);
@@ -435,6 +453,7 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
     setCurriculumTranslateNotice(null);
 
     const hasNarrowFilter = Boolean(selClass || selSubject || selYear || selTerm);
+    const includeLessons = Boolean(selSubject || selUnitId);
     const unitsForDisplay = hasNarrowFilter ? availableUnits : curriculumUnits;
 
     const nativeDisplay = buildNativeCurriculumDisplayMap(unitsForDisplay, selectedLanguage);
@@ -443,7 +462,7 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
       !hasNarrowFilter ||
       unitsForDisplay.length === 0 ||
       selectedLanguage === 'en' ||
-      !curriculumUnitsNeedTranslation(unitsForDisplay, selectedLanguage)
+      !curriculumUnitsNeedTranslation(unitsForDisplay, selectedLanguage, includeLessons)
     ) {
       setIsTranslatingCurriculum(false);
       setTranslatedCurriculum(nativeDisplay);
@@ -455,17 +474,34 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
     setIsTranslatingCurriculum(true);
     setTranslatedCurriculum(nativeDisplay);
 
-    translateCurriculumDisplayMap(unitsForDisplay, selectedLanguage, controller.signal)
+    let latestDisplay = nativeDisplay;
+
+    translateCurriculumDisplayMap(unitsForDisplay, selectedLanguage, controller.signal, {
+      includeLessons,
+      prioritizeUnitId: selUnitId || undefined,
+      onProgress: (partial) => {
+        if (controller.signal.aborted) return;
+        latestDisplay = partial;
+        setTranslatedCurriculum(partial);
+      }
+    })
       .then((displayMap) => {
         if (controller.signal.aborted) return;
+        latestDisplay = displayMap;
         setTranslatedCurriculum(displayMap);
         setCurriculumTranslateNotice(null);
       })
       .catch((err) => {
         if (controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) return;
         console.warn('Curriculum display translation failed (keeping original headings):', err);
-        setTranslatedCurriculum(nativeDisplay);
-        setCurriculumTranslateNotice(getLessonPlanUiStrings(selectedLanguage).curriculumTranslationFallback);
+        setTranslatedCurriculum(latestDisplay);
+        const baseMsg = getLessonPlanUiStrings(selectedLanguage).curriculumTranslationFallback;
+        const detail = err instanceof Error && err.message ? err.message.trim() : '';
+        setCurriculumTranslateNotice(
+          detail && detail.length <= 180 && !baseMsg.includes(detail)
+            ? `${baseMsg} (${detail})`
+            : baseMsg
+        );
       })
       .finally(() => {
         if (!controller.signal.aborted) {
@@ -483,6 +519,7 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
     selSubject,
     selYear,
     selTerm,
+    selUnitId,
     selectedLanguage,
     curriculumTranslateRetryNonce
   ]);
@@ -506,8 +543,12 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
     return translatedCurriculum.lessons[unitLesson.id] || unitLesson.lessonTitle;
   };
 
-  const getDisplaySubject = (subject: string): string =>
-    selectedLanguage === 'en' ? subject : translatedCurriculum.subjects[subject] || subject;
+  const getDisplaySubject = (subject: string): string => {
+    if (selectedLanguage === 'en') return subject;
+    const mapped = translatedCurriculum.subjects[subject];
+    if (mapped && mapped !== subject) return mapped;
+    return localizeSubjectLabel(subject, selectedLanguage);
+  };
 
   const browsableUnits = useMemo(() => {
     const q = curriculumSearch.trim().toLowerCase();
@@ -561,7 +602,9 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
       setVenueChangePrompt(
         nextLang === 'rw'
           ? 'Isomo ryahindutse. Nyamuneka hitamo aho isomo ribera hashya mu Kinyarwanda.'
-          : 'The selected subject changed. Please select a new lesson venue in English.'
+          : nextLang === 'sw'
+            ? 'Somo limebadilika. Tafadhali chagua mahali papya pa somo kwa Kiswahili.'
+            : 'The selected subject changed. Please select a new lesson venue in English.'
       );
       return '';
     }
@@ -733,7 +776,9 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
   const handleRevertPreviousContent = () => {
     if (!previousPlanSnapshot) return;
     const restoredLang: LessonPlanLanguage =
-      previousPlanSnapshot.language === 'rw' || previousPlanSnapshot.language === 'fr'
+      previousPlanSnapshot.language === 'rw' ||
+      previousPlanSnapshot.language === 'fr' ||
+      previousPlanSnapshot.language === 'sw'
         ? previousPlanSnapshot.language
         : 'en';
     contentAbortRef.current?.abort();
@@ -905,6 +950,16 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
       };
     });
 
+    const normalizedSen = normalizeSpecialNeedsSelections(
+      normalizedPrev.specialNeedsCategories !== undefined
+        ? normalizedPrev.specialNeedsCategories
+        : parseSpecialNeedsFromText(normalizedPrev.specialNeedsLearners)
+    );
+    const resolvedSpecialNeeds =
+      normalizedSen.length > 0
+        ? formatSpecialNeedsSelections(normalizedSen)
+        : normalizedPrev.specialNeedsLearners || outline.specialNeedsLearners || '';
+
     const generatedPlan: LessonPlan = normalizeLessonPlanStages({
       ...normalizedPrev,
       language: selectedLanguage,
@@ -914,7 +969,8 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
       learningObjectives: normalizedPrev.learningObjectives || outline.learningObjectives || '',
       teachingMaterials: normalizedPrev.teachingMaterials || outline.teachingMaterials || '',
       references: normalizedPrev.references || outline.references || '',
-      specialNeedsLearners: normalizedPrev.specialNeedsLearners || outline.specialNeedsLearners || '',
+      specialNeedsCategories: normalizedSen.length > 0 ? normalizedSen : normalizedPrev.specialNeedsCategories,
+      specialNeedsLearners: resolvedSpecialNeeds,
       teacherSelfEvaluation: normalizedPrev.teacherSelfEvaluation || outline.teacherSelfEvaluation || '',
       activitiesDescription: normalizedPrev.activitiesDescription?.trim() || adminDesc,
       stages: mergedStages
@@ -956,31 +1012,82 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
     setSaveMessage(null);
   };
 
-  const handleApplyActivityBank = (
-    entry: ActivityBankEntry,
-    selection: ActivityBankSelection,
-    mode: 'replace' | 'append'
-  ) => {
-    setPlan((prev) => applyActivityBankEntryToLessonPlan(prev, entry, selection, mode, selectedLanguage));
+  // Structured Special Educational Needs (5 categories with integer learner counts >= 1)
+  const activeSenSelections: SpecialNeedsSelection[] = useMemo(() => {
+    if (Array.isArray(plan.specialNeedsCategories)) {
+      return normalizeSpecialNeedsSelections(plan.specialNeedsCategories);
+    }
+    return parseSpecialNeedsFromText(plan.specialNeedsLearners);
+  }, [plan.specialNeedsCategories, plan.specialNeedsLearners]);
+
+  const activeSenMap = useMemo(() => {
+    const map = new Map<SpecialNeedsCategoryId, number>();
+    for (const sel of activeSenSelections) {
+      map.set(sel.categoryId, sel.count);
+    }
+    return map;
+  }, [activeSenSelections]);
+
+  const senFormattedSummary = useMemo(
+    () => formatSpecialNeedsSelections(activeSenSelections),
+    [activeSenSelections]
+  );
+
+  const commitSenSelections = (nextRaw: SpecialNeedsSelection[]) => {
+    const next = normalizeSpecialNeedsSelections(nextRaw);
+    const formatted = formatSpecialNeedsSelections(next);
+    setPlan((prev) => ({
+      ...prev,
+      specialNeedsCategories: next,
+      specialNeedsLearners: formatted
+    }));
     setSaveMessage(null);
   };
 
-  const handleAutoNumberAllStages = () => {
-    setPlan((prev) => {
-      const normalized = normalizeLessonPlanStages(prev);
-      return {
-        ...normalized,
-        stages: normalized.stages.map((s) => ({
-          ...s,
-          teacherActivities: s.teacherActivities ? renumberActivityText(s.teacherActivities) : '',
-          learnerActivities: s.learnerActivities ? renumberActivityText(s.learnerActivities) : ''
-        }))
-      };
-    });
-    setSaveMessage({
-      type: 'success',
-      text: 'Numbered Teacher\'s Activity and Learner\'s Activity sequentially (1, 2, 3...) within each stage.'
-    });
+  const handleToggleSenCategory = (categoryId: SpecialNeedsCategoryId, checked: boolean) => {
+    if (checked) {
+      const existingCount = activeSenMap.get(categoryId) ?? 1;
+      const next = [
+        ...activeSenSelections.filter((s) => s.categoryId !== categoryId),
+        { categoryId, count: Math.max(1, existingCount) }
+      ];
+      setSenDraftCounts((prev) => ({ ...prev, [categoryId]: String(Math.max(1, existingCount)) }));
+      commitSenSelections(next);
+    } else {
+      const next = activeSenSelections.filter((s) => s.categoryId !== categoryId);
+      setSenDraftCounts((prev) => {
+        const copy = { ...prev };
+        delete copy[categoryId];
+        return copy;
+      });
+      commitSenSelections(next);
+    }
+  };
+
+  const handleSenCountChange = (categoryId: SpecialNeedsCategoryId, rawValue: string) => {
+    const digitsOnly = rawValue.replace(/[^\d]/g, '');
+    setSenDraftCounts((prev) => ({ ...prev, [categoryId]: digitsOnly }));
+    const parsed = normalizeSpecialNeedsCount(digitsOnly);
+    if (parsed !== null) {
+      const next = [
+        ...activeSenSelections.filter((s) => s.categoryId !== categoryId),
+        { categoryId, count: parsed }
+      ];
+      commitSenSelections(next);
+    }
+  };
+
+  const handleSenCountBlur = (categoryId: SpecialNeedsCategoryId) => {
+    const currentValid = activeSenMap.get(categoryId) ?? 1;
+    const rawDraft = senDraftCounts[categoryId];
+    const parsed = normalizeSpecialNeedsCount(rawDraft);
+    const finalCount = parsed !== null ? parsed : Math.max(1, currentValid);
+    setSenDraftCounts((prev) => ({ ...prev, [categoryId]: String(finalCount) }));
+    const next = [
+      ...activeSenSelections.filter((s) => s.categoryId !== categoryId),
+      { categoryId, count: finalCount }
+    ];
+    commitSenSelections(next);
   };
 
   const fixedStages = useMemo(() => normalizeLessonPlanStages(plan).stages, [plan]);
@@ -1549,7 +1656,7 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
                     </option>
                     {availableUnits.map((u) => (
                       <option key={u.id} value={u.id}>
-                        {u.unitNumber ? `${u.unitNumber}: ` : ''}
+                        {u.unitNumber ? `${localizeUnitCode(u.unitNumber, selectedLanguage)}: ` : ''}
                         {getDisplayUnitTitle(u)} ({u.classGrade} • {getDisplaySubject(u.subject)})
                       </option>
                     ))}
@@ -1618,12 +1725,16 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
                                 ? `Urupapuro rw'igitabo: ${pageRef}`
                                 : selectedLanguage === 'fr'
                                   ? `Page du manuel : ${pageRef}`
-                                  : `Textbook page: p. ${pageRef}`
+                                  : selectedLanguage === 'sw'
+                                    ? `Ukurasa wa kitabu: ${pageRef}`
+                                    : `Textbook page: p. ${pageRef}`
                               : selectedLanguage === 'rw'
                                 ? "Urupapuro rw'igitabo ntiruragenzurwa"
                                 : selectedLanguage === 'fr'
                                   ? 'Page du manuel à vérifier'
-                                  : 'Textbook page pending verification'}
+                                  : selectedLanguage === 'sw'
+                                    ? 'Ukurasa wa kitabu unasubiri uthibitisho'
+                                    : 'Textbook page pending verification'}
                           </span>
                         </div>
                       );
@@ -1785,13 +1896,17 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
                           ? "Inyongera (si umutwe wa 9)"
                           : selectedLanguage === 'fr'
                             ? 'Supplémentaire (pas une 9e unité)'
-                            : 'Supplementary (not Unit 9)'}
+                            : selectedLanguage === 'sw'
+                              ? 'Ziada (si mada ya 9)'
+                              : 'Supplementary (not Unit 9)'}
                       </span>
                     </div>
                     <p className="text-[11px] text-sky-900 leading-snug">
                       {selectedLanguage === 'rw'
                         ? `Iki gice cyo mu gitabo ${supp.edition} kigenewe imyandiko y'inyongera yo kwitoza gusoma. Imitwe n'impapuro z'imyandiko imwe n'imwe ntibiragenzurwa kuko PDF ya REB itabonekaga (HTTP 502).`
-                        : `Supplementary reading section from ${supp.edition}. Individual reading titles and page numbers are pending verification because the REB PDF returned HTTP 502.`}
+                        : selectedLanguage === 'sw'
+                          ? `Sehemu ya ziada ya kusoma kutoka ${supp.edition}. Vichwa na nambari za kurasa zinasubiri uthibitisho.`
+                          : `Supplementary reading section from ${supp.edition}. Individual reading titles and page numbers are pending verification because the REB PDF returned HTTP 502.`}
                     </p>
                   </div>
                 );
@@ -2068,13 +2183,83 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
                   {t.specialNeedsLabel}
                 </td>
                 <td className="block md:table-cell w-full px-3.5 py-3 md:p-3">
-                  <AutoGrowingTextarea
-                    minRows={3}
-                    value={plan.specialNeedsLearners}
-                    onChange={(e) => handleFieldChange('specialNeedsLearners', e.target.value)}
-                    placeholder={t.specialNeedsPlaceholder}
-                    className="min-h-[84px] md:min-h-[60px] p-2.5 md:p-2 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 md:focus:ring-1 focus:ring-emerald-500 text-sm md:text-xs text-slate-900 bg-white"
-                  />
+                  <div className="space-y-1.5" data-testid="sen-categories-selector">
+                    {SPECIAL_NEEDS_CATEGORIES.map((category) => {
+                      const isChecked = activeSenMap.has(category.id);
+                      const countValue = activeSenMap.get(category.id) ?? 1;
+                      const draftValue = senDraftCounts[category.id];
+                      const displayedCount = draftValue !== undefined ? draftValue : String(countValue);
+                      return (
+                        <div
+                          key={category.id}
+                          data-testid={`sen-option-${category.id}`}
+                          className={`flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border transition-colors ${
+                            isChecked
+                              ? 'border-emerald-400 bg-emerald-50/60'
+                              : 'border-slate-200 bg-white hover:bg-slate-50'
+                          }`}
+                        >
+                          <label className="flex items-center gap-2 text-xs font-medium text-slate-800 cursor-pointer select-none min-w-0 flex-1 py-0.5">
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={(e) => handleToggleSenCategory(category.id, e.target.checked)}
+                              data-testid={`sen-checkbox-${category.id}`}
+                              className="w-4 h-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 accent-emerald-600 shrink-0 cursor-pointer"
+                            />
+                            <span className="leading-snug">{category.label}</span>
+                          </label>
+
+                          {isChecked && (
+                            <div className="flex items-center gap-1.5 shrink-0 pl-6 sm:pl-0">
+                              <input
+                                type="number"
+                                min={1}
+                                step={1}
+                                inputMode="numeric"
+                                aria-label={`Number of learners for ${category.label}`}
+                                data-testid={`sen-count-${category.id}`}
+                                value={displayedCount}
+                                onChange={(e) => handleSenCountChange(category.id, e.target.value)}
+                                onBlur={() => handleSenCountBlur(category.id)}
+                                className="w-16 px-2 py-1 rounded-md border border-emerald-400 bg-white text-xs font-bold text-slate-900 text-center tabular-nums focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                              />
+                              <span className="text-[11px] font-medium text-slate-600 whitespace-nowrap">
+                                {countValue === 1 ? 'learner' : 'learners'}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+
+                    {senFormattedSummary ? (
+                      <div
+                        data-testid="sen-formatted-preview"
+                        className="mt-1.5 px-2.5 py-1.5 rounded-md bg-slate-50 border border-slate-200 text-[11px] text-slate-700 leading-snug"
+                      >
+                        <span className="font-semibold text-slate-900">Final Lesson Plan:</span>{' '}
+                        {senFormattedSummary}
+                      </div>
+                    ) : plan.specialNeedsLearners.trim() ? (
+                      <div
+                        data-testid="sen-legacy-text-note"
+                        className="mt-1.5 px-2.5 py-1.5 rounded-md bg-amber-50/70 border border-amber-200 text-[11px] text-slate-700 flex items-start justify-between gap-2"
+                      >
+                        <span className="leading-snug">
+                          <span className="font-semibold text-slate-900">Saved note:</span>{' '}
+                          {plan.specialNeedsLearners}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleFieldChange('specialNeedsLearners', '')}
+                          className="text-[11px] font-semibold text-slate-500 hover:text-rose-600 shrink-0 cursor-pointer"
+                        >
+                          Clear
+                        </button>
+                      </div>
+                    ) : null}
+                  </div>
                 </td>
               </tr>
 
@@ -2167,11 +2352,19 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
                     : '';
 
                 const venuePlaceholder =
-                  venueLang === 'rw' ? '-- Hitamo aho isomo ribera --' : '-- Select lesson venue --';
+                  venueLang === 'rw'
+                    ? '-- Hitamo aho isomo ribera --'
+                    : venueLang === 'sw'
+                      ? '-- Chagua mahali pa somo --'
+                      : '-- Select lesson venue --';
                 const customOptionLabel =
-                  venueLang === 'rw' ? 'Ikindi' : 'Other';
+                  venueLang === 'rw' ? 'Ikindi' : venueLang === 'sw' ? 'Nyingine' : 'Other';
                 const customInputPlaceholder =
-                  venueLang === 'rw' ? 'Andika aho isomo ribera...' : 'Enter custom lesson venue...';
+                  venueLang === 'rw'
+                    ? 'Andika aho isomo ribera...'
+                    : venueLang === 'sw'
+                      ? 'Andika mahali pa somo...'
+                      : 'Enter custom lesson venue...';
 
                 return (
                   <tr className="block md:table-row hover:bg-slate-50/50">
@@ -2339,30 +2532,6 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
           )}
 
           <div className="p-3 sm:p-5 space-y-4">
-            {/* General Teaching and Learning Activities Bank */}
-            <GeneralActivitiesBankPanel
-              currentPlan={plan}
-              stageLabels={{
-                introduction: tplLabels.stageIntroduction,
-                development: tplLabels.stageDevelopment,
-                conclusion: tplLabels.stageConclusion
-              }}
-              onApplyToLessonPlan={handleApplyActivityBank}
-            />
-
-            {/* Auto-Number control (Timing, Description & Generic Competences are Admin-only in Lesson Plan Designer) */}
-            <div className="flex flex-wrap items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={handleAutoNumberAllStages}
-                data-testid="auto-number-activities-btn"
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-white border border-slate-300 hover:bg-emerald-50 hover:border-emerald-400 text-[11px] font-bold text-slate-800 cursor-pointer"
-                title="Renumbers Teacher's Activity and Learner's Activity independently starting at 1 in each stage"
-              >
-                <span>Auto-Number (1, 2, 3...)</span>
-              </button>
-            </div>
-
             {/* Mobile & Tablet vertically stacked fixed 3 sections (Teacher's & Learners' Activities only) */}
             <div className="space-y-4 lg:hidden" data-testid="lesson-stages-mobile-cards">
               {fixedStages.map((stage, idx) => {
@@ -2583,6 +2752,7 @@ export const CreateLessonPlanView: React.FC<CreateLessonPlanViewProps> = ({
 interface GeneralActivitiesBankPanelProps {
   currentPlan: LessonPlan;
   stageLabels: Record<ActivityBankStageKey, string>;
+  defaultOpen?: boolean;
   onApplyToLessonPlan: (
     entry: ActivityBankEntry,
     selection: ActivityBankSelection,
@@ -2593,12 +2763,19 @@ interface GeneralActivitiesBankPanelProps {
 export const GeneralActivitiesBankPanel: React.FC<GeneralActivitiesBankPanelProps> = ({
   currentPlan,
   stageLabels,
+  defaultOpen = false,
   onApplyToLessonPlan
 }) => {
-  const [open, setOpen] = useState(false);
-  const [entries, setEntries] = useState<ActivityBankEntry[]>(() => loadActivityBankEntries());
-  const [activeId, setActiveId] = useState<string>(() => loadActivityBankEntries()[0]?.id || '');
+  const { isAdmin } = useAuth();
+  const [open, setOpen] = useState(defaultOpen);
+  const [entries, setEntries] = useState<ActivityBankEntry[]>(() =>
+    isAdmin ? loadActivityBankEntries() : []
+  );
+  const [activeId, setActiveId] = useState<string>(() =>
+    isAdmin ? loadActivityBankEntries()[0]?.id || '' : ''
+  );
   const [selection, setSelection] = useState<ActivityBankSelection>(() => {
+    if (!isAdmin) return buildEmptyActivitySelection();
     const first = loadActivityBankEntries()[0];
     return first ? buildFullActivitySelection(first) : buildEmptyActivitySelection();
   });
@@ -2608,18 +2785,36 @@ export const GeneralActivitiesBankPanel: React.FC<GeneralActivitiesBankPanelProp
   const [notice, setNotice] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!isAdmin) {
+      setOpen(false);
+      setEntries([]);
+      setActiveId('');
+      setSelection(buildEmptyActivitySelection());
+      setEditingEntry(null);
+      setNewStepDrafts({});
+      setNotice(null);
+      setConfirmDeleteId(null);
+      return;
+    }
+    const loaded = loadActivityBankEntries();
+    setEntries(loaded);
+    setActiveId((prev) => (prev && loaded.some((e) => e.id === prev) ? prev : loaded[0]?.id || ''));
+  }, [isAdmin]);
+
   const activeEntry = useMemo(
-    () => entries.find((e) => e.id === activeId) || entries[0] || null,
-    [entries, activeId]
+    () => (isAdmin ? entries.find((e) => e.id === activeId) || entries[0] || null : null),
+    [isAdmin, entries, activeId]
   );
 
   useEffect(() => {
-    if (activeEntry && !editingEntry) {
+    if (isAdmin && activeEntry && !editingEntry) {
       setSelection(buildFullActivitySelection(activeEntry));
     }
-  }, [activeEntry?.id]);
+  }, [isAdmin, activeEntry?.id]);
 
   const showNotice = (msg: string) => {
+    if (!isAdmin) return;
     setNotice(msg);
     setTimeout(() => setNotice((prev) => (prev === msg ? null : prev)), 4000);
   };
@@ -2627,6 +2822,7 @@ export const GeneralActivitiesBankPanel: React.FC<GeneralActivitiesBankPanelProp
   const selectedCount = countSelectedActivitySteps(selection);
 
   const handleSelectEntry = (id: string) => {
+    if (!isAdmin) return;
     setActiveId(id);
     setEditingEntry(null);
     setConfirmDeleteId(null);
@@ -2635,6 +2831,7 @@ export const GeneralActivitiesBankPanel: React.FC<GeneralActivitiesBankPanelProp
   };
 
   const toggleStep = (stageKey: ActivityBankStageKey, role: 'teacher' | 'learner', idx: number) => {
+    if (!isAdmin) return;
     setSelection((prev) => {
       const listKey = role === 'teacher' ? 'teacherIndices' : 'learnerIndices';
       const cur = prev.stages[stageKey][listKey];
@@ -2653,7 +2850,7 @@ export const GeneralActivitiesBankPanel: React.FC<GeneralActivitiesBankPanelProp
   };
 
   const toggleStageAll = (stageKey: ActivityBankStageKey, checked: boolean) => {
-    if (!activeEntry) return;
+    if (!isAdmin || !activeEntry) return;
     setSelection((prev) => ({
       ...prev,
       stages: {
@@ -2668,13 +2865,14 @@ export const GeneralActivitiesBankPanel: React.FC<GeneralActivitiesBankPanelProp
   };
 
   const handleStartEdit = () => {
-    if (!activeEntry) return;
+    if (!isAdmin || !activeEntry) return;
     setEditingEntry(cloneActivityBankEntry(activeEntry));
     setNewStepDrafts({});
     setConfirmDeleteId(null);
   };
 
   const handleCreateBlankPreset = () => {
+    if (!isAdmin) return;
     const blank = createBlankActivityBankEntry('New General Activity Set');
     setEditingEntry(blank);
     setNewStepDrafts({});
@@ -2683,6 +2881,7 @@ export const GeneralActivitiesBankPanel: React.FC<GeneralActivitiesBankPanelProp
   };
 
   const handleSaveCurrentPlanAsPreset = () => {
+    if (!isAdmin) return;
     const fromPlan = createEntryFromLessonPlan(currentPlan);
     const hasAny = ACTIVITY_BANK_STAGE_ORDER.some(
       (k) => fromPlan.stages[k].teacherSteps.length > 0 || fromPlan.stages[k].learnerSteps.length > 0
@@ -2701,7 +2900,7 @@ export const GeneralActivitiesBankPanel: React.FC<GeneralActivitiesBankPanelProp
   };
 
   const handleSaveEditedPreset = (saveAsCopy = false) => {
-    if (!editingEntry) return;
+    if (!isAdmin || !editingEntry) return;
     const cleanTitle = editingEntry.title.trim() || 'Untitled Activity Set';
     const baseEntry: ActivityBankEntry = saveAsCopy
       ? {
@@ -2731,6 +2930,7 @@ export const GeneralActivitiesBankPanel: React.FC<GeneralActivitiesBankPanelProp
   };
 
   const handleConfirmDelete = (entryId: string) => {
+    if (!isAdmin) return;
     const nextEntries = deleteActivityBankEntry(entryId);
     setEntries(nextEntries);
     setConfirmDeleteId(null);
@@ -2753,6 +2953,7 @@ export const GeneralActivitiesBankPanel: React.FC<GeneralActivitiesBankPanelProp
     idx: number,
     value: string
   ) => {
+    if (!isAdmin) return;
     setEditingEntry((prev) => {
       if (!prev) return prev;
       const listKey = role === 'teacher' ? 'teacherSteps' : 'learnerSteps';
@@ -2772,6 +2973,7 @@ export const GeneralActivitiesBankPanel: React.FC<GeneralActivitiesBankPanelProp
   };
 
   const addEditingStep = (stageKey: ActivityBankStageKey, role: 'teacher' | 'learner') => {
+    if (!isAdmin) return;
     const draftKey = `${stageKey}_${role}`;
     const raw = stripLeadingStepPrefix(newStepDrafts[draftKey] || '');
     setEditingEntry((prev) => {
@@ -2792,6 +2994,7 @@ export const GeneralActivitiesBankPanel: React.FC<GeneralActivitiesBankPanelProp
   };
 
   const deleteEditingStep = (stageKey: ActivityBankStageKey, role: 'teacher' | 'learner', idx: number) => {
+    if (!isAdmin) return;
     setEditingEntry((prev) => {
       if (!prev) return prev;
       const listKey = role === 'teacher' ? 'teacherSteps' : 'learnerSteps';
@@ -2810,7 +3013,7 @@ export const GeneralActivitiesBankPanel: React.FC<GeneralActivitiesBankPanelProp
   };
 
   const handleApply = () => {
-    if (!activeEntry) return;
+    if (!isAdmin || !activeEntry) return;
     if (selectedCount === 0) {
       showNotice('Select at least one activity step to add.');
       return;
@@ -2829,6 +3032,10 @@ export const GeneralActivitiesBankPanel: React.FC<GeneralActivitiesBankPanelProp
       `Added ${selectedCount} numbered step(s) from "${activeEntry.title}" to your Lesson Plan (${applyMode === 'append' ? 'appended & renumbered' : 'replaced'}).`
     );
   };
+
+  if (!isAdmin) {
+    return null;
+  }
 
   return (
     <div

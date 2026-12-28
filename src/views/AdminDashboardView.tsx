@@ -88,6 +88,22 @@ import {
   AdminLessonPlanTemplateDesigner
 } from '../components/AdminLessonPlanTemplateDesigner';
 import {
+  GeneralActivitiesBankPanel
+} from './CreateLessonPlanView';
+import {
+  ActivityBankEntry,
+  ActivityBankSelection,
+  LessonPlan,
+  applyActivityBankEntryToLessonPlan,
+  createEmptyLessonPlan,
+  getFixedStageLabel,
+  getSavedLessonPlans,
+  normalizeLessonPlanStages,
+  renumberActivityText,
+  saveLessonPlanLocal
+} from '../services/lessonPlanStorageService';
+import type { LessonPlanLanguage } from '../services/lessonPlanTranslationService';
+import {
   useWebsiteDesign
 } from '../context/WebsiteDesignContext';
 import {
@@ -124,6 +140,7 @@ type AdminTab =
   | 'pages'
   | 'blog'
   | 'curriculum'
+  | 'activitiesBank'
   | 'templateDesigner'
   | 'design'
   | 'appearance'
@@ -317,6 +334,27 @@ promoteToAdmin('twizerefelix90@gmail.com');`;
             }`}
           >
             Levels, Units &amp; Lessons
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('activitiesBank')}
+          data-testid="admin-tab-activities-bank"
+          className={`flex items-center space-x-2 px-4 py-2.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+            activeTab === 'activitiesBank'
+              ? 'bg-indigo-700 text-white shadow-sm ring-2 ring-indigo-400/30'
+              : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+          }`}
+        >
+          <BookOpen className="w-4 h-4 text-indigo-300" />
+          <span>Activities Bank</span>
+          <span
+            className={`text-[10px] px-2 py-0.5 rounded-full font-extrabold ${
+              activeTab === 'activitiesBank' ? 'bg-indigo-800 text-indigo-100' : 'bg-indigo-100 text-indigo-800'
+            }`}
+          >
+            Admin Only
           </span>
         </button>
 
@@ -566,6 +604,9 @@ promoteToAdmin('twizerefelix90@gmail.com');`;
 
       {/* ================= TAB: ADMIN CURRICULUM MANAGEMENT ================= */}
       {activeTab === 'curriculum' && <AdminCurriculumManager />}
+
+      {/* ================= TAB: ADMIN GENERAL ACTIVITIES BANK & AUTO-NUMBER ================= */}
+      {activeTab === 'activitiesBank' && <AdminActivitiesBankTab />}
 
       {/* ================= TAB: LESSON PLAN TEMPLATE DESIGNER ================= */}
       {activeTab === 'templateDesigner' && <AdminLessonPlanTemplateDesigner />}
@@ -1725,3 +1766,177 @@ export const LessonPlanAnalyticsSection: React.FC = () => {
     </section>
   );
 };
+
+// ==================== ADMIN-ONLY GENERAL ACTIVITIES BANK TAB ====================
+
+export const AdminActivitiesBankTab: React.FC = () => {
+  const { user, isAdmin } = useAuth();
+  const [savedPlans, setSavedPlans] = useState<LessonPlan[]>(() =>
+    isAdmin ? getSavedLessonPlans(user?.uid) : []
+  );
+  const [workingPlan, setWorkingPlan] = useState<LessonPlan>(() => {
+    if (!isAdmin) return createEmptyLessonPlan();
+    const list = getSavedLessonPlans(user?.uid);
+    return normalizeLessonPlanStages(list[0] || createEmptyLessonPlan());
+  });
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isAdmin) {
+      setSavedPlans([]);
+      setWorkingPlan(createEmptyLessonPlan());
+      setStatusMessage(null);
+      return;
+    }
+    const list = getSavedLessonPlans(user?.uid);
+    setSavedPlans(list);
+    setWorkingPlan((prev) => {
+      if (prev.id && list.some((p) => p.id === prev.id)) return prev;
+      return normalizeLessonPlanStages(list[0] || createEmptyLessonPlan());
+    });
+  }, [isAdmin, user?.uid]);
+
+  if (!isAdmin) {
+    return null;
+  }
+
+  const activeLanguage: LessonPlanLanguage =
+    workingPlan.language === 'rw' ||
+    workingPlan.language === 'fr' ||
+    workingPlan.language === 'sw'
+      ? workingPlan.language
+      : 'en';
+
+  const stageLabels = {
+    introduction: getFixedStageLabel('introduction', activeLanguage),
+    development: getFixedStageLabel('development', activeLanguage),
+    conclusion: getFixedStageLabel('conclusion', activeLanguage)
+  };
+
+  const handleSelectPlan = (planId: string) => {
+    if (!isAdmin) return;
+    if (!planId) {
+      setWorkingPlan(normalizeLessonPlanStages(createEmptyLessonPlan()));
+      setStatusMessage('Switched to a blank draft plan.');
+      return;
+    }
+    const found = savedPlans.find((p) => p.id === planId);
+    if (found) {
+      setWorkingPlan(normalizeLessonPlanStages(found));
+      setStatusMessage(`Loaded "${found.lessonTitle || found.subject || 'Untitled Lesson Plan'}".`);
+    }
+  };
+
+  const handleApplyActivityBank = (
+    entry: ActivityBankEntry,
+    selection: ActivityBankSelection,
+    mode: 'replace' | 'append'
+  ) => {
+    if (!isAdmin) return;
+    setWorkingPlan((prev) =>
+      applyActivityBankEntryToLessonPlan(prev, entry, selection, mode, activeLanguage)
+    );
+    setStatusMessage(
+      `Applied "${entry.title}" (${mode === 'append' ? 'appended & renumbered' : 'replaced'}). Click "Save Working Plan" to keep changes.`
+    );
+  };
+
+  const handleAutoNumberAllStages = () => {
+    if (!isAdmin) return;
+    setWorkingPlan((prev) => {
+      const normalized = normalizeLessonPlanStages(prev);
+      return {
+        ...normalized,
+        stages: normalized.stages.map((s) => ({
+          ...s,
+          teacherActivities: s.teacherActivities ? renumberActivityText(s.teacherActivities) : '',
+          learnerActivities: s.learnerActivities ? renumberActivityText(s.learnerActivities) : ''
+        }))
+      };
+    });
+    setStatusMessage("Numbered Teacher's Activity and Learner's Activity sequentially (1, 2, 3...) within each stage.");
+  };
+
+  const handleSaveWorkingPlan = () => {
+    if (!isAdmin) return;
+    const res = saveLessonPlanLocal(workingPlan, user?.uid);
+    if (res.success) {
+      setSavedPlans(getSavedLessonPlans(user?.uid));
+      setStatusMessage('Saved working lesson plan locally.');
+    } else {
+      setStatusMessage(res.error || 'Could not save working lesson plan.');
+    }
+  };
+
+  return (
+    <section
+      className="space-y-4"
+      data-testid="admin-activities-bank-section"
+    >
+      <div className="bg-white rounded-2xl border border-indigo-200 shadow-sm p-4 sm:p-5 space-y-3">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base sm:text-lg font-extrabold text-slate-900">
+              General Teaching and Learning Activities Bank (Admin Only)
+            </h2>
+            <p className="text-xs text-slate-600 mt-0.5">
+              Manage reusable activity sets, sample steps, and sequential auto-numbering privately inside the Admin Dashboard. None of these controls appear on the Teacher Create Lesson Plan page.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleAutoNumberAllStages}
+              data-testid="auto-number-activities-btn"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white border border-slate-300 hover:bg-emerald-50 hover:border-emerald-400 text-xs font-bold text-slate-800 cursor-pointer"
+              title="Renumbers Teacher's Activity and Learner's Activity independently starting at 1 in each stage"
+            >
+              <span>Auto-Number (1, 2, 3...)</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleSaveWorkingPlan}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-bold cursor-pointer"
+            >
+              <Save className="w-3.5 h-3.5" />
+              <span>Save Working Plan</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
+          <label htmlFor="admin-bank-target-plan" className="text-xs font-bold text-slate-700">
+            Target Lesson Plan:
+          </label>
+          <select
+            id="admin-bank-target-plan"
+            value={savedPlans.some((p) => p.id === workingPlan.id) ? workingPlan.id : ''}
+            onChange={(e) => handleSelectPlan(e.target.value)}
+            className="min-w-[220px] max-w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-900"
+          >
+            <option value="">Blank Draft Plan</option>
+            {savedPlans.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.lessonTitle || p.subject || 'Untitled Lesson Plan'} {p.classGrade ? `(${p.classGrade})` : ''}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {statusMessage && (
+          <div className="px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-900">
+            {statusMessage}
+          </div>
+        )}
+      </div>
+
+      <GeneralActivitiesBankPanel
+        currentPlan={workingPlan}
+        stageLabels={stageLabels}
+        defaultOpen
+        onApplyToLessonPlan={handleApplyActivityBank}
+      />
+    </section>
+  );
+};
+

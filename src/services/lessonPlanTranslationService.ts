@@ -6,7 +6,7 @@ import {
   type LessonPlan
 } from './lessonPlanStorageService';
 
-export type LessonPlanLanguage = 'en' | 'rw' | 'fr';
+export type LessonPlanLanguage = 'en' | 'rw' | 'fr' | 'sw';
 
 export interface LessonPlanLanguageOption {
   code: LessonPlanLanguage;
@@ -17,15 +17,20 @@ export interface LessonPlanLanguageOption {
 export const LESSON_PLAN_LANGUAGE_OPTIONS: readonly LessonPlanLanguageOption[] = [
   { code: 'en', label: 'English', shortLabel: 'EN' },
   { code: 'rw', label: 'Kinyarwanda (Ikinyarwanda)', shortLabel: 'RW' },
-  { code: 'fr', label: 'French (Français)', shortLabel: 'FR' }
+  { code: 'fr', label: 'French (Français)', shortLabel: 'FR' },
+  { code: 'sw', label: 'Kiswahili', shortLabel: 'SW' }
 ];
 
 export const getLanguageOptionLabel = (code: LessonPlanLanguage): string =>
   LESSON_PLAN_LANGUAGE_OPTIONS.find((opt) => opt.code === code)?.label || 'English';
 
 const TRANSLATION_CACHE_KEY = 'isezerano_lp_translation_cache_v1';
-const MAX_CACHE_ENTRIES = 600;
+const MAX_CACHE_ENTRIES = 2500;
 const TRANSLATION_ENDPOINT = '/api/lesson-plan/translate';
+const CLIENT_BATCH_MAX_ITEMS = 30;
+const CLIENT_BATCH_MAX_CHARS = 10_000;
+const CLIENT_BATCH_CONCURRENCY = 1;
+const CLIENT_BATCH_TIMEOUT_MS = 60_000;
 
 // ==================== CLIENT TRANSLATION CACHE ====================
 
@@ -133,26 +138,39 @@ export function isNonTranslatableText(value: string): boolean {
 export const localizeTermLabel = (term: string, lang: LessonPlanLanguage | 'bi'): string => {
   const clean = (term || '').trim();
   if (!clean) return '';
-  const match = clean.match(/^(?:Term|Igihembwe(?:\s+cya)?|Trimestre)\s*(\d+)$/i);
+  const match = clean.match(/^(?:Term|Igihembwe(?:\s+cya)?|Trimestre|Muhula(?:\s+wa)?)\s*(\d+)$/i);
   if (!match) return clean;
   const num = match[1];
   if (lang === 'rw') return `Igihembwe cya ${num}`;
   if (lang === 'fr') return `Trimestre ${num}`;
+  if (lang === 'sw') return `Muhula wa ${num}`;
   if (lang === 'bi') return `Term ${num} / Igihembwe cya ${num}`;
   return `Term ${num}`;
 };
 
 export const localizeEducationLevel = (level: string, lang: LessonPlanLanguage | 'bi'): string => {
   const clean = (level || '').trim().toLowerCase();
-  if (clean === 'primary' || clean === 'amashuri abanza' || clean === 'primaire') {
+  if (
+    clean === 'primary' ||
+    clean === 'amashuri abanza' ||
+    clean === 'primaire' ||
+    clean === 'elimu ya msingi'
+  ) {
     if (lang === 'rw') return 'Amashuri Abanza';
     if (lang === 'fr') return 'Primaire';
+    if (lang === 'sw') return 'Elimu ya Msingi';
     if (lang === 'bi') return 'Primary / Amashuri Abanza';
     return 'Primary';
   }
-  if (clean === 'secondary' || clean === 'amashuri ayisumbuye' || clean === 'secondaire') {
+  if (
+    clean === 'secondary' ||
+    clean === 'amashuri ayisumbuye' ||
+    clean === 'secondaire' ||
+    clean === 'elimu ya sekondari'
+  ) {
     if (lang === 'rw') return 'Amashuri Ayisumbuye';
     if (lang === 'fr') return 'Secondaire';
+    if (lang === 'sw') return 'Elimu ya Sekondari';
     if (lang === 'bi') return 'Secondary / Amashuri Ayisumbuye';
     return 'Secondary';
   }
@@ -173,17 +191,121 @@ export const localizeAssessmentLabel = (lang: LessonPlanLanguage): string =>
     ? "Isuzuma ry'umusozo w'umutwe"
     : lang === 'fr'
       ? "Évaluation de fin d'unité"
-      : 'End of unit assessment';
+      : lang === 'sw'
+        ? 'Tathmini ya mwisho wa mada'
+        : 'End of unit assessment';
 
 export const localizeUnitCode = (unitNo: string, lang: LessonPlanLanguage | 'bi'): string => {
   const clean = (unitNo || '').trim();
-  const match = clean.match(/^(?:Unit|Umutwe|Unité)\s*(\d+)$/i);
+  const match = clean.match(/^(?:Unit|Umutwe(?:\s+wa)?|Unité|Mada(?:\s+ya)?)\s*(\d+)$/i);
   if (!match) return clean;
   const num = match[1];
   if (lang === 'rw') return `Umutwe wa ${num}`;
   if (lang === 'fr') return `Unité ${num}`;
+  if (lang === 'sw') return `Mada ya ${num}`;
   if (lang === 'bi') return `Unit ${num} / Umutwe ${num}`;
   return `Unit ${num}`;
+};
+
+const OFFICIAL_SUBJECT_TRANSLATIONS: Readonly<
+  Record<string, Partial<Record<LessonPlanLanguage, string>>>
+> = {
+  mathematics: { en: 'Mathematics', rw: 'Imibare', fr: 'Mathématiques', sw: 'Hisabati' },
+  english: { en: 'English', rw: 'Icyongereza', fr: 'Anglais', sw: 'Kiingereza' },
+  french: { en: 'French', rw: 'Igifaransa', fr: 'Français', sw: 'Kifaransa' },
+  ikinyarwanda: { en: 'Ikinyarwanda', rw: 'Ikinyarwanda', fr: 'Kinyarwanda', sw: 'Kinyarwanda' },
+  kiswahili: { en: 'Kiswahili', rw: 'Igiswahili', fr: 'Kiswahili', sw: 'Kiswahili' },
+  'science and elementary technology (set)': {
+    en: 'Science and Elementary Technology (SET)',
+    rw: 'Ubumenyi n’Ikoranabuhanga Riciriritse (SET)',
+    fr: 'Sciences et Technologie Élémentaire (SET)',
+    sw: 'Sayansi na Teknolojia ya Msingi (SET)'
+  },
+  'social and religious studies': {
+    en: 'Social and Religious Studies',
+    rw: 'Imibereho Myiza n’Iyobokamana',
+    fr: 'Études Sociales et Religieuses',
+    sw: 'Masomo ya Jamii na Dini'
+  },
+  'creative arts': {
+    en: 'Creative Arts',
+    rw: 'Ubugeni n’Ubuhanzi',
+    fr: 'Arts Créatifs',
+    sw: 'Sanaa za Ubunifu'
+  },
+  'physical education and sports (pes)': {
+    en: 'Physical Education and Sports (PES)',
+    rw: 'Siporo n’Imyitozo Ngororamubiri (PES)',
+    fr: 'Éducation Physique et Sportive (EPS)',
+    sw: 'Elimu ya Viungo na Michezo (PES)'
+  },
+  physics: { en: 'Physics', rw: 'Ubugenge (Physics)', fr: 'Physique', sw: 'Fizikia' },
+  chemistry: { en: 'Chemistry', rw: 'Ubutabire (Chemistry)', fr: 'Chimie', sw: 'Kemia' },
+  'biology and health sciences': {
+    en: 'Biology and Health Sciences',
+    rw: 'Ibinyabuzima n’Ubuzima',
+    fr: 'Biologie et Sciences de la Santé',
+    sw: 'Biolojia na Sayansi ya Afya'
+  },
+  'geography and environment': {
+    en: 'Geography and Environment',
+    rw: 'Ubumenyi bw’Isi n’Ibidukikije',
+    fr: 'Géographie et Environnement',
+    sw: 'Jiografia na Mazingira'
+  },
+  'history and citizenship': {
+    en: 'History and Citizenship',
+    rw: 'Amateka n’Uburere Mboneragihugu',
+    fr: 'Histoire et Citoyenneté',
+    sw: 'Historia na Uraia'
+  },
+  entrepreneurship: {
+    en: 'Entrepreneurship',
+    rw: 'Kwihangira Imirimo',
+    fr: 'Entrepreneuriat',
+    sw: 'Ujasiriamali'
+  },
+  'information and communication technology (ict)': {
+    en: 'Information and Communication Technology (ICT)',
+    rw: 'Ikoranabuhanga mu Itumanaho n’Isakazabumenyi (ICT)',
+    fr: 'Technologies de l’Information et de la Communication (TIC)',
+    sw: 'Teknolojia ya Habari na Mawasiliano (TEHAMA)'
+  },
+  'religion and ethics': {
+    en: 'Religion and Ethics',
+    rw: 'Iyobokamana n’Imyitwarire',
+    fr: 'Religion et Éthique',
+    sw: 'Dini na Maadili'
+  },
+  'literature in english': {
+    en: 'Literature in English',
+    rw: 'Ubuvanganzo mu Cyongereza',
+    fr: 'Littérature en Anglais',
+    sw: 'Fasihi ya Kiingereza'
+  },
+  agriculture: { en: 'Agriculture', rw: 'Ubuhinzi', fr: 'Agriculture', sw: 'Kilimo' },
+  'home sciences': { en: 'Home Sciences', rw: 'Ubumenyi bwo mu Rugo', fr: 'Sciences Ménagères', sw: 'Sayansi ya Nyumbani' },
+  'fine arts and crafts': {
+    en: 'Fine Arts and Crafts',
+    rw: 'Ubugeni n’Ubukorikori',
+    fr: 'Beaux-Arts et Artisanat',
+    sw: 'Sanaa na Ufundi'
+  },
+  'music, dance and drama (mdd)': {
+    en: 'Music, Dance and Drama (MDD)',
+    rw: 'Umuziki, Imbyino n’Ikinamico (MDD)',
+    fr: 'Musique, Danse et Théâtre (MDD)',
+    sw: 'Muziki, Ngoma na Tamthilia (MDD)'
+  }
+};
+
+export const localizeSubjectLabel = (subject: string, lang: LessonPlanLanguage): string => {
+  const clean = (subject || '').trim();
+  if (!clean) return '';
+  if (/^ikinyarwanda\s+p[1-6]$/i.test(clean)) return clean;
+  const entry = OFFICIAL_SUBJECT_TRANSLATIONS[clean.toLowerCase()];
+  if (entry && entry[lang]) return entry[lang]!;
+  return clean;
 };
 
 // ==================== FULL UI STRINGS FOR LESSON FORM & MODAL ====================
@@ -660,16 +782,136 @@ export const LESSON_PLAN_UI_STRINGS: Record<LessonPlanLanguage, LessonPlanUiStri
     multiCopyWordSuccess: 'Document Word (.docx) téléchargé avec {count} copies modifiables indépendamment !',
     printStartedSuccess: "Boîte d'impression préparée avec {count} copies complètes.",
     closeLabel: 'Fermer'
+  },
+
+  sw: {
+    selectLanguageTitle: 'Select Lesson Plan Language / Chagua Lugha ya Mpango wa Somo',
+    selectLanguageHelp: 'Chagua lugha ya fomu, maudhui ya somo, mtaala unaoonyeshwa, mwonekano wa kuchapisha na upakuaji.',
+    translatingContent: 'Inatafsiri maudhui ya somo kwa {lang}...',
+    translationDone: 'Maudhui ya somo yametafsiriwa kwa {lang}. Kagua na urekebishe pale panapohitajika.',
+    translationCached: 'Imebadilishwa kwenda {lang} kwa kutumia tafsiri iliyohifadhiwa.',
+    translationFailed: 'Haikuwezekana kutafsiri maudhui ya somo kwa {lang}. Maudhui ya awali yamehifadhiwa.',
+    retryTranslation: 'Jaribu Tena Kutafsiri',
+    revertContent: 'Rejesha Maandishi ya Awali',
+    revertedNotice: 'Maandishi ya awali ya somo yamerejeshwa.',
+    generateButton: 'Tengeneza',
+    generateTooltip: 'Tengeneza malengo rasmi ya REB na hatua 3 za somo (Utangulizi, Uendelezaji, Hitimisho)',
+    generateMissingTopicError: 'Tafadhali weka Somo, Kichwa cha Mada au Kichwa cha Somo kwanza ili kutengeneza mpango wa CBC.',
+    generateSuccess: 'Muundo wa Mpango wa Somo wa CBC na hatua 3 zimetengenezwa! Unaweza kukagua na kurekebisha.',
+    lessonTitleRequired: 'Kichwa cha Somo au Somo kinahitajika.',
+    actionsHeader: 'Vitendo',
+    yesRemove: 'Ndiyo, Ondoa',
+    stageRemovedNotice: 'Hatua ya {index} ("{name}") imeondolewa.',
+    stageRestoredNotice: 'Hatua "{name}" imerejeshwa.',
+    lessonDocHeading: 'MPANGO WA SOMO / LESSON PLAN',
+    lessonPlanCenteredHeading: 'MPANGO WA SOMO',
+    autoCbcHeading: 'Umahiri wa Jumla na Masuala Mtambuka + Maelezo Mafupi',
+    autoCbcBadge: 'Maudhui ya CBC Kiotomatiki',
+    autoCbcNote: 'Huchaguliwa kiotomatiki kutoka maktaba ya CBC ya Rwanda kulingana na Darasa, Somo, Mada, Kichwa cha Somo na Malengo. Huonekana katika safu wima moja katika Mwonekano, PDF, Word (.docx) na Kuchapisha.',
+    legacyPreservedNotice: 'Data za zamani za hatua na maelezo ya CBC zimehifadhiwa kwa usalama bila kufuta kazi yako.',
+
+    curriculumSectionTitle: 'Chagua kutoka Mtaala Rasmi',
+    curriculumLoading: 'Inapakia mtaala...',
+    curriculumAvailable: 'Mada {count} zinapatikana — jaza Kichwa cha Mada na Somo kiotomatiki au andika chako.',
+    curriculumEmpty: 'Hakuna mada zilizoingizwa na msimamizi bado — unaweza kuandika Kichwa cha Mada na Somo hapa chini.',
+    curriculumTranslating: 'Inatafsiri vichwa vya mtaala kwa {lang} kwa ajili ya kuonyesha...',
+    curriculumOriginalDbNote: 'Vichwa vya mtaala vinatafsiriwa kwa kuonyesha pekee. Rekodi za awali za hifadhidata hazibadiliki.',
+    curriculumTranslationFallback: 'Haikuwezekana kutafsiri vichwa vya mtaala kwa sasa; vichwa vya awali vinaonyeshwa.',
+    educationLevelLabel: 'Ngazi ya Elimu',
+    selectLevelPlaceholder: 'Chagua Ngazi...',
+    classGradeLabel: 'Darasa / Kidato',
+    selectClassPlaceholder: 'Chagua Darasa...',
+    subjectLabel: 'Somo',
+    selectSubjectPlaceholder: 'Chagua Somo...',
+    academicYearOptional: 'Mwaka wa Masomo (Si lazima)',
+    allAcademicYears: 'Miaka Yote ya Masomo',
+    termOptional: 'Muhula (Si lazima)',
+    allTerms: 'Mihula Yote',
+    unitTitleLabel: 'Kichwa cha Mada ({count})',
+    noMatchingUnits: 'Hakuna mada zinazolingana (andika chako hapa chini)',
+    selectUnitPlaceholder: 'Chagua Kichwa cha Mada...',
+    lessonAssessmentLabel: 'Somo / Tathmini chini ya "{unit}"',
+    noLessonsInUnit: 'Hakuna masomo katika mada hii bado — andika Kichwa cha Somo hapa chini',
+    selectLessonPlaceholder: 'Chagua Kichwa cha Somo au Tathmini ya Mada ili kujaza...',
+    lessonsGroupLabel: 'Masomo',
+    unitAssessmentGroupLabel: 'Tathmini ya Mada',
+    browseShow: 'Vinjari na Utafute Mada na Masomo Yote',
+    browseHide: 'Ficha Orodha ya Mtaala',
+    browsePlaceholder: 'Tafuta kwa darasa, somo, mada au kichwa cha somo...',
+    browseEmpty: 'Hakuna mada zinazolingana na "{query}".',
+    useUnitBtn: 'Tumia Mada',
+    assessmentBadge: 'Tathmini',
+    selectedLessonNotice: 'Umechagua Mada "{unit}" na Somo {num}"{lesson}". Unaweza kurekebisha sehemu yoyote hapa chini.',
+    selectedAssessmentNotice: 'Umechagua Mada "{unit}" — "{lesson}". Unaweza kurekebisha sehemu yoyote hapa chini.',
+    lessonSingular: 'somo/masomo',
+    assessmentSingular: 'tathmini',
+    noStagesYetShort: 'Hakuna hatua zilizoongezwa bado.',
+    stageLabelShort: 'Hatua',
+
+    exportModalTitle: 'Kutoa na Kuchapisha Mpango wa Somo',
+    exportModalSubtitle: 'Chagua kitendo: Pakua PDF, Pakua Word (.docx), au Chapisha moja kwa moja.',
+    portraitLabel: 'Wima',
+    landscapeLabel: 'Mlalo',
+    bilingualLabel: 'Lugha mbili',
+    downloadPdfBtn: 'Pakua PDF',
+    generatingPdf: 'Inatengeneza PDF...',
+    downloadWordBtn: 'Pakua Word (.docx)',
+    generatingWord: 'Inatengeneza Word...',
+    printBtn: 'Chapisha',
+    teacherNameAboveTable: 'Jina la Mwalimu (linaonekana juu kulia juu ya jedwali)',
+    teacherNamePlaceholder: 'Weka jina la mwalimu...',
+    schoolNameTopLeft: 'Jina la Shule (linaonekana juu kushoto)',
+    schoolNamePlaceholder: 'Weka jina la shule (mfano: GS GITUMBA)...',
+    autoSavedAcrossExports: 'Inahifadhiwa kiotomatiki na kutumika katika PDF, Word (.docx) na Kuchapisha.',
+    savedBadge: 'Imehifadhiwa',
+    compactPreviewHeading: 'Mwonekano Mfupi — Tayari Kutoa',
+    untitledLesson: 'Mpango wa Somo Bila Kichwa',
+    objectivesExcerpt: 'Malengo ya Somo (dondoo)',
+    teachingStagesLabel: 'Hatua za Ufundishaji',
+    fullTablesOnExport: 'Jedwali kamili la safu wima 4 linatolewa unapopakua au kuchapisha',
+    completeDocNoteTitle: 'Hati kamili ya mwisho unapopakua / kuchapisha:',
+    completeDocNoteBody:
+      'inajumuisha utambulisho wa Shule na Mwalimu, kichwa cha MPANGO WA SOMO katikati, taarifa zote za msingi, mahitaji maalum, kichwa cha mada na umahiri mkuu, kichwa cha somo, malengo ya somo, mahali pa somo, vifaa vya kufundishia, marejeo, hatua 3 za ufundishaji (Utangulizi, Uendelezaji, Hitimisho) katika jedwali la safu wima 4 na safu moja ya Umahiri wa Jumla na Masuala Mtambuka, pamoja na Tathmini ya Mwalimu.',
+    formatPrefix: 'Muundo',
+    teachingStagesCount: 'hatua 3 za ufundishaji (Utangulizi, Uendelezaji, Hitimisho)',
+    pdfSuccess: 'PDF kamili ya somo imepakuliwa kikamilifu!',
+    wordSuccess: 'Hati ya Word (.docx) imepakuliwa katika muundo wima (Portrait)!',
+    translatingDocument: 'Inatafsiri hati kamili ya somo kwa {lang}...',
+    documentTranslated: 'Hati kamili ya somo sasa iko tayari kwa {lang}.',
+    documentTranslationFailed: 'Haikuwezekana kutafsiri hati kwa {lang}. Maudhui ya awali yamehifadhiwa.',
+    savedLangBadgeLabel: 'Lugha',
+    fullPreviewBadge: 'Mwonekano Kamili — Hati Nzima',
+    previewScrollHint: 'Sogeza chini ili kukagua kila sehemu kuanzia kichwa hadi tathmini ya mwalimu.',
+    headerDetailsToggle: 'Shule & Mwalimu',
+    hideDetailsLabel: 'Ficha',
+    editDetailsLabel: 'Hariri',
+    numberOfCopiesLabel: 'Idadi ya Nakala',
+    presetCopiesLabel: 'Chaguo la haraka la nakala',
+    copyHeaderLabel: 'Nakala {current} kati ya {total}',
+    copySingularWord: 'nakala',
+    copyPluralWord: 'nakala',
+    copyValidationWholeNumber: 'Tafadhali weka nambari kamili sahihi kati ya 1 na 1000.',
+    copyValidationRange: 'Idadi ya nakala lazima iwe kati ya 1 na 1000.',
+    largeCopyWarning: 'Kutengeneza nakala {count} kamili katika hati moja kunaweza kuchukua sekunde chache.',
+    veryLargePdfWarning: 'Idadi kubwa imechaguliwa (×{count}). Word (.docx) na Kuchapisha ni za haraka; PDF hutumia kurasa zinazoshirikiwa kuepuka kuganda.',
+    generatingCopyProgress: 'Inatengeneza {format}: nakala {current} kati ya {total}...',
+    preparingPrintCopies: 'Inaandaa nakala {count} za kuchapisha...',
+    multiCopyPdfSuccess: 'PDF imepakuliwa ikiwa na nakala {count} kamili (kila moja kwenye ukurasa mpya)!',
+    multiCopyWordSuccess: 'Hati ya Word (.docx) imepakuliwa ikiwa na nakala {count} zinazoweza kuhaririwa!',
+    printStartedSuccess: 'Dirisha la kuchapisha limeandaliwa na nakala {count} kamili.',
+    closeLabel: 'Funga'
   }
 };
 
 // Keep exact requested label "Select Lesson Plan Language" visible alongside translated helper in every language
 LESSON_PLAN_UI_STRINGS.rw.selectLanguageTitle = "Select Lesson Plan Language / Hitamo Ururimi rw'Imbata y'Isomo";
 LESSON_PLAN_UI_STRINGS.fr.selectLanguageTitle = 'Select Lesson Plan Language / Langue de la Fiche Pédagogique';
+LESSON_PLAN_UI_STRINGS.sw.selectLanguageTitle = 'Select Lesson Plan Language / Chagua Lugha ya Mpango wa Somo';
 
 export const getLessonPlanUiStrings = (lang: LessonPlanLanguage | 'bi'): LessonPlanUiStrings => {
   if (lang === 'rw') return LESSON_PLAN_UI_STRINGS.rw;
   if (lang === 'fr') return LESSON_PLAN_UI_STRINGS.fr;
+  if (lang === 'sw') return LESSON_PLAN_UI_STRINGS.sw;
   return LESSON_PLAN_UI_STRINGS.en;
 };
 
@@ -686,11 +928,102 @@ export interface TranslateSegmentsResult {
   cachedCount: number;
 }
 
+function chunkClientSegments(segments: TranslationSegment[]): TranslationSegment[][] {
+  const chunks: TranslationSegment[][] = [];
+  let current: TranslationSegment[] = [];
+  let currentChars = 0;
+
+  for (const seg of segments) {
+    if (
+      current.length > 0 &&
+      (current.length >= CLIENT_BATCH_MAX_ITEMS || currentChars + seg.text.length > CLIENT_BATCH_MAX_CHARS)
+    ) {
+      chunks.push(current);
+      current = [];
+      currentChars = 0;
+    }
+    current.push(seg);
+    currentChars += seg.text.length;
+  }
+  if (current.length > 0) {
+    chunks.push(current);
+  }
+  return chunks;
+}
+
+async function fetchSingleTranslationChunk(
+  chunk: TranslationSegment[],
+  targetLanguage: LessonPlanLanguage,
+  sourceLanguage: LessonPlanLanguage | 'auto',
+  outerSignal?: AbortSignal
+): Promise<Record<string, string>> {
+  const chunkController = new AbortController();
+  const onOuterAbort = () => chunkController.abort();
+  if (outerSignal) {
+    if (outerSignal.aborted) {
+      const abortErr = new Error('Translation aborted');
+      abortErr.name = 'AbortError';
+      throw abortErr;
+    }
+    outerSignal.addEventListener('abort', onOuterAbort, { once: true });
+  }
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    chunkController.abort();
+  }, CLIENT_BATCH_TIMEOUT_MS);
+
+  try {
+    const response = await fetch(TRANSLATION_ENDPOINT, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        targetLanguage,
+        sourceLanguage,
+        segments: chunk
+      }),
+      signal: chunkController.signal
+    });
+
+    let data: {
+      success?: boolean;
+      error?: string;
+      translations?: Record<string, string>;
+    } | null = null;
+
+    try {
+      data = await response.json();
+    } catch {
+      data = null;
+    }
+
+    if (!response.ok || !data?.success || !data.translations) {
+      const errMsg =
+        data?.error ||
+        `Translation request failed (HTTP ${response.status}). Original content has been preserved.`;
+      throw new Error(errMsg);
+    }
+
+    return data.translations;
+  } catch (err) {
+    if (timedOut) {
+      throw new Error('Translation request timed out. Please retry.');
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    if (outerSignal) {
+      outerSignal.removeEventListener('abort', onOuterAbort);
+    }
+  }
+}
+
 export async function translateTextSegments(
   segments: TranslationSegment[],
   targetLanguage: LessonPlanLanguage,
   sourceLanguage: LessonPlanLanguage | 'auto' = 'auto',
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  onBatchComplete?: (partialTranslations: Record<string, string>) => void
 ): Promise<TranslateSegmentsResult> {
   const result: Record<string, string> = {};
   const pending: TranslationSegment[] = [];
@@ -725,51 +1058,56 @@ export async function translateTextSegments(
     return { translations: result, translatedCount: 0, cachedCount };
   }
 
-  const response = await fetch(TRANSLATION_ENDPOINT, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      targetLanguage,
-      sourceLanguage,
-      segments: pending
-    }),
-    signal
-  });
-
-  let data: {
-    success?: boolean;
-    error?: string;
-    translations?: Record<string, string>;
-    translatedCount?: number;
-    cachedCount?: number;
-  } | null = null;
-
-  try {
-    data = await response.json();
-  } catch {
-    data = null;
-  }
-
-  if (!response.ok || !data?.success || !data.translations) {
-    const errMsg =
-      data?.error ||
-      `Translation request failed (HTTP ${response.status}). Original content has been preserved.`;
-    throw new Error(errMsg);
-  }
-
+  const chunks = chunkClientSegments(pending);
   let translatedCount = 0;
-  for (const seg of pending) {
-    const translated = data.translations[seg.key];
-    if (typeof translated !== 'string') {
-      throw new Error(`Translation response was incomplete (missing "${seg.key}").`);
+  let nextChunkIdx = 0;
+  let firstError: unknown = null;
+
+  const runWorker = async () => {
+    while (nextChunkIdx < chunks.length) {
+      if (signal?.aborted) {
+        const abortErr = new Error('Translation aborted');
+        abortErr.name = 'AbortError';
+        throw abortErr;
+      }
+      const chunk = chunks[nextChunkIdx++];
+      try {
+        const batchTranslations = await fetchSingleTranslationChunk(
+          chunk,
+          targetLanguage,
+          sourceLanguage,
+          signal
+        );
+        const batchUpdates: Record<string, string> = {};
+        for (const seg of chunk) {
+          const translated = batchTranslations[seg.key];
+          if (typeof translated !== 'string') {
+            throw new Error(`Translation response was incomplete (missing "${seg.key}").`);
+          }
+          const trimmed = seg.text.trim();
+          setCachedTextTranslation(targetLanguage, trimmed, translated);
+          const allKeysForText = pendingByText.get(trimmed) || [seg.key];
+          for (const k of allKeysForText) {
+            result[k] = translated;
+            batchUpdates[k] = translated;
+          }
+          translatedCount += 1;
+        }
+        onBatchComplete?.(batchUpdates);
+      } catch (err) {
+        if (signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
+          throw err;
+        }
+        if (!firstError) firstError = err;
+      }
     }
-    const trimmed = seg.text.trim();
-    setCachedTextTranslation(targetLanguage, trimmed, translated);
-    const allKeysForText = pendingByText.get(trimmed) || [seg.key];
-    for (const k of allKeysForText) {
-      result[k] = translated;
-    }
-    translatedCount += 1;
+  };
+
+  const workerCount = Math.min(CLIENT_BATCH_CONCURRENCY, chunks.length);
+  await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+
+  if (firstError) {
+    throw firstError;
   }
 
   return { translations: result, translatedCount, cachedCount };
@@ -981,7 +1319,8 @@ export function buildNativeCurriculumDisplayMap(
   };
   for (const u of units) {
     display.units[u.id] = u.unitTitle;
-    display.subjects[u.subject] = u.subject;
+    display.subjects[u.subject] =
+      targetLanguage === 'en' ? u.subject : localizeSubjectLabel(u.subject, targetLanguage);
     for (const l of u.lessons) {
       if (targetLanguage !== 'en' && l.lessonTitle.trim().toLowerCase() === 'end of unit assessment') {
         display.lessons[l.id] = localizeAssessmentLabel(targetLanguage);
@@ -993,19 +1332,45 @@ export function buildNativeCurriculumDisplayMap(
   return display;
 }
 
+const isUnitNativeForLanguage = (unit: CurriculumUnit, targetLanguage: LessonPlanLanguage): boolean => {
+  const subj = unit.subject.trim().toLowerCase();
+  if (subj.includes('ikinyarwanda') && targetLanguage === 'rw') return true;
+  if (subj === 'french' && targetLanguage === 'fr') return true;
+  return false;
+};
+
+export interface TranslateCurriculumOptions {
+  /** When false, translates only unit titles (fast path when class is selected without subject yet). */
+  includeLessons?: boolean;
+  /** Places this unit's title and lessons first so the active selection updates immediately. */
+  prioritizeUnitId?: string;
+  /** Fires after each translated chunk with the cumulative display map so UI updates progressively. */
+  onProgress?: (partial: TranslatedCurriculumDisplay) => void;
+}
+
 export function curriculumUnitsNeedTranslation(
   units: CurriculumUnit[],
-  targetLanguage: LessonPlanLanguage
+  targetLanguage: LessonPlanLanguage,
+  includeLessons = true
 ): boolean {
   if (units.length === 0 || targetLanguage === 'en') return false;
   for (const u of units) {
-    const isKinyarwandaCurriculum = u.subject.trim().toLowerCase().includes('ikinyarwanda');
-    if (isKinyarwandaCurriculum && targetLanguage === 'rw') continue;
+    if (isUnitNativeForLanguage(u, targetLanguage)) continue;
     if (u.unitTitle && !isNonTranslatableText(u.unitTitle)) return true;
-    if (!isKinyarwandaCurriculum && u.subject && !isNonTranslatableText(u.subject)) return true;
-    for (const l of u.lessons) {
-      if (l.lessonTitle.trim().toLowerCase() === 'end of unit assessment') continue;
-      if (l.lessonTitle && !isNonTranslatableText(l.lessonTitle)) return true;
+    const isKinyarwandaCurriculum = u.subject.trim().toLowerCase().includes('ikinyarwanda');
+    if (
+      !isKinyarwandaCurriculum &&
+      u.subject &&
+      !isNonTranslatableText(u.subject) &&
+      localizeSubjectLabel(u.subject, targetLanguage) === u.subject
+    ) {
+      return true;
+    }
+    if (includeLessons) {
+      for (const l of u.lessons) {
+        if (l.lessonTitle.trim().toLowerCase() === 'end of unit assessment') continue;
+        if (l.lessonTitle && !isNonTranslatableText(l.lessonTitle)) return true;
+      }
     }
   }
   return false;
@@ -1013,63 +1378,101 @@ export function curriculumUnitsNeedTranslation(
 
 /**
  * Translates curriculum unit/lesson/subject titles strictly for display without mutating DB records or IDs.
- * Always keeps native Kinyarwanda curriculum entries verbatim in rw and localizes assessments without API calls.
+ * Always keeps native Kinyarwanda entries verbatim in rw and native French entries verbatim in fr.
+ * Uses chunked requests and progressive updates so large curricula never hit HTTP 413.
  */
 export async function translateCurriculumDisplayMap(
   units: CurriculumUnit[],
   targetLanguage: LessonPlanLanguage,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options: TranslateCurriculumOptions = {}
 ): Promise<TranslatedCurriculumDisplay> {
+  const { includeLessons = true, prioritizeUnitId, onProgress } = options;
   const display = buildNativeCurriculumDisplayMap(units, targetLanguage);
 
   if (units.length === 0 || targetLanguage === 'en') {
     return display;
   }
 
-  const segments: TranslationSegment[] = [];
+  const orderedUnits = prioritizeUnitId
+    ? [
+        ...units.filter((u) => u.id === prioritizeUnitId),
+        ...units.filter((u) => u.id !== prioritizeUnitId)
+      ]
+    : units;
+
+  const unitSegments: TranslationSegment[] = [];
+  const lessonSegments: TranslationSegment[] = [];
   const seenSubjects = new Set<string>();
 
-  for (const u of units) {
-    const isKinyarwandaCurriculum = u.subject.trim().toLowerCase().includes('ikinyarwanda');
-    if (isKinyarwandaCurriculum && targetLanguage === 'rw') {
+  for (const u of orderedUnits) {
+    if (isUnitNativeForLanguage(u, targetLanguage)) {
       continue;
     }
     if (u.unitTitle && !isNonTranslatableText(u.unitTitle)) {
-      segments.push({ key: `unit.${u.id}`, text: u.unitTitle });
+      unitSegments.push({ key: `unit.${u.id}`, text: u.unitTitle });
     }
-    if (!isKinyarwandaCurriculum && u.subject && !seenSubjects.has(u.subject) && !isNonTranslatableText(u.subject)) {
+    const isKinyarwandaCurriculum = u.subject.trim().toLowerCase().includes('ikinyarwanda');
+    if (
+      !isKinyarwandaCurriculum &&
+      u.subject &&
+      !seenSubjects.has(u.subject) &&
+      !isNonTranslatableText(u.subject) &&
+      localizeSubjectLabel(u.subject, targetLanguage) === u.subject
+    ) {
       seenSubjects.add(u.subject);
-      segments.push({ key: `subj.${u.subject}`, text: u.subject });
+      unitSegments.push({ key: `subj.${u.subject}`, text: u.subject });
     }
-    for (const l of u.lessons) {
-      if (l.lessonTitle.trim().toLowerCase() === 'end of unit assessment') {
-        continue;
-      }
-      if (l.lessonTitle && !isNonTranslatableText(l.lessonTitle)) {
-        segments.push({ key: `lesson.${l.id}`, text: l.lessonTitle });
+    if (includeLessons) {
+      for (const l of u.lessons) {
+        if (l.lessonTitle.trim().toLowerCase() === 'end of unit assessment') {
+          continue;
+        }
+        if (l.lessonTitle && !isNonTranslatableText(l.lessonTitle)) {
+          lessonSegments.push({ key: `lesson.${l.id}`, text: l.lessonTitle });
+        }
       }
     }
   }
 
+  const segments = [...unitSegments, ...lessonSegments];
   if (segments.length === 0) {
     return display;
   }
 
-  const { translations } = await translateTextSegments(segments, targetLanguage, 'auto', signal);
-
-  for (const u of units) {
-    if (translations[`unit.${u.id}`]) {
-      display.units[u.id] = translations[`unit.${u.id}`];
-    }
-    if (translations[`subj.${u.subject}`]) {
-      display.subjects[u.subject] = translations[`subj.${u.subject}`];
-    }
-    for (const l of u.lessons) {
-      if (translations[`lesson.${l.id}`]) {
-        display.lessons[l.id] = translations[`lesson.${l.id}`];
+  const applyUpdates = (map: Record<string, string>) => {
+    for (const u of orderedUnits) {
+      if (map[`unit.${u.id}`]) {
+        display.units[u.id] = map[`unit.${u.id}`];
+      }
+      if (map[`subj.${u.subject}`]) {
+        display.subjects[u.subject] = map[`subj.${u.subject}`];
+      }
+      for (const l of u.lessons) {
+        if (map[`lesson.${l.id}`]) {
+          display.lessons[l.id] = map[`lesson.${l.id}`];
+        }
       }
     }
-  }
+  };
 
+  const { translations } = await translateTextSegments(
+    segments,
+    targetLanguage,
+    'auto',
+    signal,
+    onProgress
+      ? (partial) => {
+          applyUpdates(partial);
+          onProgress({
+            units: { ...display.units },
+            lessons: { ...display.lessons },
+            subjects: { ...display.subjects }
+          });
+        }
+      : undefined
+  );
+
+  applyUpdates(translations);
   return display;
 }

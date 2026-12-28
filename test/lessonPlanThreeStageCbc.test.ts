@@ -4,31 +4,53 @@
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { unzipSync, strFromU8 } from 'fflate';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
+  SPECIAL_NEEDS_CATEGORIES,
   buildP4EnglishCurriculumUnits,
   createEmptyLessonPlan,
+  formatSpecialNeedsSelections,
   generateCbcLessonPlanOutline,
+  getFixedStageLabel,
   normalizeLessonPlanStages,
+  normalizeSpecialNeedsCount,
+  normalizeSpecialNeedsSelections,
+  parseSpecialNeedsFromText,
+  resolveSpecialNeedsDisplayText,
+  saveLessonPlanLocal,
+  getSavedLessonPlans,
   type LessonPlan
 } from '../src/services/lessonPlanStorageService';
 import {
   DEFAULT_CBC_LIBRARY_ITEMS,
   formatAutomaticCbcColumn,
+  formatAutomaticCbcForStage,
   selectAutomaticCbcContent
 } from '../src/services/cbcCompetencesService';
 import {
   buildLessonPlanWordBytes,
-  buildMultiCopyPrintHtml
+  buildMultiCopyPrintHtml,
+  getLessonPlanLabels
 } from '../src/services/lessonPlanExportService';
 import {
+  LESSON_PLAN_LANGUAGE_OPTIONS,
   extractTranslatablePlanSegments,
-  getStandardStageName
+  getLessonPlanUiStrings,
+  getStandardStageName,
+  localizeAssessmentLabel,
+  localizeTermLabel,
+  localizeUnitCode
 } from '../src/services/lessonPlanTranslationService';
 import { LessonPlanDocument } from '../src/components/PrintLessonPlanModal';
 import { CreateLessonPlanView } from '../src/views/CreateLessonPlanView';
+import { AuthProvider } from '../src/context/AuthContext';
 import {
   applyCbcDisplayModeToTemplate,
-  createDefaultLessonPlanTemplate
+  createDefaultLessonPlanTemplate,
+  detectLessonVenueLanguage,
+  getLessonVenueFieldLabel,
+  getLessonVenueOptions
 } from '../src/services/lessonPlanTemplateService';
 
 function assert(name: string, condition: boolean, detail?: string) {
@@ -346,15 +368,20 @@ async function run() {
     tables.length === 4 && activitiesBodyRows === 3
   );
 
-  // 8. CreateLessonPlanView SSR check (no Add/Remove Stage buttons, no manual CBC textarea, per_stage bordered cells)
+  // 8. CreateLessonPlanView SSR check (wrapped in AuthProvider as non-admin Teacher)
   const editorHtml = renderToStaticMarkup(
-    React.createElement(CreateLessonPlanView, {
-      initialPlan: m5,
-      onSavePlan: async () => ({ success: true }),
-      onPrintPreview: () => {},
-      onCancelOrNew: () => {}
-    })
+    React.createElement(
+      AuthProvider,
+      null,
+      React.createElement(CreateLessonPlanView, {
+        initialPlan: m5,
+        onSavePlan: async () => ({ success: true }),
+        onPrintPreview: () => {},
+        onCancelOrNew: () => {}
+      })
+    )
   );
+  const editorSrc = fs.readFileSync(path.resolve('src/views/CreateLessonPlanView.tsx'), 'utf8');
   assert(
     'CreateLessonPlanView hides Timing, Description & Generic Competences from teacher form while preserving 3 fixed stages, legacy archive notice, NO Add Stage button, and NO manual CBC textarea',
     !editorHtml.includes('data-testid="desktop-editor-auto-cbc-stage-cell"') &&
@@ -374,6 +401,22 @@ async function run() {
       !editorHtml.includes('+ Add Another Stage') &&
       !editorHtml.includes('Remove Stage') &&
       !editorHtml.includes('competencesPlaceholder')
+  );
+  const adminSrc = fs.readFileSync(path.resolve('src/views/AdminDashboardView.tsx'), 'utf8');
+  const createViewBody = editorSrc.slice(
+    editorSrc.indexOf('export const CreateLessonPlanView'),
+    editorSrc.indexOf('export const GeneralActivitiesBankPanel')
+  );
+  assert(
+    'Teacher Lesson Plan Form completely excludes Activities Bank, Save Plan Steps to Bank, and Auto-Number while hosting them exclusively in AdminDashboardView',
+    !editorHtml.includes('General Teaching and Learning Activities Bank') &&
+      !editorHtml.includes('bank-save-from-plan-btn') &&
+      !editorHtml.includes('auto-number-activities-btn') &&
+      !editorHtml.includes('Auto-Number (1, 2, 3...)') &&
+      !createViewBody.includes('<GeneralActivitiesBankPanel') &&
+      !createViewBody.includes('auto-number-activities-btn') &&
+      adminSrc.includes('admin-tab-activities-bank') &&
+      adminSrc.includes('<GeneralActivitiesBankPanel')
   );
 
   // 9. Word (.docx) single & multi-copy (×5) verification with real w:vMerge XML
@@ -461,8 +504,411 @@ async function run() {
     p4Units.length === 10 && p4Units[0].unitTitle === 'OUR SCHOOL'
   );
 
+  // 12. Full Kiswahili ('sw') multilingual integration verification + EN/RW/FR regression checks
+  const langCodes = LESSON_PLAN_LANGUAGE_OPTIONS.map((o) => o.code);
+  assert(
+    'Language selector includes EN, RW, FR, and Kiswahili (sw)',
+    langCodes.includes('en') &&
+      langCodes.includes('rw') &&
+      langCodes.includes('fr') &&
+      langCodes.includes('sw') &&
+      LESSON_PLAN_LANGUAGE_OPTIONS.some((o) => o.code === 'sw' && o.label === 'Kiswahili')
+  );
+
+  const swUi = getLessonPlanUiStrings('sw');
+  assert(
+    'Kiswahili UI strings, stage labels, term, unit, and assessment helpers work cleanly',
+    swUi.generateButton === 'Tengeneza' &&
+      swUi.downloadPdfBtn === 'Pakua PDF' &&
+      getFixedStageLabel('introduction', 'sw') === 'Utangulizi' &&
+      getFixedStageLabel('development', 'sw') === 'Uendelezaji' &&
+      getFixedStageLabel('conclusion', 'sw') === 'Hitimisho' &&
+      localizeTermLabel('Term 2', 'sw') === 'Muhula wa 2' &&
+      localizeUnitCode('Unit 3', 'sw') === 'Mada ya 3' &&
+      localizeAssessmentLabel('sw') === 'Tathmini ya mwisho wa mada' &&
+      getStandardStageName('dev', 'rw') === 'Isomo nyirizina' &&
+      getStandardStageName('dev', 'fr') === 'Développement'
+  );
+
+  const swVenueLang = detectLessonVenueLanguage('Kiswahili', 'en');
+  const swVenueOpts = getLessonVenueOptions(swVenueLang);
+  assert(
+    'Kiswahili lesson venue label and 4 predefined options are in Kiswahili only',
+    swVenueLang === 'sw' &&
+      getLessonVenueFieldLabel('Kiswahili', 'en') === 'Mahali pa Somo' &&
+      swVenueOpts.length === 4 &&
+      swVenueOpts[0] === 'Darasani' &&
+      swVenueOpts[1] === 'Uwanja wa shule' &&
+      swVenueOpts[2] === 'Bustani ya shule' &&
+      swVenueOpts[3] === 'Maktaba ya shule'
+  );
+
+  const swOutline = generateCbcLessonPlanOutline({
+    subject: 'Kiswahili',
+    classGrade: 'S1',
+    unitTopic: 'Mawasiliano',
+    lessonTitle: 'Kusoma na ufahamu',
+    duration: '40 min',
+    term: 'Term 2',
+    language: 'sw'
+  });
+  const swObjectiveLines = (swOutline.learningObjectives || '').split('\n').filter((l) => l.trim());
+  const swDevTeacherCount = (swOutline.stages?.[1]?.teacherActivities || '')
+    .split('\n')
+    .filter((l) => /^\d+\.\s+/.test(l.trim())).length;
+  const swDevLearnerCount = (swOutline.stages?.[1]?.learnerActivities || '')
+    .split('\n')
+    .filter((l) => /^\d+\.\s+/.test(l.trim())).length;
+  assert(
+    'generateCbcLessonPlanOutline in Kiswahili produces unnumbered objectives, 8/8 Development activities, and Kiswahili stage names',
+    swObjectiveLines.length === 3 &&
+      swObjectiveLines.every((l) => !/^\s*\d+[.)]/.test(l)) &&
+      swObjectiveLines.every((l) => l.includes('Wanafunzi wataweza')) &&
+      swDevTeacherCount >= 8 &&
+      swDevLearnerCount >= 8 &&
+      swOutline.stages?.[0]?.stageName === 'Utangulizi' &&
+      swOutline.stages?.[1]?.stageName === 'Uendelezaji' &&
+      swOutline.stages?.[2]?.stageName === 'Hitimisho'
+  );
+
+  const swPlan: LessonPlan = normalizeLessonPlanStages({
+    ...createEmptyLessonPlan(),
+    id: 'sw-test-plan',
+    schoolName: 'GS KIGALI',
+    teacherName: 'Mwalimu Amina',
+    subject: 'Kiswahili',
+    classGrade: 'S1A',
+    term: 'Term 2',
+    unitNo: '1',
+    lessonNo: '1',
+    duration: '40 min',
+    numberOfLearners: '36',
+    numberOfBoys: '17',
+    numberOfGirls: '19',
+    lessonLocation: 'Darasani',
+    language: 'sw',
+    ...swOutline
+  });
+  assert(
+    'normalizeLessonPlanStages preserves saved language: "sw" and Swahili stage names',
+    swPlan.language === 'sw' &&
+      swPlan.stages[0].stageName === 'Utangulizi' &&
+      swPlan.stages[1].stageName === 'Uendelezaji' &&
+      swPlan.stages[2].stageName === 'Hitimisho'
+  );
+
+  const swCbc = formatAutomaticCbcColumn(swPlan, 'sw');
+  const swCbcStage = formatAutomaticCbcForStage(swPlan, 'development', 'sw');
+  assert(
+    'Automatic CBC column and stage formatters render Kiswahili headings and entries',
+    swCbc.genericHeading === 'a) Umahiri wa Jumla:' &&
+      swCbc.crossCuttingHeading === 'b) Masuala Mtambuka:' &&
+      swCbcStage.genericHeading === 'a) Umahiri wa Jumla:' &&
+      swCbcStage.genericEntries.length > 0 &&
+      swCbcStage.genericEntries.every((e) => e.title.length > 0 && e.explanation.length > 0)
+  );
+
+  const swLabels = getLessonPlanLabels('sw');
+  const swDocHtml = renderToStaticMarkup(
+    React.createElement(LessonPlanDocument, {
+      plan: swPlan,
+      langMode: 'sw',
+      schoolName: 'GS KIGALI',
+      teacherName: 'Mwalimu Amina',
+      previewResponsive: true,
+      template: defaultTemplate
+    })
+  );
+  const swDesktopHtml = renderToStaticMarkup(
+    React.createElement(LessonPlanDocument, {
+      plan: swPlan,
+      langMode: 'sw',
+      schoolName: 'GS KIGALI',
+      teacherName: 'Mwalimu Amina',
+      previewResponsive: false,
+      template: defaultTemplate
+    })
+  );
+  const swPrintHtml = await buildMultiCopyPrintHtml({
+    elementHtml: swDesktopHtml,
+    title: 'Mpango wa Somo Test',
+    orientation: 'portrait',
+    htmlLang: 'sw',
+    copies: 1,
+    copyHeaderTemplate: swUi.copyHeaderLabel
+  });
+  const swDocxBytes = await buildLessonPlanWordBytes(swPlan, 'Mwalimu Amina', 'GS KIGALI', 'sw', {
+    copies: 1,
+    template: defaultTemplate
+  });
+  const swDocxXml = strFromU8(unzipSync(swDocxBytes)['word/document.xml']);
+  assert(
+    'Kiswahili exports render correctly in Preview, Print HTML, and Word (.docx) without reintroducing Education Level',
+    swLabels.docTitle === 'MPANGO WA SOMO' &&
+      swDocHtml.includes('MPANGO WA SOMO') &&
+      swDocHtml.includes('Mahali pa Somo') &&
+      swDocHtml.includes('Darasani') &&
+      swDocHtml.includes('Shughuli za Mwalimu') &&
+      swDocHtml.includes('Shughuli za Wanafunzi') &&
+      swDocHtml.includes('Tathmini ya Mwalimu') &&
+      swDocHtml.includes('Utangulizi') &&
+      swDocHtml.includes('Uendelezaji') &&
+      swDocHtml.includes('Hitimisho') &&
+      swPrintHtml.includes('<html lang="sw">') &&
+      swPrintHtml.includes('MPANGO WA SOMO') &&
+      swDocxXml.includes('MPANGO WA SOMO') &&
+      swDocxXml.includes('Shughuli za Mwalimu') &&
+      swDocxXml.includes('Umahiri wa Jumla') &&
+      swDocxXml.includes('Tathmini ya Mwalimu') &&
+      !swDocxXml.includes('Education Level') &&
+      !swDocHtml.includes('Education Level')
+  );
+
+  const swEditorHtml = renderToStaticMarkup(
+    React.createElement(
+      AuthProvider,
+      null,
+      React.createElement(CreateLessonPlanView, {
+        initialPlan: swPlan,
+        onSavePlan: async () => ({ success: true }),
+        onPrintPreview: () => {},
+        onCancelOrNew: () => {}
+      })
+    )
+  );
+  assert(
+    'CreateLessonPlanView renders Kiswahili option, localized labels, and still hides Activities Bank & Auto-Number for teachers',
+    swEditorHtml.includes('Kiswahili') &&
+      swEditorHtml.includes('Mahali pa Somo') &&
+      swEditorHtml.includes('Tengeneza') &&
+      !swEditorHtml.includes('General Teaching and Learning Activities Bank') &&
+      !swEditorHtml.includes('auto-number-activities-btn')
+  );
+
+  const apiSrc = fs.readFileSync(path.resolve('server/lessonTranslationApi.ts'), 'utf8');
+  assert(
+    'lessonTranslationApi supports Kiswahili (sw) and PrintLessonPlanModal includes SW button',
+    apiSrc.includes("new Set<string>(['en', 'rw', 'fr', 'sw'])") &&
+      apiSrc.includes("sw: 'Kiswahili (Swahili)'") &&
+      fs.readFileSync(path.resolve('src/components/PrintLessonPlanModal.tsx'), 'utf8').includes("handleLangModeChange('sw')")
+  );
+
+  // 14. Structured Special Educational Needs (5 categories + integer counts >= 1 + export parity)
+  assert(
+    'SPECIAL_NEEDS_CATEGORIES defines the exact 5 categories in canonical order',
+    SPECIAL_NEEDS_CATEGORIES.length === 5 &&
+      SPECIAL_NEEDS_CATEGORIES.map((c) => c.label).join('|') ===
+        'Visual impairment|Hearing impairment|Physical disabilities / mobility difficulties|Intellectual disabilities|Specific learning difficulties'
+  );
+
+  const senSelections = [
+    { categoryId: 'specific_learning_difficulties' as const, count: 3 },
+    { categoryId: 'visual_impairment' as const, count: 2 },
+    { categoryId: 'hearing_impairment' as const, count: 1 }
+  ];
+  const expectedSenSentence =
+    'Visual impairment – 2 learners; Hearing impairment – 1 learner; Specific learning difficulties – 3 learners.';
+  assert(
+    'formatSpecialNeedsSelections produces exact required English sentence with singular/plural and canonical order',
+    formatSpecialNeedsSelections(senSelections) === expectedSenSentence
+  );
+
+  assert(
+    'normalizeSpecialNeedsCount and normalizeSpecialNeedsSelections enforce integers >= 1 and drop invalid/zero/negative entries',
+    normalizeSpecialNeedsCount(0) === null &&
+      normalizeSpecialNeedsCount(-3) === null &&
+      normalizeSpecialNeedsCount('') === null &&
+      normalizeSpecialNeedsCount('abc') === null &&
+      normalizeSpecialNeedsCount(2.9) === 2 &&
+      normalizeSpecialNeedsCount('4') === 4 &&
+      normalizeSpecialNeedsSelections([
+        { categoryId: 'visual_impairment', count: 0 },
+        { categoryId: 'hearing_impairment', count: -2 },
+        { categoryId: 'intellectual_disabilities', count: 2.8 },
+        { categoryId: 'intellectual_disabilities', count: 5 }
+      ]).length === 1 &&
+      formatSpecialNeedsSelections([
+        { categoryId: 'visual_impairment', count: 0 },
+        { categoryId: 'hearing_impairment', count: -2 },
+        { categoryId: 'intellectual_disabilities', count: 2.8 },
+        { categoryId: 'intellectual_disabilities', count: 5 }
+      ]) === 'Intellectual disabilities – 5 learners.'
+  );
+
+  const updatedAfterRemove = senSelections.filter((s) => s.categoryId !== 'hearing_impairment');
+  assert(
+    'Removing a category excludes it completely from formatted output; empty selection falls back cleanly',
+    formatSpecialNeedsSelections(updatedAfterRemove) ===
+      'Visual impairment – 2 learners; Specific learning difficulties – 3 learners.' &&
+      formatSpecialNeedsSelections([]) === '' &&
+      resolveSpecialNeedsDisplayText({ specialNeedsCategories: [], specialNeedsLearners: '' }) === '' &&
+      resolveSpecialNeedsDisplayText({
+        specialNeedsCategories: [],
+        specialNeedsLearners: 'Legacy custom note: 2 learners seated in front.'
+      }) === 'Legacy custom note: 2 learners seated in front.'
+  );
+
+  // Parse round-trip
+  const parsedSen = parseSpecialNeedsFromText(expectedSenSentence);
+  assert(
+    'parseSpecialNeedsFromText restores structured selections accurately from formatted sentence',
+    parsedSen.length === 3 &&
+      parsedSen[0].categoryId === 'visual_impairment' &&
+      parsedSen[0].count === 2 &&
+      parsedSen[1].categoryId === 'hearing_impairment' &&
+      parsedSen[1].count === 1 &&
+      parsedSen[2].categoryId === 'specific_learning_difficulties' &&
+      parsedSen[2].count === 3
+  );
+
+  // Save & Reload persistence using temporary localStorage polyfill
+  const memMap = new Map<string, string>();
+  const origLocalStorage = (globalThis as any).localStorage;
+  (globalThis as any).localStorage = {
+    getItem: (k: string) => (memMap.has(k) ? memMap.get(k)! : null),
+    setItem: (k: string, v: string) => memMap.set(k, v),
+    removeItem: (k: string) => memMap.delete(k)
+  };
+  try {
+    const senTestUid = 'sen-test-teacher';
+    const senPlan: LessonPlan = {
+      ...richPlan,
+      id: 'sen-test-plan-1',
+      ownerUid: senTestUid,
+      specialNeedsCategories: normalizeSpecialNeedsSelections(senSelections),
+      specialNeedsLearners: formatSpecialNeedsSelections(senSelections)
+    };
+    const saveRes = saveLessonPlanLocal(senPlan, senTestUid);
+    const reloadedPlan = getSavedLessonPlans(senTestUid).find((p) => p.id === 'sen-test-plan-1');
+    assert(
+      'Saving and reloading a LessonPlan preserves structured specialNeedsCategories and formatted text',
+      saveRes.success &&
+        Boolean(reloadedPlan) &&
+        reloadedPlan!.specialNeedsCategories?.length === 3 &&
+        reloadedPlan!.specialNeedsLearners === expectedSenSentence &&
+        resolveSpecialNeedsDisplayText(reloadedPlan!) === expectedSenSentence
+    );
+
+    // Modify count on reopen & re-save
+    const editedPlan: LessonPlan = {
+      ...reloadedPlan!,
+      specialNeedsCategories: [
+        { categoryId: 'visual_impairment', count: 4 },
+        { categoryId: 'physical_mobility', count: 1 }
+      ],
+      specialNeedsLearners: formatSpecialNeedsSelections([
+        { categoryId: 'visual_impairment', count: 4 },
+        { categoryId: 'physical_mobility', count: 1 }
+      ])
+    };
+    saveLessonPlanLocal(editedPlan, senTestUid);
+    const reloadedEdited = getSavedLessonPlans(senTestUid).find((p) => p.id === 'sen-test-plan-1');
+    assert(
+      'Updating counts and categories after reopen persists cleanly on re-save',
+      reloadedEdited!.specialNeedsCategories?.length === 2 &&
+        resolveSpecialNeedsDisplayText(reloadedEdited!) ===
+          'Visual impairment – 4 learners; Physical disabilities / mobility difficulties – 1 learner.'
+    );
+  } finally {
+    if (origLocalStorage === undefined) {
+      delete (globalThis as any).localStorage;
+    } else {
+      (globalThis as any).localStorage = origLocalStorage;
+    }
+  }
+
+  // CreateLessonPlanView UI test: shows all 5 categories, count input ONLY for selected categories, formatted preview
+  const senPlanForUi: LessonPlan = {
+    ...richPlan,
+    specialNeedsCategories: normalizeSpecialNeedsSelections(senSelections),
+    specialNeedsLearners: '' // verify resolveSpecialNeedsDisplayText works even if legacy string is blank
+  };
+  const senEditorHtml = renderToStaticMarkup(
+    React.createElement(
+      AuthProvider,
+      null,
+      React.createElement(CreateLessonPlanView, {
+        initialPlan: senPlanForUi,
+        onSavePlan: async () => ({ success: true }),
+        onPrintPreview: () => {},
+        onCancelOrNew: () => {}
+      })
+    )
+  );
+  assert(
+    'CreateLessonPlanView renders all 5 SEN checkboxes, shows learner count inputs ONLY for checked categories, and previews exact sentence',
+    senEditorHtml.includes('data-testid="sen-categories-selector"') &&
+      senEditorHtml.includes('data-testid="sen-checkbox-visual_impairment"') &&
+      senEditorHtml.includes('data-testid="sen-checkbox-hearing_impairment"') &&
+      senEditorHtml.includes('data-testid="sen-checkbox-physical_mobility"') &&
+      senEditorHtml.includes('data-testid="sen-checkbox-intellectual_disabilities"') &&
+      senEditorHtml.includes('data-testid="sen-checkbox-specific_learning_difficulties"') &&
+      senEditorHtml.includes('data-testid="sen-count-visual_impairment"') &&
+      senEditorHtml.includes('data-testid="sen-count-hearing_impairment"') &&
+      senEditorHtml.includes('data-testid="sen-count-specific_learning_difficulties"') &&
+      !senEditorHtml.includes('data-testid="sen-count-physical_mobility"') &&
+      !senEditorHtml.includes('data-testid="sen-count-intellectual_disabilities"') &&
+      senEditorHtml.includes(expectedSenSentence)
+  );
+
+  // Preview, Print HTML & Word (.docx) export parity (unselected categories must NEVER appear)
+  const senPreviewHtml = renderToStaticMarkup(
+    React.createElement(LessonPlanDocument, {
+      plan: senPlanForUi,
+      langMode: 'en',
+      schoolName: senPlanForUi.schoolName,
+      teacherName: senPlanForUi.teacherName,
+      template: defaultTemplate
+    })
+  );
+  const senPrintHtml = await buildMultiCopyPrintHtml({
+    elementHtml: senPreviewHtml,
+    title: 'SEN Test Print',
+    orientation: 'portrait',
+    htmlLang: 'en',
+    copies: 1,
+    copyHeaderTemplate: 'Copy {current} of {total}'
+  });
+  const senDocxBytes = await buildLessonPlanWordBytes(
+    senPlanForUi,
+    senPlanForUi.teacherName,
+    senPlanForUi.schoolName,
+    'en',
+    { copies: 1, template: defaultTemplate }
+  );
+  const senDocxXml = strFromU8(unzipSync(senDocxBytes)['word/document.xml']);
+  assert(
+    'Final Document Preview, Print HTML & Word (.docx) show exact SEN sentence and omit unselected categories',
+    senPreviewHtml.includes(expectedSenSentence) &&
+      !senPreviewHtml.includes('Physical disabilities / mobility difficulties') &&
+      !senPreviewHtml.includes('Intellectual disabilities') &&
+      senPrintHtml.includes(expectedSenSentence) &&
+      senDocxXml.includes(expectedSenSentence) &&
+      !senDocxXml.includes('Physical disabilities / mobility difficulties') &&
+      !senDocxXml.includes('Intellectual disabilities')
+  );
+
+  // Blank SEN plan shows standard empty marker and zero categories
+  const emptySenPreviewHtml = renderToStaticMarkup(
+    React.createElement(LessonPlanDocument, {
+      plan: { ...richPlan, specialNeedsCategories: [], specialNeedsLearners: '' },
+      langMode: 'en',
+      schoolName: richPlan.schoolName,
+      teacherName: richPlan.teacherName,
+      template: defaultTemplate
+    })
+  );
+  assert(
+    'Final Lesson Plan with no selected SEN category shows none of the 5 category names',
+    !emptySenPreviewHtml.includes('Visual impairment') &&
+      !emptySenPreviewHtml.includes('Hearing impairment') &&
+      !emptySenPreviewHtml.includes('Physical disabilities / mobility difficulties') &&
+      !emptySenPreviewHtml.includes('Intellectual disabilities') &&
+      !emptySenPreviewHtml.includes('Specific learning difficulties')
+  );
+
   console.log('===========================================================');
-  console.log('ALL THREE-STAGE + AUTOMATIC CBC TESTS PASSED!');
+  console.log('ALL THREE-STAGE + AUTOMATIC CBC + KISWAHILI + SEN TESTS PASSED!');
   console.log('===========================================================');
 }
 

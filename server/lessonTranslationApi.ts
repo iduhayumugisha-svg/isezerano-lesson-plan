@@ -4,7 +4,7 @@ import express from 'express';
 import type { Express, Request, Response } from 'express';
 import { GoogleGenAI } from '@google/genai';
 
-export type SupportedLessonLanguage = 'en' | 'rw' | 'fr';
+export type SupportedLessonLanguage = 'en' | 'rw' | 'fr' | 'sw';
 
 export interface TranslationSegmentInput {
   key: string;
@@ -30,21 +30,24 @@ export interface LessonTranslationApiOptions {
 const LANGUAGE_NAMES: Record<SupportedLessonLanguage, string> = {
   en: 'English',
   rw: 'Kinyarwanda (Ikinyarwanda)',
-  fr: 'French (Français)'
+  fr: 'French (Français)',
+  sw: 'Kiswahili (Swahili)'
 };
 
-const VALID_LANGS = new Set<string>(['en', 'rw', 'fr']);
+const VALID_LANGS = new Set<string>(['en', 'rw', 'fr', 'sw']);
 const MAX_SEGMENTS = 160;
 const MAX_KEY_LENGTH = 120;
 const MAX_SEGMENT_CHARS = 10_000;
 const MAX_TOTAL_CHARS = 60_000;
-const BATCH_MAX_ITEMS = 35;
-const BATCH_MAX_CHARS = 12_000;
-const CACHE_MAX_ENTRIES = 1_500;
-const CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+const BATCH_MAX_ITEMS = 30;
+const BATCH_MAX_CHARS = 10_000;
+const CACHE_MAX_ENTRIES = 3_000;
+const CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const RATE_LIMIT_WINDOW_MS = 60_000;
-const RATE_LIMIT_MAX_REQUESTS = 40;
-const TRANSLATION_MODEL = 'gemini-helium';
+const RATE_LIMIT_MAX_REQUESTS = 120;
+const UPSTREAM_BATCH_TIMEOUT_MS = 45_000;
+const TRANSLATION_MODEL = 'gemini-3.5-flash-lite';
+const FALLBACK_TRANSLATION_MODEL = 'gemini-helium';
 
 interface CacheEntry {
   value: string;
@@ -132,15 +135,17 @@ function buildSystemInstruction(
   const targetName = LANGUAGE_NAMES[targetLanguage];
   const sourceClause =
     sourceLanguage === 'auto'
-      ? 'Automatically detect the source language of each segment (commonly English, Kinyarwanda, or French).'
-      : `The source content is primarily in ${LANGUAGE_NAMES[sourceLanguage]}, though individual terms may be in English, Kinyarwanda, or French.`;
+      ? 'Automatically detect the source language of each segment (commonly English, Kinyarwanda, French, or Kiswahili).'
+      : `The source content is primarily in ${LANGUAGE_NAMES[sourceLanguage]}, though individual terms may be in English, Kinyarwanda, French, or Kiswahili.`;
 
   const extraGlossary =
     targetLanguage === 'rw'
       ? 'Use natural, accurate Rwandan educational Kinyarwanda consistent with REB/MINEDUC Competence-Based Curriculum (CBC) terminology (e.g., Unit competence -> "Ubushobozi bw\'ingenzi bugamijwe ku mutwe", Instructional Objectives -> "Intego z\'isomo", Teacher\'s activities -> "Ibikorwa by\'umwarimu", Learner\'s activities -> "Ibikorwa by\'umunyeshuri", Generic competences -> "Ubushobozi rusange", Cross-cutting issues -> "Insanganyamatsiko zambukiranya amasomo", Self-evaluation -> "Isuzuma mwarimu yikora", End of unit assessment -> "Isuzuma ry\'umusozo w\'umutwe", Introduction -> "Intangiriro", Lesson Development -> "Isomo nyirizina", Conclusion -> "Umusuzo").'
       : targetLanguage === 'fr'
         ? 'Use accurate, natural academic French consistent with Rwanda REB/MINEDUC Competence-Based Curriculum (CBC) terminology (e.g., Key Unit Competence -> "Compétence clé de l\'unité", Instructional Objectives -> "Objectifs pédagogiques", Teacher\'s activities -> "Activités de l\'enseignant", Learner\'s activities -> "Activités de l\'apprenant", Generic competences -> "Compétences génériques", Cross-cutting issues -> "Thèmes transversaux", Self-evaluation -> "Auto-évaluation de l\'enseignant", End of unit assessment -> "Évaluation de fin d\'unité").'
-        : 'Use clear, natural, accurate educational English consistent with Rwanda REB/MINEDUC Competence-Based Curriculum (CBC) terminology.';
+        : targetLanguage === 'sw'
+          ? 'Use natural, accurate educational Kiswahili consistent with Rwanda REB/MINEDUC Competence-Based Curriculum (CBC) terminology (e.g., Key Unit Competence -> "Umahiri Mkuu wa Mada", Instructional Objectives -> "Malengo ya Somo", Teacher\'s activities -> "Shughuli za Mwalimu", Learner\'s activities -> "Shughuli za Wanafunzi", Generic competences -> "Umahiri wa Jumla", Cross-Cutting Issues -> "Masuala Mtambuka", Self-evaluation -> "Tathmini ya Mwalimu", End of unit assessment -> "Tathmini ya mwisho wa mada", Introduction -> "Utangulizi", Development -> "Uendelezaji", Conclusion -> "Hitimisho").'
+          : 'Use clear, natural, accurate educational English consistent with Rwanda REB/MINEDUC Competence-Based Curriculum (CBC) terminology.';
 
   return [
     `You are an expert educational translator specializing in Rwanda's Competence-Based Curriculum (CBC).`,
@@ -223,12 +228,17 @@ function formatTranslationError(err: unknown): { status: number; message: string
   };
 }
 
+function isDailyQuotaError(err: unknown): boolean {
+  const msg = String(err || '');
+  return /per day|daily|requests per day|retry in \d+h/i.test(msg);
+}
+
 async function translateBatchWithGemini(
   ai: GoogleGenAI,
   segments: TranslationSegmentInput[],
   targetLanguage: SupportedLessonLanguage,
   sourceLanguage: SupportedLessonLanguage | 'auto'
-): Promise<Record<string, string>> {
+): Promise<{ result: Record<string, string>; model: string }> {
   const payload = JSON.stringify({
     targetLanguage: LANGUAGE_NAMES[targetLanguage],
     items: segments.map((s) => ({ key: s.key, text: s.text }))
@@ -236,79 +246,108 @@ async function translateBatchWithGemini(
 
   const systemInstruction = buildSystemInstruction(targetLanguage, sourceLanguage);
 
+  const modelsToTry = [TRANSLATION_MODEL, FALLBACK_TRANSLATION_MODEL];
   let lastError: unknown = null;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const interaction = await ai.interactions.create({
-        model: TRANSLATION_MODEL,
-        input: payload,
-        system_instruction: systemInstruction,
-        generation_config: {
-          thinking_level: 'minimal'
-        },
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-          schema: {
-            type: 'object',
-            properties: {
-              translations: {
-                type: 'array',
-                items: {
-                  type: 'object',
-                  properties: {
-                    key: { type: 'string', description: 'Exact key copied from input item.' },
-                    text: { type: 'string', description: 'Complete translated text preserving formatting.' }
-                  },
-                  required: ['key', 'text']
-                }
+
+  for (const model of modelsToTry) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        let timeoutId: ReturnType<typeof setTimeout> | undefined;
+        const interaction = await Promise.race([
+          ai.interactions.create({
+            model,
+            input: payload,
+            system_instruction: systemInstruction,
+            generation_config: {
+              thinking_level: 'minimal'
+            },
+            response_format: {
+              type: 'text',
+              mime_type: 'application/json',
+              schema: {
+                type: 'object',
+                properties: {
+                  translations: {
+                    type: 'array',
+                    items: {
+                      type: 'object',
+                      properties: {
+                        key: { type: 'string', description: 'Exact key copied from input item.' },
+                        text: { type: 'string', description: 'Complete translated text preserving formatting.' }
+                      },
+                      required: ['key', 'text']
+                    }
+                  }
+                },
+                required: ['translations']
               }
             },
-            required: ['translations']
-          }
-        },
-        store: false
-      });
+            store: false
+          }),
+          new Promise<never>((_, reject) => {
+            timeoutId = setTimeout(
+              () => reject(new Error(`Translation request timed out after ${Math.round(UPSTREAM_BATCH_TIMEOUT_MS / 1000)} seconds.`)),
+              UPSTREAM_BATCH_TIMEOUT_MS
+            );
+          })
+        ]).finally(() => {
+          if (timeoutId) clearTimeout(timeoutId);
+        });
 
-      const rawJson = interaction.output_text?.trim();
-      if (!rawJson) {
-        throw new Error('Translation model returned an empty response.');
-      }
-
-      let parsed: { translations?: Array<{ key?: unknown; text?: unknown }> };
-      try {
-        parsed = JSON.parse(rawJson);
-      } catch {
-        throw new Error('Translation model returned malformed JSON.');
-      }
-
-      if (!parsed || !Array.isArray(parsed.translations)) {
-        throw new Error('Translation response missing translations array.');
-      }
-
-      const result: Record<string, string> = {};
-      for (const entry of parsed.translations) {
-        if (entry && typeof entry.key === 'string' && typeof entry.text === 'string') {
-          result[entry.key] = entry.text;
+        const rawJson = interaction.output_text?.trim();
+        if (!rawJson) {
+          throw new Error('Translation model returned an empty response.');
         }
-      }
 
-      const missingKeys = segments.filter((s) => typeof result[s.key] !== 'string');
-      if (missingKeys.length > 0) {
-        throw new Error(`Translation response missing ${missingKeys.length} segment(s).`);
-      }
+        let parsed: { translations?: Array<{ key?: unknown; text?: unknown }> };
+        try {
+          parsed = JSON.parse(rawJson);
+        } catch {
+          throw new Error('Translation model returned malformed JSON.');
+        }
 
-      return result;
-    } catch (err) {
-      lastError = err;
-      const status = extractStatusCode(err);
-      const isRetryable =
-        attempt === 0 &&
-        (status === 429 || status >= 500 || /timeout|empty response|malformed JSON|missing/i.test(String(err)));
-      if (!isRetryable) {
+        if (!parsed || !Array.isArray(parsed.translations)) {
+          throw new Error('Translation response missing translations array.');
+        }
+
+        const result: Record<string, string> = {};
+        for (const entry of parsed.translations) {
+          if (entry && typeof entry.key === 'string' && typeof entry.text === 'string') {
+            result[entry.key] = entry.text;
+          }
+        }
+
+        const missingKeys = segments.filter((s) => typeof result[s.key] !== 'string');
+        if (missingKeys.length > 0) {
+          throw new Error(`Translation response missing ${missingKeys.length} segment(s).`);
+        }
+
+        return { result, model };
+      } catch (err) {
+        lastError = err;
+        const status = extractStatusCode(err);
+        const dailyQuota = isDailyQuotaError(err);
+        const isAuthError = status === 401 || status === 403 || /API_KEY_INVALID|PERMISSION_DENIED/i.test(String(err));
+        if (isAuthError) {
+          throw err;
+        }
+        const canRetrySameModel =
+          attempt === 0 &&
+          !dailyQuota &&
+          (status === 429 || status >= 500 || /timeout|empty response|malformed JSON|missing/i.test(String(err)));
+        if (canRetrySameModel) {
+          await new Promise((resolve) => setTimeout(resolve, 600));
+          continue;
+        }
+        // Only fall back to secondary model if primary hit quota/404/5xx/timeout
+        const canFallbackModel =
+          model === TRANSLATION_MODEL &&
+          (status === 429 || status === 404 || status >= 500 || /RESOURCE_EXHAUSTED|NOT_FOUND|timeout|empty response|malformed JSON|missing/i.test(String(err)));
+        if (canFallbackModel) {
+          break;
+        }
         throw err;
       }
-      await new Promise((resolve) => setTimeout(resolve, 600));
     }
   }
 
@@ -331,7 +370,7 @@ function validateAndNormalizeBody(body: unknown): {
     return {
       ok: false,
       status: 400,
-      error: 'targetLanguage must be one of "en", "rw", or "fr".'
+      error: 'targetLanguage must be one of "en", "rw", "fr", or "sw".'
     };
   }
 
@@ -344,7 +383,7 @@ function validateAndNormalizeBody(body: unknown): {
       return {
         ok: false,
         status: 400,
-        error: 'sourceLanguage must be "auto", "en", "rw", or "fr".'
+        error: 'sourceLanguage must be "auto", "en", "rw", "fr", or "sw".'
       };
     }
     sourceLanguage = record.sourceLanguage as SupportedLessonLanguage | 'auto';
@@ -492,17 +531,26 @@ export function mountLessonTranslationApi(
       ? null
       : new GoogleGenAI({
           apiKey,
-          httpOptions: { headers: { 'User-Agent': 'aistudio-build' } }
+          httpOptions: {
+            retryOptions: { attempts: 1 },
+            headers: { 'User-Agent': 'aistudio-build' }
+          }
         });
 
     try {
       const batches = chunkSegments(pending);
       let translatedCount = 0;
+      let usedModel = options.translateBatchFn ? 'custom' : TRANSLATION_MODEL;
 
       for (const batch of batches) {
-        const batchResult = options.translateBatchFn
-          ? await options.translateBatchFn(batch, targetLanguage, sourceLanguage)
-          : await translateBatchWithGemini(ai!, batch, targetLanguage, sourceLanguage);
+        let batchResult: Record<string, string>;
+        if (options.translateBatchFn) {
+          batchResult = await options.translateBatchFn(batch, targetLanguage, sourceLanguage);
+        } else {
+          const batchRes = await translateBatchWithGemini(ai!, batch, targetLanguage, sourceLanguage);
+          batchResult = batchRes.result;
+          usedModel = batchRes.model;
+        }
 
         for (const seg of batch) {
           const translatedText = batchResult[seg.key];
@@ -521,7 +569,7 @@ export function mountLessonTranslationApi(
         translations,
         cachedCount,
         translatedCount,
-        model: options.translateBatchFn ? 'custom' : TRANSLATION_MODEL
+        model: usedModel
       });
     } catch (err) {
       const formatted = formatTranslationError(err);
