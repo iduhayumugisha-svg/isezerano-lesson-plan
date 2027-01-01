@@ -1781,7 +1781,9 @@ export const VisualHeaderDesigner: React.FC = () => {
       el.type === 'heading' ||
       el.type === 'button' ||
       el.type === 'nav_link' ||
-      el.type === 'lesson_prep';
+      el.type === 'lesson_prep' ||
+      el.type === 'nursery_report_card' ||
+      el.type === 'import_students';
     const isEditingInline = editingTextElementId === el.id && !isCleanPreview;
     const childElements =
       el.type === 'container'
@@ -1851,6 +1853,7 @@ export const VisualHeaderDesigner: React.FC = () => {
               viewport={viewport}
               previewWidthPx={activeViewportPreviewWidth}
               isEditorMode={!isCleanPreview}
+              isInHeaderDesigner={true}
               hasSeparateLogoElement={config.elements.some(
                 (item) => item.type === 'logo' && item.layout[viewport]?.visible !== false
               )}

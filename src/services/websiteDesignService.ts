@@ -20,7 +20,7 @@ import {
   buildResponsiveLayoutWidthCss,
   normalizePageColumnLayouts,
   normalizeWebsiteLayoutWidthSettings
-} from '../utils/layoutBuilderUtils';
+} from '../utils/appearanceUtils';
 import { normalizeVisualHeaderDesignConfig } from '../utils/headerDesignerUtils';
 import {
   extractFirestoreVideoDocId,

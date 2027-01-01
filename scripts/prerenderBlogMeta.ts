@@ -32,7 +32,7 @@ import {
   safeFileSlug,
   sniffImageMimeFromBuffer
 } from '../server/ogMeta.ts';
-import { PUBLIC_SITE_ORIGIN, generateSitemapXml } from './sitemapGenerator.ts';
+import { PUBLIC_SITE_ORIGIN, generateSitemapXml } from '../server/ogMeta.ts';
 
 export interface PrerenderStaticOptions {
   distDir?: string;

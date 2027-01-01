@@ -28,7 +28,7 @@ import {
 } from '../services/siteSettingsService';
 import { DynamicPageColumns } from '../components/DynamicPageColumns';
 import { useWebsiteDesign } from '../context/WebsiteDesignContext';
-import { hasPublishedDynamicColumnsForPage } from '../utils/layoutBuilderUtils';
+import { hasPublishedDynamicColumnsForPage } from '../utils/appearanceUtils';
 import { LayoutBuilderPageId } from '../types/platform';
 
 interface InfoPageProps {

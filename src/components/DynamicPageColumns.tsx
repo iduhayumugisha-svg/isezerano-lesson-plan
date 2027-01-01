@@ -11,7 +11,7 @@ import { WebsitePage } from './WebsiteHeader';
 import {
   normalizePageColumnLayoutConfig,
   sanitizeSafeColumnUrl
-} from '../utils/layoutBuilderUtils';
+} from '../utils/appearanceUtils';
 import { buildWhatsAppChatUrl, formatWhatsAppDisplayNumber } from '../utils/authorAndViewUtils';
 import { WhatsAppIconSvg } from './WebsiteFooter';
 import { AuthorAvatarBadge } from './ArticleShareButton';

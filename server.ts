@@ -22,7 +22,7 @@ import { mountCommentsApi } from './server/commentsApi.ts';
 import type { CommentsApiOptions } from './server/commentsApi.ts';
 import { mountLessonTranslationApi } from './server/lessonTranslationApi.ts';
 import type { LessonTranslationApiOptions } from './server/lessonTranslationApi.ts';
-import { PUBLIC_SITE_ORIGIN, generateSitemapXml } from './scripts/sitemapGenerator.ts';
+import { PUBLIC_SITE_ORIGIN, generateSitemapXml } from './server/ogMeta.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);

@@ -17,6 +17,9 @@ const ContactView = lazy(() => import('./views/InfoPagesView').then((m) => ({ de
 const LessonPreparationWorkspace = lazy(() =>
   import('./views/LessonPreparationWorkspace').then((m) => ({ default: m.LessonPreparationWorkspace }))
 );
+const NurseryReportsView = lazy(() =>
+  import('./views/NurseryReportsView').then((m) => ({ default: m.NurseryReportsView }))
+);
 
 import { AnnouncementDetailModal } from './components/NotificationBell';
 
@@ -92,6 +95,18 @@ const getPageFromUrl = (): AppPage => {
     search.get('page') === 'saved'
   ) {
     return 'saved';
+  }
+  if (
+    pathname === '/nursery' ||
+    pathname.startsWith('/nursery/') ||
+    pathname === '/nursery-reports' ||
+    pathname.startsWith('/nursery-reports/') ||
+    hash === '#nursery' ||
+    hash === '#nursery-reports' ||
+    search.get('page') === 'nursery' ||
+    search.get('page') === 'nursery-reports'
+  ) {
+    return 'nursery';
   }
   if (pathname === '/about' || hash === '#about' || search.get('page') === 'about') return 'about';
   if (pathname === '/contact' || hash === '#contact' || search.get('page') === 'contact') return 'contact';
@@ -429,6 +444,14 @@ function AppContent() {
             <LessonPreparationWorkspace
               mode={currentPage}
               onNavigate={handleNavigate}
+            />
+          )}
+
+          {/* NURSERY REPORT CARD WORKSPACE: Restored from existing repository source */}
+          {currentPage === 'nursery' && (
+            <NurseryReportsView
+              onNavigateHome={() => handleNavigate('home')}
+              onNavigateDashboard={() => handleNavigate('admin')}
             />
           )}
 

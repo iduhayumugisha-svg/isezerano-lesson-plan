@@ -48,7 +48,7 @@ import {
   normalizePageColumnLayoutConfig,
   normalizePageColumnLayouts,
   normalizeWebsiteLayoutWidthSettings
-} from '../utils/layoutBuilderUtils';
+} from '../utils/appearanceUtils';
 import {
   clearHeaderDesignerSessionDraft,
   createDefaultHeaderDesignerConfig,

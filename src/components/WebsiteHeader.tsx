@@ -25,7 +25,11 @@ import {
   resolveCategoryNavItemStyle,
   scrollMainContentToTop
 } from '../utils/appearanceUtils';
-import { hasValidHeaderVideoSource, resolveHeaderCanvasContainerStyle } from '../utils/headerDesignerUtils';
+import {
+  hasValidHeaderVideoSource,
+  isHeaderElementEffectivelyVisible,
+  resolveHeaderCanvasContainerStyle
+} from '../utils/headerDesignerUtils';
 import {
   isSafeHeaderBackgroundUrl,
   normalizeHeaderBackgroundSettings,
@@ -39,6 +43,7 @@ export type WebsitePage =
   | 'blog'
   | 'create'
   | 'saved'
+  | 'nursery'
   | 'about'
   | 'contact'
   | 'privacy'
@@ -715,7 +720,12 @@ export const WebsiteHeader: React.FC<WebsiteHeaderProps> = ({
                           el.columnId === col.id &&
                           (!el.parentId || !validElementIds.has(el.parentId)) &&
                           el.layout[activeViewport]?.visible !== false &&
-                          !(el.type === 'video' && !hasValidHeaderVideoSource(el))
+                          !(el.type === 'video' && !hasValidHeaderVideoSource(el)) &&
+                          !(
+                            el.type === 'import_students' &&
+                            (currentPage !== 'nursery' ||
+                              !isHeaderElementEffectivelyVisible(headerDesigner, el, activeViewport))
+                          )
                       )
                       .sort((a, b) => a.zIndex - b.zIndex);
 

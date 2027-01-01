@@ -61,7 +61,7 @@ import {
   resolveContainerInlineStyleForViewport,
   sanitizeSafeColumnUrl,
   updateColumnWidthRatio
-} from '../utils/layoutBuilderUtils';
+} from '../utils/appearanceUtils';
 import { compressLogoFile } from '../services/websiteDesignService';
 import { DynamicPageColumns } from './DynamicPageColumns';
 

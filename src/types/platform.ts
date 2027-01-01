@@ -456,7 +456,7 @@ export const DEFAULT_ADS_SETTINGS: AdsSettings = {
 
 // ==================== AUTH & FIREBASE CONNECTION TYPES ====================
 export type NavPage = 'home' | 'blog' | 'about' | 'contact' | 'privacy' | 'terms';
-export type SaasNavPage = NavPage | 'admin';
+export type SaasNavPage = NavPage | 'admin' | 'nursery';
 
 export type UserRole = 'admin';
 export type UserStatus = 'active' | 'inactive';
@@ -1091,6 +1091,8 @@ export type HeaderElementType =
   | 'search'
   | 'nav_link'
   | 'lesson_prep'
+  | 'nursery_report_card'
+  | 'import_students'
   | 'menu'
   | 'text'
   | 'heading'

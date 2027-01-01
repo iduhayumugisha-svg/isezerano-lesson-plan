@@ -1,6 +1,6 @@
 import type { CSSProperties } from 'react';
 import { sanitizeHexColor } from './authorAndViewUtils';
-import { sanitizeSafeColumnUrl } from './layoutBuilderUtils';
+import { sanitizeSafeColumnUrl } from './appearanceUtils';
 import type {
   HeaderCanvasBreakpointConfig,
   HeaderDesignerColumn,
@@ -74,6 +74,8 @@ export const HEADER_ELEMENT_LIBRARY: HeaderLibraryItemMeta[] = [
   { type: 'icon', label: 'Icon', category: 'Content', description: 'Crisp vector icon badge with custom color' },
   { type: 'nav_link', label: 'Navigation Link', category: 'Navigation', description: 'Single clickable internal or external link' },
   { type: 'lesson_prep', label: 'Lesson Preparation', category: 'Navigation', description: 'Plain text link opening the Lesson Preparation workspace' },
+  { type: 'nursery_report_card', label: 'Nursery Report Card', category: 'Navigation', description: 'Movable, resizable entry element opening the Nursery Report Card workspace (/nursery)' },
+  { type: 'import_students', label: 'Import Students', category: 'Navigation', description: 'Movable, resizable Bulk Student Upload (Excel/CSV) button shown on the Report Card page for Teachers & Admin' },
   { type: 'menu', label: 'Menu', category: 'Navigation', description: 'Multi-link horizontal navigation bar' },
   { type: 'category_nav', label: 'Categories Bar', category: 'Navigation', description: 'Live Firestore news categories strip' },
   { type: 'search', label: 'Search Box', category: 'Navigation', description: 'Live news & article search input' },
@@ -668,6 +670,48 @@ export const createHeaderElementFromType = (
       widthT = 28;
       widthM = 25;
       heightPx = 36;
+      break;
+    case 'nursery_report_card':
+      props = { text: 'Nursery Report Card', href: 'nursery', allowWrap: true };
+      style = createDefaultElementStyle({
+        backgroundColor: '#0f766e',
+        textColor: '#ffffff',
+        fontSizePx: 13,
+        fontWeight: '700',
+        textAlign: 'center',
+        borderWidthPx: 0,
+        borderRadiusPx: 8,
+        paddingPx: 8
+      });
+      minWidthPercent = 8;
+      maxWidthPercent = 100;
+      minHeightPx = 24;
+      maxHeightPx = 160;
+      widthD = 18;
+      widthT = 28;
+      widthM = 48;
+      heightPx = 38;
+      break;
+    case 'import_students':
+      props = { text: 'Import Students / Upload Student List', href: 'nursery', allowWrap: true };
+      style = createDefaultElementStyle({
+        backgroundColor: '#0f172a',
+        textColor: '#ffffff',
+        fontSizePx: 12,
+        fontWeight: '700',
+        textAlign: 'center',
+        borderWidthPx: 0,
+        borderRadiusPx: 8,
+        paddingPx: 8
+      });
+      minWidthPercent = 8;
+      maxWidthPercent = 100;
+      minHeightPx = 24;
+      maxHeightPx = 160;
+      widthD = 22;
+      widthT = 32;
+      widthM = 58;
+      heightPx = 38;
       break;
     case 'menu':
       props = {
@@ -3866,3 +3910,123 @@ export const extractClipboardPayloadFromDataTransfer = (
 
   return result;
 };
+
+/**
+ * Checks whether a Visual Header Designer element is actually renderable on a given viewport:
+ * - headerDesigner.enabled must be true
+ * - element's own layout[viewport].visible must not be false
+ * - element's row must exist, be enabled, and be visible on viewport
+ * - element's column must exist inside that row
+ * - every ancestor container (with cycle protection) must be visible on viewport in an enabled visible row
+ */
+export const isHeaderElementEffectivelyVisible = (
+  headerDesigner: Partial<VisualHeaderDesignConfig> | null | undefined,
+  element: HeaderDesignerElement,
+  viewport: HeaderDeviceViewport
+): boolean => {
+  if (
+    !headerDesigner ||
+    headerDesigner.enabled !== true ||
+    !Array.isArray(headerDesigner.rows) ||
+    headerDesigner.rows.length === 0 ||
+    !Array.isArray(headerDesigner.elements)
+  ) {
+    return false;
+  }
+
+  if (element.layout?.[viewport]?.visible === false) {
+    return false;
+  }
+
+  const row = headerDesigner.rows.find((r) => r.id === element.rowId);
+  if (!row || row.enabled === false || row.visible?.[viewport] === false) {
+    return false;
+  }
+
+  if (!Array.isArray(row.columns) || !row.columns.some((c) => c.id === element.columnId)) {
+    return false;
+  }
+
+  const byId = new Map<string, HeaderDesignerElement>();
+  for (const item of headerDesigner.elements) {
+    byId.set(item.id, item);
+  }
+
+  const visited = new Set<string>([element.id]);
+  let currentParentId = element.parentId;
+  while (currentParentId && byId.has(currentParentId)) {
+    if (visited.has(currentParentId)) return false;
+    visited.add(currentParentId);
+    const parent = byId.get(currentParentId)!;
+    if (parent.type !== 'container') {
+      return false;
+    }
+    if (parent.layout?.[viewport]?.visible === false) {
+      return false;
+    }
+    const parentRow = headerDesigner.rows.find((r) => r.id === parent.rowId);
+    if (!parentRow || parentRow.enabled === false || parentRow.visible?.[viewport] === false) {
+      return false;
+    }
+    if (
+      !Array.isArray(parentRow.columns) ||
+      !parentRow.columns.some((c) => c.id === parent.columnId)
+    ) {
+      return false;
+    }
+    currentParentId = parent.parentId;
+  }
+
+  return true;
+};
+
+export interface ImportStudentsHeaderState {
+  hasElement: boolean;
+  isRenderedInHeader: boolean;
+  shouldShowFallbackButton: boolean;
+  reason: 'no_element' | 'designer_disabled' | 'hidden_or_unreachable' | 'rendered_in_header';
+}
+
+/**
+ * Single source of truth ensuring exact mutual exclusivity on /nursery:
+ * - If an import_students element is effectively visible in the header on this viewport -> header renders it, fallback is hidden.
+ * - Otherwise (no element, designer disabled, hidden element, disabled/hidden row, or hidden parent container) -> fallback renders on /nursery.
+ */
+export const resolveHeaderImportStudentsState = (
+  headerDesigner: Partial<VisualHeaderDesignConfig> | null | undefined,
+  viewport: HeaderDeviceViewport
+): ImportStudentsHeaderState => {
+  const elements = Array.isArray(headerDesigner?.elements)
+    ? headerDesigner!.elements.filter((el) => el.type === 'import_students')
+    : [];
+
+  if (elements.length === 0) {
+    return {
+      hasElement: false,
+      isRenderedInHeader: false,
+      shouldShowFallbackButton: true,
+      reason: 'no_element'
+    };
+  }
+
+  if (!headerDesigner || headerDesigner.enabled !== true) {
+    return {
+      hasElement: true,
+      isRenderedInHeader: false,
+      shouldShowFallbackButton: true,
+      reason: 'designer_disabled'
+    };
+  }
+
+  const isRenderedInHeader = elements.some((el) =>
+    isHeaderElementEffectivelyVisible(headerDesigner, el, viewport)
+  );
+
+  return {
+    hasElement: true,
+    isRenderedInHeader,
+    shouldShowFallbackButton: !isRenderedInHeader,
+    reason: isRenderedInHeader ? 'rendered_in_header' : 'hidden_or_unreachable'
+  };
+};
+

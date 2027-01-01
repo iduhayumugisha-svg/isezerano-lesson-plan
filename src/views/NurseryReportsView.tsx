@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { 
   GraduationCap, 
   Users, 
@@ -48,7 +49,9 @@ import {
   NurserySubjectItem,
   ReportCardColorSettings,
   ConfigurablePerformanceLevel,
-  DEFAULT_PERFORMANCE_LEVELS
+  DEFAULT_PERFORMANCE_LEVELS,
+  NurseryEditableElementOverride,
+  NurseryReportLayoutOverrides
 } from '../types/nurseryReport';
 import { 
   getLocalNurserySchoolInfo, 
@@ -58,17 +61,23 @@ import {
   saveNurseryStudent, 
   deleteNurseryStudent, 
   subscribeToNurseryStudents, 
+  getNextNurseryRegistrationNumber,
   getLocalNurseryAssessments, 
   saveStudentAssessment, 
   subscribeToNurseryAssessments,
   getLocalNurserySubjectsAndColors,
+  saveLocalNurserySubjectsAndColors,
+  saveNurserySubjectsAndColorsSettings,
   subscribeToNurserySubjectsAndColors
 } from '../services/nurseryStorageService';
 import { compressLogoFile } from '../services/websiteDesignService';
-import { getFirebaseAuth } from '../services/storageService';
+import { getFirebaseAuth } from '../config/firebase';
 import { NurseryReportCardDocument } from '../components/NurseryReportCardDocument';
-import { SchoolLocationSelector } from '../components/SchoolLocationSelector';
-import { SchoolDirectoryAutoFill } from '../components/SchoolDirectoryAutoFill';
+import { SchoolDirectoryAutoFill, SchoolLocationSelector } from '../components/SchoolDirectoryAutoFill';
+import { NurseryBulkImportModal } from '../components/NurseryBulkImportModal';
+import { useWebsiteDesign } from '../context/WebsiteDesignContext';
+import { resolveHeaderImportStudentsState } from '../utils/headerDesignerUtils';
+import type { HeaderDeviceViewport } from '../types/platform';
 
 interface NurseryReportsViewProps {
   onNavigateHome: () => void;
@@ -82,6 +91,7 @@ export const NurseryReportsView: React.FC<NurseryReportsViewProps> = ({
   onNavigateDashboard
 }) => {
   const { user, isAdmin, signInWithGoogle, isLoading } = useAuth();
+  const { headerDesigner } = useWebsiteDesign();
   const [authError, setAuthError] = useState<string | null>(null);
   const [isSigningIn, setIsSigningIn] = useState(false);
 
@@ -153,9 +163,57 @@ export const NurseryReportsView: React.FC<NurseryReportsViewProps> = ({
     photoUrl: ''
   });
   const [studentFormError, setStudentFormError] = useState<string | null>(null);
+  const [isSavingStudent, setIsSavingStudent] = useState(false);
+  const isSavingStudentRef = useRef(false);
+  const studentModalScrollRef = useRef<HTMLDivElement>(null);
+  const studentModalOverlayRef = useRef<HTMLDivElement>(null);
+  const [studentModalTopOffsetPx, setStudentModalTopOffsetPx] = useState(0);
 
   // Student Delete Confirmation Modal
   const [studentToDelete, setStudentToDelete] = useState<NurseryStudent | null>(null);
+
+  // Bulk Student Upload Modal (Excel / CSV) — accessible to both Teachers & Admin
+  const [isBulkImportOpen, setIsBulkImportOpen] = useState(false);
+
+  // Track active viewport to stay synchronized with Visual Header Designer visibility settings
+  const [activeViewport, setActiveViewport] = useState<HeaderDeviceViewport>(() => {
+    if (typeof window === 'undefined') return 'desktop';
+    if (window.innerWidth < 640) return 'mobile';
+    if (window.innerWidth < 1024) return 'tablet';
+    return 'desktop';
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleResize = () => {
+      if (window.innerWidth < 640) setActiveViewport('mobile');
+      else if (window.innerWidth < 1024) setActiveViewport('tablet');
+      else setActiveViewport('desktop');
+    };
+    window.addEventListener('resize', handleResize, { passive: true });
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
+
+  // Listen for clicks on the Import Students element placed via Visual Header Designer
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleOpenEvent = () => {
+      if (!user) return;
+      setActiveTab('students');
+      setIsBulkImportOpen(true);
+    };
+    window.addEventListener('isezerano:open-bulk-import', handleOpenEvent);
+    return () => window.removeEventListener('isezerano:open-bulk-import', handleOpenEvent);
+  }, [user]);
+
+  // Single source of truth for Visual Header Designer placement vs Report Card toolbar fallback
+  const importStudentsHeaderState = useMemo(
+    () => resolveHeaderImportStudentsState(headerDesigner, activeViewport),
+    [headerDesigner, activeViewport]
+  );
+  const hasDesignerImportElement = importStudentsHeaderState.hasElement;
+  const shouldShowFallbackImportButton = importStudentsHeaderState.shouldShowFallbackButton;
+  const isDesignerImportVisibleOnViewport = importStudentsHeaderState.isRenderedInHeader;
 
   // Print & PDF View States
   const [printTargetMode, setPrintTargetMode] = useState<'single' | 'batch'>('single');
@@ -164,6 +222,13 @@ export const NurseryReportsView: React.FC<NurseryReportsViewProps> = ({
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [printSuccessFeedback, setPrintSuccessFeedback] = useState<string | null>(null);
 
+  // Direct on-card editing state (Admin only)
+  const [isDirectEditMode, setIsDirectEditMode] = useState(false);
+  const [selectedReportElementId, setSelectedReportElementId] = useState<string | null>(null);
+  const [isSavingLayoutOverrides, setIsSavingLayoutOverrides] = useState(false);
+  const [editSaveStatus, setEditSaveStatus] = useState<string | null>(null);
+  const [confirmResetAll, setConfirmResetAll] = useState(false);
+
   // School Logo Upload State
   const logoFileInputRef = useRef<HTMLInputElement>(null);
   const [isProcessingLogo, setIsProcessingLogo] = useState(false);
@@ -171,6 +236,192 @@ export const NurseryReportsView: React.FC<NurseryReportsViewProps> = ({
 
   // Ref for printable area
   const printableAreaRef = useRef<HTMLDivElement>(null);
+
+  // Track deleted report card elements so Admin can restore them anytime
+  const deletedElementIds = useMemo(() => {
+    const els = subjectsAndColors?.layoutOverrides?.elements || {};
+    return Object.entries(els)
+      .filter(([, value]) => Boolean(value?.deleted))
+      .map(([id]) => id);
+  }, [subjectsAndColors]);
+
+  // Ephemeral non-persisted template preview student when Admin opens editor before adding students
+  const adminTemplatePreviewStudent: NurseryStudent = useMemo(() => ({
+    id: '__template_preview__',
+    ownerUid: user?.uid || 'admin',
+    fullName: 'Student Full Name',
+    classGrade: 'N1',
+    gender: 'Boy',
+    registrationNumber: '001',
+    academicYear: schoolInfo.academicYear || '2026-2027',
+    createdAt: '',
+    updatedAt: ''
+  }), [schoolInfo.academicYear, user?.uid]);
+
+  const handleUpdateElementOverride = (
+    elementId: string,
+    patch: Partial<NurseryEditableElementOverride> | null
+  ) => {
+    if (!isAdmin) return;
+    setSubjectsAndColors((prev) => {
+      const currentElements = prev.layoutOverrides?.elements || {};
+      const nextElements = { ...currentElements };
+
+      if (patch === null) {
+        delete nextElements[elementId];
+      } else {
+        const mergedEntry: NurseryEditableElementOverride = {
+          ...(nextElements[elementId] || {}),
+          ...patch
+        };
+        if (patch.deleted === false) {
+          delete mergedEntry.deleted;
+        }
+        nextElements[elementId] = mergedEntry;
+      }
+
+      const nextLayoutOverrides: NurseryReportLayoutOverrides = {
+        ...(prev.layoutOverrides || { elements: {} }),
+        elements: nextElements,
+        updatedAt: new Date().toISOString(),
+        updatedBy: user?.email || user?.uid || 'admin'
+      };
+
+      const nextSettings: NurserySubjectsAndColorsSettings = {
+        ...prev,
+        layoutOverrides: nextLayoutOverrides
+      };
+      saveLocalNurserySubjectsAndColors(nextSettings);
+      return nextSettings;
+    });
+    setEditSaveStatus('Unsaved changes — click "Save Changes" to sync to cloud.');
+  };
+
+  const handleUpdateHeaderTopRichHtml = (headerTopHtml: string | null) => {
+    if (!isAdmin) return;
+    setSubjectsAndColors((prev) => {
+      const currentOverrides = prev.layoutOverrides || { elements: {} };
+      const nextLayoutOverrides: NurseryReportLayoutOverrides = {
+        ...currentOverrides,
+        elements: currentOverrides.elements || {},
+        updatedAt: new Date().toISOString(),
+        updatedBy: user?.email || user?.uid || 'admin'
+      };
+      if (headerTopHtml === null || headerTopHtml.trim().length === 0) {
+        delete nextLayoutOverrides.headerTopRichHtml;
+      } else {
+        nextLayoutOverrides.headerTopRichHtml = headerTopHtml;
+      }
+
+      const nextSettings: NurserySubjectsAndColorsSettings = {
+        ...prev,
+        layoutOverrides: nextLayoutOverrides
+      };
+      saveLocalNurserySubjectsAndColors(nextSettings);
+      return nextSettings;
+    });
+    setEditSaveStatus('Unsaved changes — click "Save Changes" to sync to cloud.');
+  };
+
+  const handleUpdateHeaderRichHtml = (headerHtml: string | null) => {
+    if (!isAdmin) return;
+    setSubjectsAndColors((prev) => {
+      const currentOverrides = prev.layoutOverrides || { elements: {} };
+      const nextLayoutOverrides: NurseryReportLayoutOverrides = {
+        ...currentOverrides,
+        elements: currentOverrides.elements || {},
+        updatedAt: new Date().toISOString(),
+        updatedBy: user?.email || user?.uid || 'admin'
+      };
+      if (headerHtml === null) {
+        delete nextLayoutOverrides.headerRichHtml;
+      } else {
+        nextLayoutOverrides.headerRichHtml = headerHtml;
+      }
+
+      const nextSettings: NurserySubjectsAndColorsSettings = {
+        ...prev,
+        layoutOverrides: nextLayoutOverrides
+      };
+      saveLocalNurserySubjectsAndColors(nextSettings);
+      return nextSettings;
+    });
+    setEditSaveStatus('Unsaved changes — click "Save Changes" to sync to cloud.');
+  };
+
+  const handleSaveLayoutOverrides = async () => {
+    if (!isAdmin) return;
+    setIsSavingLayoutOverrides(true);
+    setEditSaveStatus(null);
+    const payload: NurserySubjectsAndColorsSettings = {
+      ...subjectsAndColors,
+      layoutOverrides: {
+        ...(subjectsAndColors.layoutOverrides || { elements: {} }),
+        elements: subjectsAndColors.layoutOverrides?.elements || {},
+        updatedAt: new Date().toISOString(),
+        updatedBy: user?.email || user?.uid || 'admin'
+      }
+    };
+    saveLocalNurserySubjectsAndColors(payload);
+    const result = await saveNurserySubjectsAndColorsSettings(payload, user?.uid, user?.email);
+    setIsSavingLayoutOverrides(false);
+    if (result.success) {
+      setEditSaveStatus('Changes saved.');
+      setTimeout(() => setEditSaveStatus(null), 4000);
+    } else {
+      setEditSaveStatus(result.error || 'Saved locally only — could not sync to cloud.');
+    }
+  };
+
+  const handleRestoreDeleted = () => {
+    if (!isAdmin || deletedElementIds.length === 0) return;
+    setSubjectsAndColors((prev) => {
+      const currentElements = prev.layoutOverrides?.elements || {};
+      const nextElements: Record<string, NurseryEditableElementOverride> = {};
+      Object.entries(currentElements).forEach(([id, entry]) => {
+        if (entry?.deleted) {
+          const rest = { ...entry };
+          delete rest.deleted;
+          if (Object.keys(rest).length > 0) {
+            nextElements[id] = rest;
+          }
+        } else if (entry) {
+          nextElements[id] = entry;
+        }
+      });
+      const nextSettings: NurserySubjectsAndColorsSettings = {
+        ...prev,
+        layoutOverrides: {
+          ...(prev.layoutOverrides || { elements: {} }),
+          elements: nextElements,
+          updatedAt: new Date().toISOString(),
+          updatedBy: user?.email || user?.uid || 'admin'
+        }
+      };
+      saveLocalNurserySubjectsAndColors(nextSettings);
+      return nextSettings;
+    });
+    setEditSaveStatus('Deleted elements restored — click "Save Changes" to sync.');
+  };
+
+  const handleResetAllLayoutOverrides = () => {
+    if (!isAdmin) return;
+    setSubjectsAndColors((prev) => {
+      const nextSettings: NurserySubjectsAndColorsSettings = {
+        ...prev,
+        layoutOverrides: {
+          elements: {},
+          updatedAt: new Date().toISOString(),
+          updatedBy: user?.email || user?.uid || 'admin'
+        }
+      };
+      saveLocalNurserySubjectsAndColors(nextSettings);
+      return nextSettings;
+    });
+    setSelectedReportElementId(null);
+    setConfirmResetAll(false);
+    setEditSaveStatus('Report card reset to default — click "Save Changes" to sync.');
+  };
 
   // Effective subjects list sorted by number
   const activeSubjects: NurserySubjectItem[] = useMemo(() => {
@@ -337,14 +588,93 @@ export const NurseryReportsView: React.FC<NurseryReportsViewProps> = ({
     }
   };
 
-  // Open modal to add new student
+  // Measure bottom edge of global top header so portaled modals never cover or slide under it
+  const getTopHeaderOffsetPx = (): number => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return 0;
+    const headerEl =
+      document.querySelector('[data-testid="top-header-sticky-group"]') ||
+      document.querySelector('header');
+    if (!headerEl) return 0;
+    const rect = headerEl.getBoundingClientRect();
+    const rawBottom = Math.max(0, Math.round(rect.bottom));
+    const maxAllowed = Math.max(0, Math.round(window.innerHeight * 0.4));
+    return Math.min(rawBottom, maxAllowed);
+  };
+
+  // Track visible header bottom and handle Escape key while a student modal is open
+  useEffect(() => {
+    if (!isStudentModalOpen && !studentToDelete) return;
+
+    const updateOffset = () => {
+      setStudentModalTopOffsetPx(getTopHeaderOffsetPx());
+    };
+
+    updateOffset();
+
+    const headerEl =
+      typeof document !== 'undefined'
+        ? document.querySelector('[data-testid="top-header-sticky-group"]') ||
+          document.querySelector('header')
+        : null;
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined' && headerEl) {
+      resizeObserver = new ResizeObserver(updateOffset);
+      resizeObserver.observe(headerEl);
+    }
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (studentToDelete) {
+          setStudentToDelete(null);
+        } else if (isStudentModalOpen && !isSavingStudentRef.current) {
+          setIsStudentModalOpen(false);
+        }
+      }
+    };
+
+    window.addEventListener('resize', updateOffset, { passive: true });
+    window.addEventListener('scroll', updateOffset, { passive: true });
+    window.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      window.removeEventListener('resize', updateOffset);
+      window.removeEventListener('scroll', updateOffset);
+      window.removeEventListener('keydown', handleKeyDown);
+      resizeObserver?.disconnect();
+    };
+  }, [isStudentModalOpen, studentToDelete]);
+
+  // Always scroll Add/Edit Student form back to the very top when opened
+  useEffect(() => {
+    if (isStudentModalOpen) {
+      if (studentModalOverlayRef.current) {
+        studentModalOverlayRef.current.scrollTop = 0;
+      }
+      if (studentModalScrollRef.current) {
+        studentModalScrollRef.current.scrollTop = 0;
+      }
+      requestAnimationFrame(() => {
+        if (studentModalOverlayRef.current) {
+          studentModalOverlayRef.current.scrollTop = 0;
+        }
+        if (studentModalScrollRef.current) {
+          studentModalScrollRef.current.scrollTop = 0;
+        }
+      });
+    }
+  }, [isStudentModalOpen, editingStudent]);
+
+  // Open modal to add new student (automatically pre-fills next unique sequential Reg No)
   const handleOpenAddStudent = () => {
+    setStudentModalTopOffsetPx(getTopHeaderOffsetPx());
     setEditingStudent(null);
+    const nextRegNo = getNextNurseryRegistrationNumber(students, user?.uid);
     setStudentFormData({
       fullName: '',
       classGrade: selectedClassFilter !== 'ALL' ? selectedClassFilter : 'N1',
       gender: 'Boy',
-      registrationNumber: '',
+      registrationNumber: nextRegNo,
       dateOfBirth: '',
       parentContact: '',
       photoUrl: ''
@@ -353,17 +683,19 @@ export const NurseryReportsView: React.FC<NurseryReportsViewProps> = ({
     setIsStudentModalOpen(true);
   };
 
-  // Open modal to edit existing student
+  // Open modal to edit existing student (Reg No stays strictly locked)
   const handleOpenEditStudent = (student: NurseryStudent) => {
+    setStudentModalTopOffsetPx(getTopHeaderOffsetPx());
     setEditingStudent(student);
     setStudentFormData({ ...student });
     setStudentFormError(null);
     setIsStudentModalOpen(true);
   };
 
-  // Submit Student Form
+  // Submit Student Form (guarded against rapid double-click / duplicate inserts)
   const handleSaveStudentSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSavingStudentRef.current) return;
     if (!user) {
       setStudentFormError('Nyamuneka banza winjire na Konti ya Google.');
       return;
@@ -373,35 +705,58 @@ export const NurseryReportsView: React.FC<NurseryReportsViewProps> = ({
       return;
     }
 
-    const id = editingStudent ? editingStudent.id : `nur-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
-    const studentToSave: NurseryStudent = {
-      id,
-      fullName: studentFormData.fullName.trim(),
-      classGrade: studentFormData.classGrade?.trim() || 'N1',
-      gender: (studentFormData.gender as any) || 'Boy',
-      registrationNumber: studentFormData.registrationNumber?.trim() || '',
-      dateOfBirth: studentFormData.dateOfBirth || '',
-      parentContact: studentFormData.parentContact?.trim() || '',
-      photoUrl: studentFormData.photoUrl?.trim() || '',
-      academicYear: schoolInfo.academicYear || '2026',
-      ownerUid: editingStudent?.ownerUid || user.uid,
-      ownerEmail: editingStudent?.ownerEmail || user.email || '',
-      createdAt: editingStudent?.createdAt || new Date().toISOString(),
-      updatedAt: new Date().toISOString()
-    };
+    isSavingStudentRef.current = true;
+    setIsSavingStudent(true);
+    setStudentFormError(null);
 
-    const result = await saveNurseryStudent(studentToSave, user.uid, user.email);
-    if (result.success) {
-      setIsStudentModalOpen(false);
-      setEditingStudent(null);
-      if (!previewStudentId) {
-        setPreviewStudentId(id);
+    try {
+      const id = editingStudent ? editingStudent.id : `nur-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
+      const assignedRegNo = editingStudent
+        ? (editingStudent.registrationNumber || '')
+        : getNextNurseryRegistrationNumber(students, user.uid);
+
+      const studentToSave: NurseryStudent = {
+        id,
+        fullName: studentFormData.fullName.trim(),
+        classGrade: studentFormData.classGrade?.trim() || 'N1',
+        gender: (studentFormData.gender as any) || 'Boy',
+        registrationNumber: assignedRegNo,
+        dateOfBirth: studentFormData.dateOfBirth || '',
+        parentContact: studentFormData.parentContact?.trim() || '',
+        photoUrl: studentFormData.photoUrl?.trim() || '',
+        academicYear: schoolInfo.academicYear || '2026',
+        ownerUid: editingStudent?.ownerUid || user.uid,
+        ownerEmail: editingStudent?.ownerEmail || user.email || '',
+        createdAt: editingStudent?.createdAt || new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      };
+
+      const result = await saveNurseryStudent(studentToSave, user.uid, user.email, students);
+      if (result.success) {
+        const saved = result.student || studentToSave;
+        setStudents((prev) => {
+          const idx = prev.findIndex((s) => s.id === saved.id);
+          if (idx >= 0) {
+            const copy = [...prev];
+            copy[idx] = saved;
+            return copy;
+          }
+          return [saved, ...prev];
+        });
+        setIsStudentModalOpen(false);
+        setEditingStudent(null);
+        if (!previewStudentId) {
+          setPreviewStudentId(saved.id);
+        }
+        if (!selectedStudentForMarks) {
+          setSelectedStudentForMarks(saved);
+        }
+      } else {
+        setStudentFormError(`Habaye ikosa: ${result.error}`);
       }
-      if (!selectedStudentForMarks) {
-        setSelectedStudentForMarks(studentToSave);
-      }
-    } else {
-      setStudentFormError(`Habaye ikosa: ${result.error}`);
+    } finally {
+      isSavingStudentRef.current = false;
+      setIsSavingStudent(false);
     }
   };
 
@@ -653,6 +1008,43 @@ export const NurseryReportsView: React.FC<NurseryReportsViewProps> = ({
       page-break-inside: avoid !important;
       break-inside: avoid !important;
     }
+    .no-print,
+    [data-editor-ui="true"] {
+      display: none !important;
+    }
+    [data-report-element-id] {
+      outline: none !important;
+      outline-offset: 0 !important;
+      cursor: default !important;
+    }
+    .nursery-report-header {
+      display: flex !important;
+      flex-direction: column !important;
+      gap: 8px !important;
+      width: 100% !important;
+    }
+    .nursery-report-header-top {
+      display: flex !important;
+      align-items: flex-start !important;
+      justify-content: space-between !important;
+      gap: 12px !important;
+      width: 100% !important;
+    }
+    .nursery-report-header-top-text,
+    .nursery-report-header-details {
+      display: block !important;
+      width: 100% !important;
+    }
+    [data-report-header-rich="true"] {
+      display: block !important;
+      width: 100% !important;
+      white-space: pre-wrap !important;
+      word-break: break-word !important;
+      outline: none !important;
+    }
+    [data-report-header-rich="true"] div:empty::before {
+      content: "\\00a0";
+    }
   </style>
 </head>
 <body>
@@ -736,7 +1128,25 @@ export const NurseryReportsView: React.FC<NurseryReportsViewProps> = ({
           scale: 2, // High resolution for crisp print output
           useCORS: true,
           logging: false,
-          backgroundColor: '#ffffff'
+          backgroundColor: '#ffffff',
+          ignoreElements: (el) =>
+            el instanceof HTMLElement &&
+            (el.getAttribute('data-editor-ui') === 'true' || el.classList.contains('no-print')),
+          onclone: (clonedDoc) => {
+            clonedDoc.querySelectorAll<HTMLElement>('[data-report-element-id]').forEach((node) => {
+              node.style.outline = 'none';
+              node.style.outlineOffset = '0px';
+            });
+            clonedDoc.querySelectorAll<HTMLElement>('[data-report-header-rich="true"]').forEach((node) => {
+              node.style.outline = 'none';
+              node.style.outlineOffset = '0px';
+              node.style.whiteSpace = 'pre-wrap';
+              node.style.wordBreak = 'break-word';
+            });
+            clonedDoc.querySelectorAll<HTMLElement>('[data-editor-ui="true"], .no-print').forEach((node) => {
+              node.remove();
+            });
+          }
         });
 
         // Use PNG to prevent compression artifacts, preserve crisp table lines & transparent logos
@@ -1152,13 +1562,31 @@ export const NurseryReportsView: React.FC<NurseryReportsViewProps> = ({
               </div>
             </div>
 
-            <button
-              onClick={handleOpenAddStudent}
-              className="inline-flex items-center space-x-2 px-4 py-2 rounded-xl text-xs font-bold bg-teal-600 hover:bg-teal-500 text-white transition-all shadow-2xs cursor-pointer shrink-0"
-            >
-              <PlusCircle className="w-4 h-4" />
-              <span>Ongeramo Umunyeshuri Mushya</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {user && shouldShowFallbackImportButton && (
+                <button
+                  type="button"
+                  onClick={() => setIsBulkImportOpen(true)}
+                  data-testid="open-bulk-import-btn"
+                  className="inline-flex items-center space-x-2 px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white transition-all shadow-2xs cursor-pointer shrink-0"
+                >
+                  <FileSpreadsheet className="w-4 h-4 text-teal-300" />
+                  <span>Import Students / Upload Student List</span>
+                </button>
+              )}
+              {user && hasDesignerImportElement && isDesignerImportVisibleOnViewport && (
+                <span className="sr-only" data-testid="bulk-import-placed-in-header">
+                  Import Students is positioned by Visual Header Designer
+                </span>
+              )}
+              <button
+                onClick={handleOpenAddStudent}
+                className="inline-flex items-center space-x-2 px-4 py-2 rounded-xl text-xs font-bold bg-teal-600 hover:bg-teal-500 text-white transition-all shadow-2xs cursor-pointer shrink-0"
+              >
+                <PlusCircle className="w-4 h-4" />
+                <span>Ongeramo Umunyeshuri Mushya</span>
+              </button>
+            </div>
           </div>
 
           {/* Students List or Empty State */}
@@ -1175,13 +1603,25 @@ export const NurseryReportsView: React.FC<NurseryReportsViewProps> = ({
                   Iki kigo nta banyeshuri kirashyirwamo. Kanda buto yo hasi kugira ngo wandike umunyeshuri wa mbere w'inshuke (N1, N2, N3).
                 </p>
               </div>
-              <button
-                onClick={handleOpenAddStudent}
-                className="inline-flex items-center space-x-2 px-5 py-2.5 rounded-xl text-xs font-bold bg-teal-600 hover:bg-teal-500 text-white transition-all shadow-md cursor-pointer"
-              >
-                <PlusCircle className="w-4 h-4" />
-                <span>Ongeramo Umunyeshuri wa Mbere</span>
-              </button>
+              <div className="flex flex-wrap items-center justify-center gap-2.5">
+                <button
+                  onClick={handleOpenAddStudent}
+                  className="inline-flex items-center space-x-2 px-5 py-2.5 rounded-xl text-xs font-bold bg-teal-600 hover:bg-teal-500 text-white transition-all shadow-md cursor-pointer"
+                >
+                  <PlusCircle className="w-4 h-4" />
+                  <span>Ongeramo Umunyeshuri wa Mbere</span>
+                </button>
+                {user && shouldShowFallbackImportButton && (
+                  <button
+                    type="button"
+                    onClick={() => setIsBulkImportOpen(true)}
+                    className="inline-flex items-center space-x-2 px-5 py-2.5 rounded-xl text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white transition-all shadow-md cursor-pointer"
+                  >
+                    <FileSpreadsheet className="w-4 h-4 text-teal-300" />
+                    <span>Import Students / Upload Student List</span>
+                  </button>
+                )}
+              </div>
             </div>
           ) : filteredStudents.length === 0 ? (
             <div className="bg-white rounded-2xl p-8 border border-slate-200 text-center text-slate-500 text-xs">
@@ -1554,22 +1994,161 @@ export const NurseryReportsView: React.FC<NurseryReportsViewProps> = ({
           ========================================================================= */}
       {activeTab === 'print' && (
         <div className="space-y-6">
-          {students.length === 0 ? (
-            <div className="bg-white rounded-2xl p-12 border-2 border-dashed border-slate-300 text-center space-y-3">
-              <AlertCircle className="w-8 h-8 text-amber-500 mx-auto" />
-              <h3 className="text-base font-bold text-slate-900">
-                Nta makuru arashyirwamo. Ongeramo abanyeshuri kugira ngo utangire.
-              </h3>
-              <p className="text-xs text-slate-500">
-                Ntabwo hashobora gusohorwa amakarita igihe nta banyeshuri banditswe muri system.
-              </p>
-              <button
-                onClick={() => setActiveTab('students')}
-                className="px-4 py-2 rounded-xl text-xs font-bold bg-teal-600 text-white cursor-pointer"
-              >
-                Gana kuri Abanyeshuri →
-              </button>
+          {/* Compact Admin-only Direct Report Card Editor Toolbar */}
+          {isAdmin && (
+            <div className="no-print bg-white p-4 rounded-2xl border border-slate-200 shadow-2xs space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="nursery-edit-report-btn"
+                    onClick={() => {
+                      setIsDirectEditMode((prev) => {
+                        const next = !prev;
+                        if (!next) setSelectedReportElementId(null);
+                        return next;
+                      });
+                      setConfirmResetAll(false);
+                    }}
+                    className={`inline-flex items-center space-x-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                      isDirectEditMode
+                        ? 'bg-teal-600 text-white shadow-sm'
+                        : 'bg-slate-900 text-white hover:bg-slate-800'
+                    }`}
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                    <span>{isDirectEditMode ? 'Done Editing' : 'Edit Report Card'}</span>
+                  </button>
+
+                  {isDirectEditMode && (
+                    <>
+                      <button
+                        type="button"
+                        data-testid="nursery-save-layout-btn"
+                        onClick={handleSaveLayoutOverrides}
+                        disabled={isSavingLayoutOverrides}
+                        className="inline-flex items-center space-x-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white transition-all cursor-pointer disabled:opacity-50"
+                      >
+                        {isSavingLayoutOverrides ? (
+                          <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Save className="w-3.5 h-3.5" />
+                        )}
+                        <span>{isSavingLayoutOverrides ? 'Saving...' : 'Save Changes'}</span>
+                      </button>
+
+                      {deletedElementIds.length > 0 && (
+                        <button
+                          type="button"
+                          data-testid="nursery-restore-deleted-btn"
+                          onClick={handleRestoreDeleted}
+                          className="inline-flex items-center space-x-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-amber-100 hover:bg-amber-200 text-amber-900 transition-all cursor-pointer"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" />
+                          <span>Restore Deleted ({deletedElementIds.length})</span>
+                        </button>
+                      )}
+
+                      {!confirmResetAll ? (
+                        <button
+                          type="button"
+                          data-testid="nursery-reset-all-btn"
+                          onClick={() => setConfirmResetAll(true)}
+                          className="inline-flex items-center space-x-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-red-50 text-slate-700 hover:text-red-700 transition-all cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Reset All</span>
+                        </button>
+                      ) : (
+                        <div className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-red-50 border border-red-200">
+                          <span className="text-[11px] font-bold text-red-800">Reset all edits?</span>
+                          <button
+                            type="button"
+                            data-testid="nursery-confirm-reset-btn"
+                            onClick={handleResetAllLayoutOverrides}
+                            className="px-2 py-1 rounded-lg bg-red-600 text-white text-[11px] font-bold cursor-pointer"
+                          >
+                            Confirm
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmResetAll(false)}
+                            className="px-2 py-1 rounded-lg bg-white border border-slate-300 text-slate-700 text-[11px] font-bold cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+
+                {editSaveStatus && (
+                  <span className="text-[11px] font-semibold text-teal-700" data-testid="nursery-edit-save-status">
+                    {editSaveStatus}
+                  </span>
+                )}
+              </div>
+
+              {isDirectEditMode && (
+                <p className="text-[11px] text-slate-600">
+                  Click anywhere inside the <strong>header</strong> to edit like Microsoft Word (press <strong>Enter</strong> for new lines, select text to format, cut, copy, delete, or drag). Click any other label, cell, logo, QR code, or photo to edit, delete, move, or resize.
+                </p>
+              )}
             </div>
+          )}
+
+          {students.length === 0 ? (
+            isAdmin && isDirectEditMode ? (
+              <div ref={printableAreaRef} className="printable-report-container space-y-6">
+                <div className="no-print text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5">
+                  Editing report card template preview (no students added yet). Your layout changes will apply to all student report cards automatically.
+                </div>
+                <NurseryReportCardDocument
+                  student={adminTemplatePreviewStudent}
+                  schoolInfo={schoolInfo}
+                  assessment={null}
+                  subjects={activeSubjects}
+                  colorSettings={subjectsAndColors?.colors}
+                  performanceLevels={activePerformanceLevels}
+                  downloadedByName={authenticatedUserName}
+                  layoutOverrides={subjectsAndColors?.layoutOverrides}
+                  isEditMode={isAdmin && isDirectEditMode}
+                  selectedElementId={selectedReportElementId}
+                  onSelectElement={setSelectedReportElementId}
+                  onUpdateElementOverride={handleUpdateElementOverride}
+                  onUpdateHeaderTopRichHtml={handleUpdateHeaderTopRichHtml}
+                  onUpdateHeaderRichHtml={handleUpdateHeaderRichHtml}
+                />
+              </div>
+            ) : (
+              <div className="bg-white rounded-2xl p-12 border-2 border-dashed border-slate-300 text-center space-y-3">
+                <AlertCircle className="w-8 h-8 text-amber-500 mx-auto" />
+                <h3 className="text-base font-bold text-slate-900">
+                  Nta makuru arashyirwamo. Ongeramo abanyeshuri kugira ngo utangire.
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Ntabwo hashobora gusohorwa amakarita igihe nta banyeshuri banditswe muri system.
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    onClick={() => setActiveTab('students')}
+                    className="px-4 py-2 rounded-xl text-xs font-bold bg-teal-600 text-white cursor-pointer"
+                  >
+                    Gana kuri Abanyeshuri →
+                  </button>
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => setIsDirectEditMode(true)}
+                      className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-900 text-white cursor-pointer"
+                    >
+                      Edit Report Card Template
+                    </button>
+                  )}
+                </div>
+              </div>
+            )
           ) : (
             <div className="space-y-6">
               
@@ -1694,6 +2273,13 @@ export const NurseryReportsView: React.FC<NurseryReportsViewProps> = ({
                         colorSettings={subjectsAndColors?.colors}
                         performanceLevels={activePerformanceLevels}
                         downloadedByName={authenticatedUserName}
+                        layoutOverrides={subjectsAndColors?.layoutOverrides}
+                        isEditMode={isAdmin && isDirectEditMode}
+                        selectedElementId={selectedReportElementId}
+                        onSelectElement={setSelectedReportElementId}
+                        onUpdateElementOverride={handleUpdateElementOverride}
+                        onUpdateHeaderTopRichHtml={handleUpdateHeaderTopRichHtml}
+                        onUpdateHeaderRichHtml={handleUpdateHeaderRichHtml}
                       />
                     );
                   })()
@@ -1710,6 +2296,13 @@ export const NurseryReportsView: React.FC<NurseryReportsViewProps> = ({
                         colorSettings={subjectsAndColors?.colors}
                         performanceLevels={activePerformanceLevels}
                         downloadedByName={authenticatedUserName}
+                        layoutOverrides={subjectsAndColors?.layoutOverrides}
+                        isEditMode={isAdmin && isDirectEditMode}
+                        selectedElementId={selectedReportElementId}
+                        onSelectElement={setSelectedReportElementId}
+                        onUpdateElementOverride={handleUpdateElementOverride}
+                        onUpdateHeaderTopRichHtml={handleUpdateHeaderTopRichHtml}
+                        onUpdateHeaderRichHtml={handleUpdateHeaderRichHtml}
                       />
                     );
                   })
@@ -1943,161 +2536,207 @@ export const NurseryReportsView: React.FC<NurseryReportsViewProps> = ({
       {/* =========================================================================
           MODAL: ADD / EDIT REAL STUDENT
           ========================================================================= */}
-      {isStudentModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-3xl max-w-lg w-full p-6 sm:p-8 space-y-5 shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h3 className="text-base font-bold text-slate-900 flex items-center space-x-2">
-                <Users className="w-5 h-5 text-teal-600" />
+      {isStudentModalOpen && typeof document !== 'undefined' && createPortal(
+        <div
+          ref={studentModalOverlayRef}
+          className="no-print fixed inset-x-0 bottom-0 z-[120] bg-slate-900/50 backdrop-blur-xs flex items-start justify-center p-3 sm:p-5 overflow-y-auto overscroll-contain"
+          style={{ top: `${studentModalTopOffsetPx}px` }}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="student-modal-title"
+          data-testid="student-modal-overlay"
+        >
+          <div
+            data-testid="student-modal-card"
+            className="bg-white rounded-2xl sm:rounded-3xl max-w-lg w-full max-h-full flex flex-col overflow-hidden shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 my-0 sm:my-auto"
+          >
+            {/* Fixed Modal Header (always visible at top) */}
+            <div className="shrink-0 flex items-center justify-between border-b border-slate-100 px-5 sm:px-7 py-4 bg-white">
+              <h3 id="student-modal-title" className="text-base font-bold text-slate-900 flex items-center space-x-2">
+                <Users className="w-5 h-5 text-teal-600 shrink-0" />
                 <span>{editingStudent ? 'Hindura Umunyeshuri' : 'Ongeramo Umunyeshuri Mushya'}</span>
               </h3>
               <button
+                type="button"
                 onClick={() => setIsStudentModalOpen(false)}
-                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 cursor-pointer"
+                aria-label="Close modal"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer transition-colors"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveStudentSubmit} className="space-y-4 text-xs">
-              {/* Full Name */}
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">
-                  Amazina y'Umunyeshuri (Full Name) *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={studentFormData.fullName || ''}
-                  onChange={(e) => setStudentFormData({ ...studentFormData, fullName: e.target.value })}
-                  placeholder="Urugero: KEZA"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-500 font-semibold text-slate-900"
-                />
-              </div>
-
-              {/* Class & Gender */}
-              <div className="grid grid-cols-2 gap-3">
+            <form
+              onSubmit={handleSaveStudentSubmit}
+              className="flex flex-col flex-1 min-h-0 text-xs"
+            >
+              {/* Scrollable Modal Body (always starts scrolled to top) */}
+              <div
+                ref={studentModalScrollRef}
+                data-testid="student-modal-scroll-body"
+                className="flex-1 overflow-y-auto overscroll-contain px-5 sm:px-7 py-4 space-y-4"
+              >
+                {/* Full Name */}
                 <div>
                   <label className="block font-bold text-slate-700 mb-1">
-                    Icyiciro (Class) *
-                  </label>
-                  <select
-                    value={studentFormData.classGrade || 'N1'}
-                    onChange={(e) => setStudentFormData({ ...studentFormData, classGrade: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-500 bg-white font-bold text-slate-900"
-                  >
-                    <option value="N1">N1 (Nursery 1 / Baby Class)</option>
-                    <option value="N2">N2 (Nursery 2 / Middle Class)</option>
-                    <option value="N3">N3 (Nursery 3 / Top Class)</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">
-                    Igitsina (Gender) *
-                  </label>
-                  <select
-                    value={studentFormData.gender || 'Boy'}
-                    onChange={(e) => setStudentFormData({ ...studentFormData, gender: e.target.value as any })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-500 bg-white font-bold text-slate-900"
-                  >
-                    <option value="Boy">Boy (Gabo)</option>
-                    <option value="Girl">Girl (Gore)</option>
-                  </select>
-                </div>
-              </div>
-
-              {/* Registration Number & Date of Birth */}
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">
-                    Reg / Roll No (Optional):
+                    Amazina y'Umunyeshuri (Full Name) *
                   </label>
                   <input
                     type="text"
-                    value={studentFormData.registrationNumber || ''}
-                    onChange={(e) => setStudentFormData({ ...studentFormData, registrationNumber: e.target.value })}
-                    placeholder="e.g. N1-001"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-500 font-mono"
+                    required
+                    value={studentFormData.fullName || ''}
+                    onChange={(e) => setStudentFormData({ ...studentFormData, fullName: e.target.value })}
+                    placeholder="Urugero: KEZA"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-500 font-semibold text-slate-900"
                   />
                 </div>
 
+                {/* Class & Gender */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">
+                      Icyiciro (Class) *
+                    </label>
+                    <select
+                      value={studentFormData.classGrade || 'N1'}
+                      onChange={(e) => setStudentFormData({ ...studentFormData, classGrade: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-500 bg-white font-bold text-slate-900"
+                    >
+                      <option value="N1">N1 (Nursery 1 / Baby Class)</option>
+                      <option value="N2">N2 (Nursery 2 / Middle Class)</option>
+                      <option value="N3">N3 (Nursery 3 / Top Class)</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">
+                      Igitsina (Gender) *
+                    </label>
+                    <select
+                      value={studentFormData.gender || 'Boy'}
+                      onChange={(e) => setStudentFormData({ ...studentFormData, gender: e.target.value as any })}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-500 bg-white font-bold text-slate-900"
+                    >
+                      <option value="Boy">Boy (Gabo)</option>
+                      <option value="Girl">Girl (Gore)</option>
+                    </select>
+                  </div>
+                </div>
+
+                {/* Automatic Registration Number & Date of Birth */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">
+                      Reg / Roll No:
+                    </label>
+                    <div
+                      data-testid="student-auto-reg-no"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between gap-2"
+                    >
+                      <span className="font-mono font-bold text-slate-900">
+                        Reg / Roll No: {editingStudent ? (editingStudent.registrationNumber || '—') : (studentFormData.registrationNumber || getNextNurseryRegistrationNumber(students, user?.uid))}
+                      </span>
+                      <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
+                    </div>
+                    <p className="text-[10px] text-slate-500 mt-1">
+                      {editingStudent ? 'Nimero ntishobora guhindurwa (Locked).' : 'Itangwa automatically na system.'}
+                    </p>
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">
+                      Itariki y'Amavuko (DOB):
+                    </label>
+                    <input
+                      type="date"
+                      value={studentFormData.dateOfBirth || ''}
+                      onChange={(e) => setStudentFormData({ ...studentFormData, dateOfBirth: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-500"
+                    />
+                  </div>
+                </div>
+
+                {/* Parent Contact */}
                 <div>
                   <label className="block font-bold text-slate-700 mb-1">
-                    Itariki y'Amavuko (DOB):
+                    Telefoni y'Umubyeyi (Parent Contact - Optional):
                   </label>
                   <input
-                    type="date"
-                    value={studentFormData.dateOfBirth || ''}
-                    onChange={(e) => setStudentFormData({ ...studentFormData, dateOfBirth: e.target.value })}
+                    type="tel"
+                    value={studentFormData.parentContact || ''}
+                    onChange={(e) => setStudentFormData({ ...studentFormData, parentContact: e.target.value })}
+                    placeholder="078..."
                     className="w-full px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-500"
                   />
                 </div>
-              </div>
 
-              {/* Parent Contact */}
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">
-                  Telefoni y'Umubyeyi (Parent Contact - Optional):
-                </label>
-                <input
-                  type="tel"
-                  value={studentFormData.parentContact || ''}
-                  onChange={(e) => setStudentFormData({ ...studentFormData, parentContact: e.target.value })}
-                  placeholder="078..."
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-500"
-                />
-              </div>
-
-              {/* Photo URL */}
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">
-                  Ifoto y'Umunyeshuri (Direct Image URL - Optional):
-                </label>
-                <input
-                  type="url"
-                  value={studentFormData.photoUrl || ''}
-                  onChange={(e) => setStudentFormData({ ...studentFormData, photoUrl: e.target.value })}
-                  placeholder="https://..."
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-500 font-mono text-[11px]"
-                />
-                <p className="text-[10px] text-slate-400 mt-1">
-                  Niba nta foto ihari, kuri report card hazagaragara akazu kanditseho "No Photo" nk'uko biri kuri template.
-                </p>
-              </div>
-
-              {studentFormError && (
-                <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 font-semibold text-xs">
-                  {studentFormError}
+                {/* Photo URL */}
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">
+                    Ifoto y'Umunyeshuri (Direct Image URL - Optional):
+                  </label>
+                  <input
+                    type="url"
+                    value={studentFormData.photoUrl || ''}
+                    onChange={(e) => setStudentFormData({ ...studentFormData, photoUrl: e.target.value })}
+                    placeholder="https://..."
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-500 font-mono text-[11px]"
+                  />
+                  <p className="text-[10px] text-slate-400 mt-1">
+                    Niba nta foto ihari, kuri report card hazagaragara akazu kanditseho "No Photo" nk'uko biri kuri template.
+                  </p>
                 </div>
-              )}
 
-              <div className="pt-3 border-t border-slate-100 flex items-center justify-end space-x-2">
+                {studentFormError && (
+                  <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 font-semibold text-xs">
+                    {studentFormError}
+                  </div>
+                )}
+              </div>
+
+              {/* Fixed Modal Footer (Save / Cancel always visible) */}
+              <div className="shrink-0 px-5 sm:px-7 py-3.5 border-t border-slate-100 bg-slate-50/80 flex items-center justify-end space-x-2">
                 <button
                   type="button"
                   onClick={() => setIsStudentModalOpen(false)}
-                  className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                  disabled={isSavingStudent}
+                  className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-200/70 cursor-pointer disabled:opacity-50"
                 >
                   Reka
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-xl text-xs font-bold bg-teal-600 hover:bg-teal-500 text-white shadow-sm cursor-pointer"
+                  disabled={isSavingStudent}
+                  data-testid="student-submit-btn"
+                  className="px-5 py-2 rounded-xl text-xs font-bold bg-teal-600 hover:bg-teal-500 text-white shadow-sm cursor-pointer disabled:opacity-60"
                 >
-                  {editingStudent ? 'Bika Impinduka' : 'Ongeraho Umunyeshuri'}
+                  {isSavingStudent
+                    ? 'Kubika...'
+                    : editingStudent
+                      ? 'Bika Impinduka'
+                      : 'Ongeraho Umunyeshuri'}
                 </button>
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* =========================================================================
           MODAL: CONFIRM DELETE STUDENT
           ========================================================================= */}
-      {studentToDelete && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95">
+      {studentToDelete && typeof document !== 'undefined' && createPortal(
+        <div
+          className="no-print fixed inset-x-0 bottom-0 z-[120] bg-slate-900/50 backdrop-blur-xs flex items-start justify-center p-4 overflow-y-auto overscroll-contain"
+          style={{ top: `${studentModalTopOffsetPx}px` }}
+          role="dialog"
+          aria-modal="true"
+          data-testid="delete-student-modal-overlay"
+        >
+          <div
+            className="bg-white rounded-3xl max-w-md w-full max-h-full overflow-y-auto p-6 space-y-4 shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 my-0 sm:my-auto"
+          >
             <div className="flex items-center space-x-3 text-red-600">
               <div className="w-10 h-10 rounded-full bg-red-50 flex items-center justify-center shrink-0">
                 <Trash2 className="w-5 h-5" />
@@ -2138,7 +2777,43 @@ export const NurseryReportsView: React.FC<NurseryReportsViewProps> = ({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
+      )}
+
+      {/* =========================================================================
+          MODAL: BULK STUDENT UPLOAD (EXCEL / CSV) — TEACHER & ADMIN
+          ========================================================================= */}
+      {user && (
+        <NurseryBulkImportModal
+          isOpen={isBulkImportOpen}
+          onClose={() => setIsBulkImportOpen(false)}
+          userUid={user.uid}
+          userEmail={user.email || ''}
+          isAdmin={isAdmin}
+          availableClasses={availableClasses}
+          defaultClass={selectedClassFilter !== 'ALL' ? selectedClassFilter : 'N1'}
+          defaultAcademicYear={schoolInfo.academicYear || ''}
+          existingStudents={students.filter((s) => s.ownerUid === user.uid)}
+          onImportComplete={(result) => {
+            const refreshedOwn = getLocalNurseryStudents(user.uid);
+            setStudents((prev) => {
+              const otherSchools = isAdmin
+                ? prev.filter((s) => s.ownerUid && s.ownerUid !== user.uid)
+                : [];
+              const merged = [...refreshedOwn, ...otherSchools];
+              const seen = new Set<string>();
+              return merged.filter((s) => {
+                if (seen.has(s.id)) return false;
+                seen.add(s.id);
+                return true;
+              });
+            });
+            if (result.importedCount > 0 && result.targetClass) {
+              setSelectedClassFilter(result.targetClass);
+            }
+          }}
+        />
       )}
 
         </>

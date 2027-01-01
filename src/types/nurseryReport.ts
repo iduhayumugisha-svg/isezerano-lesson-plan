@@ -120,10 +120,41 @@ export interface ReportCardColorSettings {
   sectionHeaderTextColor: string;
 }
 
+export interface NurseryEditableElementOverride {
+  /** Custom text overriding the default label, word, heading, comment, or table cell content. */
+  text?: string;
+  /** When true, hides/removes the element from preview, print, and PDF (restorable by Admin). */
+  deleted?: boolean;
+  /** Independent horizontal drag offset in px (does not shift sibling elements). */
+  x?: number;
+  /** Independent vertical drag offset in px (does not shift sibling elements). */
+  y?: number;
+  /** Optional custom width in px when resized. */
+  width?: number;
+  /** Optional custom height in px when resized. */
+  height?: number;
+  /** Optional custom font size in px when resized. */
+  fontSize?: number;
+}
+
+export interface NurseryReportLayoutOverrides {
+  elements: Record<string, NurseryEditableElementOverride>;
+  /** Sanitized free-form text shown above the school logo row. */
+  headerTopRichHtml?: string;
+  /** Sanitized free-form Word-like header content (lines, formatting, alignments). */
+  headerRichHtml?: string;
+  showTeacherComments?: boolean;
+  showHeadTeacherComments?: boolean;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
 export interface NurserySubjectsAndColorsSettings {
   subjects: NurserySubjectItem[];
   colors: ReportCardColorSettings;
   performanceLevels?: ConfigurablePerformanceLevel[];
+  /** Optional direct on-document layout/text overrides edited by the administrator. */
+  layoutOverrides?: NurseryReportLayoutOverrides;
   updatedAt: string;
   updatedBy: string;
 }
@@ -309,8 +340,10 @@ export interface NurseryStudent {
   registrationNumber?: string;
   dateOfBirth?: string;
   photoUrl?: string;
+  parentName?: string;
   parentContact?: string;
   academicYear?: string;
+  importKey?: string;
   ownerUid: string;
   ownerEmail?: string;
   createdAt: string;

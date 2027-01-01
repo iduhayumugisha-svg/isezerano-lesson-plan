@@ -57,13 +57,14 @@ import {
   validateClipboardImageFile,
   validateClipboardVideoFile
 } from '../utils/headerDesignerUtils';
-import { sanitizeSafeColumnUrl } from '../utils/layoutBuilderUtils';
+import { sanitizeSafeColumnUrl } from '../utils/appearanceUtils';
 
 const INTERNAL_ROUTE_OPTIONS = [
   { label: 'Home (Front Page)', value: 'home' },
   { label: 'News Feed (/blog)', value: 'blog' },
   { label: 'Lesson Plan (Create)', value: 'create' },
   { label: 'Saved Lesson Plans', value: 'saved' },
+  { label: 'Nursery Report Card (/nursery)', value: 'nursery' },
   { label: 'About Us', value: 'about' },
   { label: 'Contact Us', value: 'contact' },
   { label: 'Privacy Policy', value: 'privacy' },
@@ -770,6 +771,8 @@ export const HeaderDesignerInspector: React.FC<HeaderDesignerInspectorProps> = (
                 primary.type === 'button' ||
                 primary.type === 'nav_link' ||
                 primary.type === 'lesson_prep' ||
+                primary.type === 'nursery_report_card' ||
+                primary.type === 'import_students' ||
                 primary.type === 'site_title' ||
                 primary.type === 'ad_placeholder') && (
                 <div className="space-y-1.5">
@@ -795,7 +798,7 @@ export const HeaderDesignerInspector: React.FC<HeaderDesignerInspectorProps> = (
                       className="w-full px-2.5 py-1.5 border border-slate-300 rounded"
                     />
                   </label>
-                  {(primary.type === 'site_title' || primary.type === 'text' || primary.type === 'heading' || primary.type === 'lesson_prep') && (
+                  {(primary.type === 'site_title' || primary.type === 'text' || primary.type === 'heading' || primary.type === 'lesson_prep' || primary.type === 'nursery_report_card' || primary.type === 'import_students') && (
                     <label className="inline-flex items-center gap-2 text-[11px] text-slate-700 cursor-pointer">
                       <input
                         type="checkbox"
@@ -876,6 +879,16 @@ export const HeaderDesignerInspector: React.FC<HeaderDesignerInspectorProps> = (
                   Plain text navigation link opening the Lesson Preparation workspace (defaults to /create). Drag to reposition, resize, rename, or toggle visibility per device.
                 </p>
               )}
+              {primary.type === 'nursery_report_card' && (
+                <p className="text-[10px] text-emerald-800 bg-emerald-50 border border-emerald-200 rounded px-2 py-1.5 leading-snug">
+                  Interactive entry element opening the full Nursery Report Card workspace (defaults to /nursery). Move across rows/columns, resize freely, adjust style/alignment, and configure visibility independently on desktop, tablet, and mobile without affecting report card print or PDF layout.
+                </p>
+              )}
+              {primary.type === 'import_students' && (
+                <p className="text-[10px] text-teal-900 bg-teal-50 border border-teal-200 rounded px-2 py-1.5 leading-snug">
+                  Bulk Student Upload (Excel .xlsx / CSV .csv) button shown on the Report Card page (/nursery) for both Teachers and Admin. Drag to position, resize, restyle, rename, or hide/show independently per device. Does not appear on unrelated public pages.
+                </p>
+              )}
 
               {primary.type === 'search' && (
                 <label className="space-y-1 block">
@@ -897,6 +910,7 @@ export const HeaderDesignerInspector: React.FC<HeaderDesignerInspectorProps> = (
               {(primary.type === 'button' ||
                 primary.type === 'nav_link' ||
                 primary.type === 'lesson_prep' ||
+                primary.type === 'nursery_report_card' ||
                 primary.type === 'text' ||
                 primary.type === 'heading' ||
                 primary.type === 'image' ||

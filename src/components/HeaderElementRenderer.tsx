@@ -7,8 +7,10 @@ import {
   ChevronDown,
   ChevronRight,
   ExternalLink,
+  FileSpreadsheet,
   Film,
   Globe,
+  GraduationCap,
   Image as ImageIcon,
   Info,
   LogOut,
@@ -41,7 +43,7 @@ import {
   resolveAllNewsLabel,
   resolveCategoryNavItemStyle
 } from '../utils/appearanceUtils';
-import { sanitizeSafeColumnUrl } from '../utils/layoutBuilderUtils';
+import { sanitizeSafeColumnUrl } from '../utils/appearanceUtils';
 import {
   isFirestoreVideoUri,
   resolveSafeVideoInputUrl,
@@ -386,6 +388,7 @@ const INTERNAL_PAGES = new Set<string>([
   'blog',
   'create',
   'saved',
+  'nursery',
   'about',
   'contact',
   'privacy',
@@ -417,6 +420,7 @@ export interface HeaderElementRendererProps {
   viewport: HeaderDeviceViewport;
   previewWidthPx?: number;
   isEditorMode?: boolean;
+  isInHeaderDesigner?: boolean;
   hasSeparateLogoElement?: boolean;
   childElements?: HeaderDesignerElement[];
   renderChildWrapper?: (child: HeaderDesignerElement) => React.ReactNode;
@@ -435,6 +439,7 @@ export const HeaderElementRenderer: React.FC<HeaderElementRendererProps> = ({
   viewport,
   previewWidthPx,
   isEditorMode = false,
+  isInHeaderDesigner = false,
   hasSeparateLogoElement = false,
   childElements = [],
   renderChildWrapper,
@@ -1195,6 +1200,107 @@ export const HeaderElementRenderer: React.FC<HeaderElementRendererProps> = ({
       );
     }
 
+    case 'nursery_report_card': {
+      const isNurseryActive = currentPage === 'nursery';
+      const hasCustomBg = Boolean(style.backgroundColor && style.backgroundColor !== 'transparent');
+      return (
+        <button
+          type="button"
+          data-testid="header-nursery-report-card-link"
+          disabled={isEditorMode}
+          onClick={() => handleLinkAction(props.href || 'nursery', props.openInNewTab)}
+          style={{
+            ...baseBoxStyle,
+            backgroundColor: style.backgroundColor || '#0f766e',
+            color: style.textColor || '#ffffff',
+            fontSize: `${effectiveFontSize}px`,
+            fontWeight: style.fontWeight || '700',
+            fontFamily: style.fontFamily || undefined,
+            lineHeight: style.lineHeight ?? 1.2,
+            textAlign: effectiveTextAlign,
+            padding: `${effectivePadding}px`,
+            margin: `${style.marginPx ?? 0}px`,
+            opacity: style.opacity ?? 1
+          }}
+          className={`w-full h-full inline-flex items-center gap-1.5 overflow-hidden focus-visible:outline-none transition-opacity ${
+            effectiveTextAlign === 'center'
+              ? 'justify-center'
+              : effectiveTextAlign === 'right'
+              ? 'justify-end'
+              : 'justify-start'
+          } ${
+            props.allowWrap !== false ? 'whitespace-normal break-words leading-tight' : 'truncate whitespace-nowrap'
+          } ${
+            isNurseryActive ? 'ring-2 ring-emerald-400/70' : ''
+          } ${
+            isEditorMode
+              ? 'pointer-events-none'
+              : hasCustomBg
+              ? 'cursor-pointer hover:opacity-90'
+              : 'cursor-pointer hover:underline underline-offset-4'
+          }`}
+        >
+          <GraduationCap className="w-4 h-4 shrink-0" />
+          <span className={props.allowWrap !== false ? 'break-words' : 'truncate'}>
+            {props.text || 'Nursery Report Card'}
+          </span>
+        </button>
+      );
+    }
+
+    case 'import_students': {
+      // Always visible inside Visual Header Designer (Editor & Clean Preview); live only on /nursery
+      if (!isEditorMode && !isInHeaderDesigner && currentPage !== 'nursery') {
+        return null;
+      }
+      const hasCustomBg = Boolean(style.backgroundColor && style.backgroundColor !== 'transparent');
+      return (
+        <button
+          type="button"
+          data-testid="header-import-students-btn"
+          disabled={isEditorMode}
+          onClick={() => {
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(new CustomEvent('isezerano:open-bulk-import'));
+            }
+          }}
+          style={{
+            ...baseBoxStyle,
+            backgroundColor: style.backgroundColor || '#0f172a',
+            color: style.textColor || '#ffffff',
+            fontSize: `${effectiveFontSize}px`,
+            fontWeight: style.fontWeight || '700',
+            fontFamily: style.fontFamily || undefined,
+            lineHeight: style.lineHeight ?? 1.2,
+            textAlign: effectiveTextAlign,
+            padding: `${effectivePadding}px`,
+            margin: `${style.marginPx ?? 0}px`,
+            opacity: style.opacity ?? 1
+          }}
+          className={`w-full h-full inline-flex items-center gap-1.5 overflow-hidden focus-visible:outline-none transition-opacity ${
+            effectiveTextAlign === 'center'
+              ? 'justify-center'
+              : effectiveTextAlign === 'right'
+              ? 'justify-end'
+              : 'justify-start'
+          } ${
+            props.allowWrap !== false ? 'whitespace-normal break-words leading-tight' : 'truncate whitespace-nowrap'
+          } ${
+            isEditorMode
+              ? 'pointer-events-none'
+              : hasCustomBg
+              ? 'cursor-pointer hover:opacity-90'
+              : 'cursor-pointer hover:underline underline-offset-4'
+          }`}
+        >
+          <FileSpreadsheet className="w-4 h-4 shrink-0 text-teal-300" />
+          <span className={props.allowWrap !== false ? 'break-words' : 'truncate'}>
+            {props.text || 'Import Students / Upload Student List'}
+          </span>
+        </button>
+      );
+    }
+
     case 'menu':
       return (
         <nav
@@ -1420,6 +1526,7 @@ export const HeaderElementRenderer: React.FC<HeaderElementRendererProps> = ({
                     viewport={viewport}
                     previewWidthPx={previewWidthPx}
                     isEditorMode={isEditorMode}
+                    isInHeaderDesigner={isInHeaderDesigner}
                     currentPage={currentPage}
                     onNavigate={onNavigate}
                     onSelectAnnouncement={onSelectAnnouncement}
